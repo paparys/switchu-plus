@@ -543,7 +543,7 @@
       "poster": "Poster",
       "poster_desc": "Tall cover for single-row and 2x3 grid tiles.",
       "poster_wide": "Poster wide",
-      "poster_wide_desc": "Landscape grid art for this 2x1 tile.",
+      "poster_wide_desc": "Landscape grid art for 2x1 / 4x2 tiles.",
       "icon": "Replacement icon",
       "icon_desc": "Choose an icon.",
       "clear_desc": "Remove the SteamGridDB override and restore the default.",
