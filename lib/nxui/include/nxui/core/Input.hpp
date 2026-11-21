@@ -84,6 +84,8 @@ private:
     DisplayOrientation m_displayOrientation = DisplayOrientation::Landscape0;
     float m_logicalW = 0.f;
     float m_logicalH = 0.f;
+    // Bitset of npads already logged as sideways single Joy-Cons.
+    uint32_t m_loggedSingleJoyCons = 0;
 };
 
 } // namespace nxui

@@ -1,4 +1,5 @@
 #include "TabBuilders.hpp"
+#include "screen_fit.hpp"
 #include <nxui/core/I18n.hpp>
 #include <switch.h>
 #include <algorithm>
@@ -92,6 +93,10 @@ SettingsScreen::Tab settings::tabs::DisplayTab::build(SettingsScreen& screen) {
                 tv.tv_resolution = (s32)self.intVal;
                 setsysSetTvSettings(&tv);
             }
+            // TV settings only apply docked — pass Console so a stale handheld
+            // appletGetOperationMode() cache cannot no-op the resize (#214).
+            switchu::menu::applyScreenUnderscan(
+                static_cast<int>(AppletOperationMode_Console));
         };
         t.items.push_back(std::move(it));
     }
@@ -140,6 +145,11 @@ SettingsScreen::Tab settings::tabs::DisplayTab::build(SettingsScreen& screen) {
                 tv.underscan = percent;
                 setsysSetTvSettings(&tv);
             }
+            // Resize layer + display magnification live (stock Adjust Screen
+            // Size). Force Console — TV Screen Size is meaningless handheld,
+            // and the library-applet mode cache is often stuck there (#214).
+            switchu::menu::applyScreenUnderscan(
+                static_cast<int>(AppletOperationMode_Console));
         };
         t.items.push_back(std::move(it));
     }

@@ -1,4 +1,5 @@
 #include "WiiUMenuApp.hpp"
+#include "screen_fit.hpp"
 #include "ui/ChromeTokens.hpp"
 #include "icons/IconPackManager.hpp"
 #include <switchu/sd_commit.hpp>
@@ -10159,6 +10160,9 @@ void WiiUMenuApp::onUpdateAwake(float dt) {
         if (mode != m_lastOperationMode) {
             m_lastOperationMode = mode;
             applyDockedMode(mode == static_cast<int>(AppletOperationMode_Console));
+            // Follow the console between the TV (underscan-sized layer +
+            // magnification) and handheld without relaunching (#214).
+            switchu::menu::applyScreenUnderscan(mode);
         }
     }
     m_sidebar.update(dt, focusManager().current());

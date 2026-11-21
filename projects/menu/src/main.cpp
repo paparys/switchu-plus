@@ -3,6 +3,7 @@
 #include "core/DebugLog.hpp"
 #include "core/Config.hpp"
 #include "tutorial/TutorialActivity.hpp"
+#include "screen_fit.hpp"
 #include "usb/Mtp.hpp"
 #include <nxui/Application.hpp>
 #include <nxui/core/GpuDevice.hpp>
@@ -49,6 +50,116 @@ extern "C" {
     extern u64 __nx_vi_layer_id;
 #endif
 }
+
+namespace switchu::menu {
+
+#ifdef SWITCHU_HOMEBREW
+bool initScreenFitLayer(std::uint64_t) { return false; }
+bool applyScreenUnderscan(int) { return true; }
+#else
+namespace {
+u64 g_managedLayerId = 0;
+// Daemon-forwarded Console/Handheld. Menu's appletGetOperationMode() cache is
+// often frozen (library applet) — prefer this when callers pass -1 (#214).
+int g_lastKnownOperationMode = -1;
+
+// Stock "Adjust Screen Size" also updates display magnification so games and
+// other layers shrink/grow — setsys alone is not enough (#214).
+void applyTvDisplayMagnification(s32 fullW, s32 fullH, s32 w, s32 h) {
+    ViDisplay display{};
+    if (R_FAILED(viOpenDefaultDisplay(&display)))
+        return;
+    const s32 x = (fullW - w) / 2;
+    const s32 y = (fullH - h) / 2;
+    const Result rc = viSetDisplayMagnification(&display, x, y, w, h);
+    DebugLog::log("[menu] display magnification %dx%d @ (%d,%d) rc=0x%X",
+                  w, h, x, y, rc);
+    viCloseDisplay(&display);
+}
+} // namespace
+
+bool initScreenFitLayer(std::uint64_t managedLayerId) {
+    if (managedLayerId == 0)
+        return false;
+    g_managedLayerId = managedLayerId;
+    return applyScreenUnderscan(g_lastKnownOperationMode);
+}
+
+bool applyScreenUnderscan(int operationMode) {
+    if (g_managedLayerId == 0)
+        return false;
+
+    ViLayer layer{};
+    layer.initialized = true;
+    layer.layer_id = g_managedLayerId;
+
+    if (operationMode >= 0)
+        g_lastKnownOperationMode = operationMode;
+
+    int resolvedMode = operationMode;
+    if (resolvedMode < 0)
+        resolvedMode = g_lastKnownOperationMode;
+    if (resolvedMode < 0)
+        resolvedMode = static_cast<int>(appletGetOperationMode());
+    else
+        g_lastKnownOperationMode = resolvedMode;
+
+    const AppletOperationMode mode = static_cast<AppletOperationMode>(resolvedMode);
+
+    // Docked: size the managed layer toward the display's logical resolution
+    // (underscan %). Handheld: always reset to 1280x720 — otherwise a prior dock
+    // pass leaves the LCD stuck on a TV-sized layer.
+    if (mode != AppletOperationMode_Console) {
+        constexpr s32 kHandW = 1280;
+        constexpr s32 kHandH = 720;
+        const Result rc = viSetLayerSize(&layer, kHandW, kHandH);
+        if (R_SUCCEEDED(rc))
+            viSetLayerPosition(&layer, 0.f, 0.f);
+        DebugLog::log("[menu] display mode=handheld layer %dx%d rc=0x%X",
+                      kHandW, kHandH, rc);
+        return R_SUCCEEDED(rc);
+    }
+
+    s32 fullW = 1920;
+    s32 fullH = 1080;
+    {
+        ViDisplay display{};
+        if (R_SUCCEEDED(viOpenDefaultDisplay(&display))) {
+            s32 lw = 0, lh = 0;
+            if (R_SUCCEEDED(viGetDisplayLogicalResolution(&display, &lw, &lh))
+                && lw > 0 && lh > 0) {
+                fullW = lw;
+                fullH = lh;
+            }
+            viCloseDisplay(&display);
+        }
+    }
+
+    u32 underscan = 100;
+    SetSysTvSettings tv{};
+    if (R_SUCCEEDED(setsysGetTvSettings(&tv)) && tv.underscan >= 1 && tv.underscan <= 100)
+        underscan = tv.underscan;
+
+    const s32 w = fullW * static_cast<s32>(underscan) / 100;
+    const s32 h = fullH * static_cast<s32>(underscan) / 100;
+
+    const Result rc = viSetLayerSize(&layer, w, h);
+    if (R_SUCCEEDED(rc)) {
+        viSetLayerPosition(&layer, static_cast<float>(fullW - w) / 2.f,
+                           static_cast<float>(fullH - h) / 2.f);
+    }
+
+    // Match stock System Settings: underscan must also resize the display
+    // magnification, or games keep a black frame until you leave SwitchU (#214).
+    applyTvDisplayMagnification(fullW, fullH, w, h);
+
+    DebugLog::log("[menu] display mode=docked underscan=%u%% logical=%dx%d -> layer %dx%d rc=0x%X",
+                  underscan, fullW, fullH, w, h, rc);
+    return R_SUCCEEDED(rc);
+}
+#endif
+
+} // namespace switchu::menu
 
 #ifndef SWITCHU_HOMEBREW
 extern "C" size_t g_switchuHeapSize;
@@ -249,23 +360,25 @@ extern "C" void __appInit(void) {
         viExit();
     }
 
+    // A library applet's managed layer is left at 1280x720 by libnx, so docked
+    // the UI sat unscaled in the middle of the 1080p output. Open the managed
+    // layer ourselves (its id is needed to size it) and point libnx's default
+    // window at it, then size it to the output with the console's TV underscan
+    // setting (#214). Without an applet resource user id libnx would create a
+    // stray layer that never follows the console to the TV.
+    u64 managedLayerId = 0;
     {
         const u64 aruid = appletGetAppletResourceUserId();
         DebugLog::log("[menu] applet aruid=0x%llx type=%d mode=%d",
                       (unsigned long long)aruid, (int)appletGetAppletType(),
                       (int)appletGetOperationMode());
-        if (!aruid) {
-            // libnx only asks AE for a managed display layer when the process
-            // has an applet resource user id. Without one it creates a stray
-            // layer, which stays on the display it was made on and never
-            // follows the console to the TV.
-            u64 layer = 0;
-            const Result layerRc = appletCreateManagedDisplayLayer(&layer);
-            DebugLog::log("[menu] managed layer fallback rc=0x%X layer=0x%llx",
-                          layerRc, (unsigned long long)layer);
-            if (R_SUCCEEDED(layerRc) && layer)
-                ::__nx_vi_layer_id = layer;
-        }
+        const Result layerRc = appletCreateManagedDisplayLayer(&managedLayerId);
+        DebugLog::log("[menu] managed layer rc=0x%X layer=0x%llx",
+                      layerRc, (unsigned long long)managedLayerId);
+        if (R_SUCCEEDED(layerRc) && managedLayerId)
+            ::__nx_vi_layer_id = managedLayerId;
+        else
+            managedLayerId = 0;
     }
 
     __nx_win_init();
@@ -275,6 +388,9 @@ extern "C" void __appInit(void) {
         nwindowGetDimensions(nwindowGetDefault(), &winW, &winH);
         DebugLog::log("[menu] __nx_win_init done window=%ux%u", winW, winH);
     }
+
+    if (managedLayerId)
+        switchu::menu::initScreenFitLayer(managedLayerId);
 
     svcOutputDebugString("[SwitchU-menu] __appInit done", 29);
 }
