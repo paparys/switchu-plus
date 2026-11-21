@@ -1704,7 +1704,15 @@ void IconGrid::renderPageAt(nxui::Renderer& ren, int page, float dx) {
         // stepped overlays, captions and shadows on every tile in one frame.
         if (m_sliding || m_bumping)
             icon->setScrollLowDetail(true);
+        // The page being slid out is mostly off-panel and moving: its tile is
+        // artwork over one flat quad instead of a full glass face. Only the
+        // outgoing page pays this, and the flag is dropped immediately after
+        // the draw, so a settled grid is always back to full detail.
+        if (m_sliding)
+            icon->setSlideFlatFace(true);
         icon->render(ren);
+        if (m_sliding)
+            icon->setSlideFlatFace(false);
         if (m_sliding || m_bumping)
             icon->setScrollLowDetail(false);
         icon->setRect(saved);

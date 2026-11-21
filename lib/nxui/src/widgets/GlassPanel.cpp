@@ -176,6 +176,38 @@ void GlassPanel::onRender(Renderer& ren) {
     if (op <= 0.001f)
         return;
 
+    // The flat fill is the user-facing opacity layer: the opacity colour
+    // replaces its tint, and Make opacity solid lifts its alpha to 1. Resolved
+    // before the optional passes so the motion-only face below draws the exact
+    // colour the full plate would have used.
+    const bool solidOpacity = ren.opacitySolid();
+    Color body = m_base;
+    const bool tintEnabled = ren.opacityTintEnabled();
+    const Color tint = ren.opacityTint();
+    // Mix keeps the theme visible at 0 and hands the layer to the tint at
+    // 100, so one slider covers both directions without a second colour.
+    const float tintMix = tintEnabled
+        ? std::clamp(ren.panelTintMixPct() / 100.f, 0.f, 1.f) : 0.f;
+    const auto mixTowardTint = [&](Color c) {
+        if (!tintEnabled || tintMix <= 0.001f)
+            return c;
+        return Color(c.r + (tint.r - c.r) * tintMix,
+                     c.g + (tint.g - c.g) * tintMix,
+                     c.b + (tint.b - c.b) * tintMix,
+                     c.a);
+    };
+    body = mixTowardTint(body);
+    if (solidOpacity)
+        body.a = 1.f;
+    body.a *= op;
+
+    // Motion-only face: a moving page draws its artwork over one flat quad
+    // instead of the full plate (gradient, material, grain, rim, border).
+    if (m_flatFaceOnly) {
+        ren.drawRoundedRect(r, body, m_radius);
+        return;
+    }
+
     // Large panels can float over artwork. Kept behind the backing so the
     // opaque layer still blocks the veil when one is enabled.
     const int shadowPct = std::clamp(ren.panelShadowPct(), 0, 100);
@@ -197,7 +229,6 @@ void GlassPanel::onRender(Renderer& ren) {
         ren.drawRoundedRect(r, m_backingColor.withAlpha(op), m_radius);
     }
 
-    const bool solidOpacity = ren.opacitySolid();
     if (m_blurEnabled && !solidOpacity && op > 0.01f) {
         // Capture and blur only this panel's region plus the kernel spread,
         // instead of the whole offscreen target.
@@ -205,27 +236,6 @@ void GlassPanel::onRender(Renderer& ren) {
         ren.drawOffscreenRounded(0, r, m_radius, Color::white().withAlpha(op));
     }
 
-    // The flat fill is the user-facing opacity layer: the opacity colour
-    // replaces its tint, and Make opacity solid lifts its alpha to 1.
-    Color body = m_base;
-    const bool tintEnabled = ren.opacityTintEnabled();
-    const Color tint = ren.opacityTint();
-    // Mix keeps the theme visible at 0 and hands the layer to the tint at
-    // 100, so one slider covers both directions without a second colour.
-    const float tintMix = tintEnabled
-        ? std::clamp(ren.panelTintMixPct() / 100.f, 0.f, 1.f) : 0.f;
-    const auto mixTowardTint = [&](Color c) {
-        if (!tintEnabled || tintMix <= 0.001f)
-            return c;
-        return Color(c.r + (tint.r - c.r) * tintMix,
-                     c.g + (tint.g - c.g) * tintMix,
-                     c.b + (tint.b - c.b) * tintMix,
-                     c.a);
-    };
-    body = mixTowardTint(body);
-    if (solidOpacity)
-        body.a = 1.f;
-    body.a *= op;
     if (m_gradientEnabled) {
         // The shortcut strip already resolves its stops through the opacity
         // tint in SidebarManager. Mixing them toward the same tint a second

@@ -60,6 +60,11 @@ public:
     // Motion-only LOD: neighbours skip their captions and extra shadow passes
     // while the carousel crosses tiles quickly. Resting frames keep full detail.
     void setScrollLowDetail(bool low) { m_scrollLowDetail = low; }
+    // Slide-only LOD: the outgoing page keeps its artwork over a flat fill, so
+    // a page change draws one page's worth of tile geometry. Cleared the frame
+    // the slide settles. Distinct from setScrollLowDetail, which also applies
+    // to the incoming page (and skips its captions/shine).
+    void setSlideFlatFace(bool flat) { setFlatFaceOnly(flat); }
     // Drop shadow under the tile: offset in px, strength 0-1.
     void setShadow(float offsetY, float alpha) {
         m_shadowOffsetY = offsetY;

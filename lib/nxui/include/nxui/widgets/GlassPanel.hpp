@@ -64,6 +64,12 @@ public:
     void setBackingColor(const Color& c) { m_backingColor = c; }
     bool backingEnabled() const          { return m_backingEnabled; }
 
+    // Motion-only face: draw just the resolved flat fill (same colour/alpha the
+    // full plate would use) with no gradient, material, grain, rim or border.
+    // The grid sets this on the outgoing page while it slides.
+    void setFlatFaceOnly(bool flat)      { m_flatFaceOnly = flat; }
+    bool flatFaceOnly() const            { return m_flatFaceOnly; }
+
 protected:
     void onRender(Renderer& ren) override;
 
@@ -71,6 +77,7 @@ protected:
     float m_borderW      = 1.f;
     float m_scale        = 1.f;
     float m_panelOpacity = 1.f;
+    bool  m_flatFaceOnly = false;
     Color m_base      {0.14f, 0.14f, 0.22f, 0.94f};
     Color m_border    {0.50f, 0.50f, 0.65f, 0.34f};
     Color m_highlight {1.f, 1.f, 1.f, 0.08f};
