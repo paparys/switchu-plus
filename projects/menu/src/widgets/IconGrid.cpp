@@ -1693,8 +1693,10 @@ void IconGrid::renderPageAt(nxui::Renderer& ren, int page, float dx) {
         // Skip the whole tile when it is outside the screen: no rect swap and
         // no widget render for a page that is sliding in from far away.
         constexpr float kCullMargin = 32.f;
-        if (r.right() < -kCullMargin || r.x > 1280.f + kCullMargin
-            || r.bottom() < -kCullMargin || r.y > 720.f + kCullMargin)
+        const float viewW = ren.layoutWidth();
+        const float viewH = ren.layoutHeight();
+        if (r.right() < -kCullMargin || r.x > viewW + kCullMargin
+            || r.bottom() < -kCullMargin || r.y > viewH + kCullMargin)
             continue;
         icon->setRect(r);
         // Page slides draw two full grids at once. Use the same motion-only tile
@@ -1917,6 +1919,10 @@ void IconGrid::render(nxui::Renderer& ren) {
     }
 
     if (m_sliding || m_bumping) {
+        // Attribute the two-page pass in the frame profiler: this is the only
+        // place HOME draws twice the tiles, so it is the first suspect when a
+        // page change drops below 60 Hz.
+        perf::ScopedPass pass("page-slide");
         ren.pushClipRect(m_rect);
         if (m_sliding)
             renderPageAt(ren, m_slidePrevPage, m_slideOutDx);

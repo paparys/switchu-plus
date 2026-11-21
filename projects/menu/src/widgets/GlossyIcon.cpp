@@ -710,9 +710,14 @@ void GlossyIcon::onRender(nxui::Renderer& ren) {
     // and carousel neighbours anyway; skipping them here avoids the shadow,
     // glass face and shine passes for tiles nobody can see. The margin covers
     // the shadow spread and the focus pop, which draw outside the tile rect.
+    // Bounds come from the active logical canvas, not a fixed 1280x720: in
+    // Flip-Grip portrait the canvas is 720x1280, and the old constants culled
+    // every tile below y=752 (i.e. most of the page).
     constexpr float kCullMargin = 32.f;
-    if (drawRect.right() < -kCullMargin || drawRect.x > 1280.f + kCullMargin
-        || drawRect.bottom() < -kCullMargin || drawRect.y > 720.f + kCullMargin)
+    const float viewW = ren.layoutWidth();
+    const float viewH = ren.layoutHeight();
+    if (drawRect.right() < -kCullMargin || drawRect.x > viewW + kCullMargin
+        || drawRect.bottom() < -kCullMargin || drawRect.y > viewH + kCullMargin)
         return;
 
     if (drawRect.x != savedRect.x || drawRect.y != savedRect.y ||

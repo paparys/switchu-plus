@@ -4046,7 +4046,8 @@ std::string WiiUMenuApp::resolveWidgetAssetRef(const std::string& assetRef) cons
 bool WiiUMenuApp::scrollMotionActive() const {
     if (!m_grid)
         return false;
-    return m_grid->isTransitioning() || m_grid->isDynamicLineScrolling() ||
+    return m_grid->isTransitioning() || m_grid->isEdgeBumping() ||
+           m_grid->isDynamicLineScrolling() ||
            m_grid->isLineDragActive() || m_grid->isLayoutMorphing();
 }
 

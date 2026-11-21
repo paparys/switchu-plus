@@ -177,6 +177,9 @@ public:
 
     void startPageTransition(int targetPage);
     bool isTransitioning() const { return m_sliding; }
+    // Edge bump animates the page every frame, so it counts as motion for the
+    // streamer/wallpaper budget even though it is not a page change.
+    bool isEdgeBumping() const { return m_bumping; }
     // Outgoing page while a grid slide is running; otherwise unused.
     int slidePrevPage() const { return m_slidePrevPage; }
 
