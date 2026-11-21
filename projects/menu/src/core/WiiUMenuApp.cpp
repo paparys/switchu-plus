@@ -1137,6 +1137,9 @@ bool WiiUMenuApp::onCreate() {
     DebugLog::log("[init] loadResources...");
     loadResources();
     DebugLog::log("[init] loadResources done at %lums", initElapsedMs());
+    // Flip-Grip: choose the logical canvas before the grid is composed so the
+    // portrait packing applies from the first frame.
+    applyHomeOrientation(homeOrientationFromString(m_config.homeOrientation), false);
     DebugLog::log("[init] buildGrid...");
     buildGrid();
     DebugLog::log("[init] buildGrid done at %lums", initElapsedMs());
@@ -1824,9 +1827,21 @@ void WiiUMenuApp::loadNextProfile() {
         finishProfileLoading();
 }
 
+float WiiUMenuApp::homeGridRectW() const {
+    return m_layoutMetrics.logicalW();
+}
+
+float WiiUMenuApp::homeGridRectH() const {
+    if (!m_layoutMetrics.isPortrait())
+        return kGridRectH;
+    // TATE: the HUD keeps its strip at the top and the page indicator sits at
+    // the bottom, so the band spans what is left of the 1280-tall canvas.
+    return std::max(1.f, m_layoutMetrics.logicalH() - kGridRectY - 60.f);
+}
+
 WiiUMenuApp::GridLayoutMetrics WiiUMenuApp::computeGridLayoutMetrics() const {
-    const int cols = std::clamp(m_config.gridColumns, 1, 8);
-    const int rows = std::clamp(m_config.gridRows, 1, 5);
+    const int cols = effectiveGridColumns();
+    const int rows = effectiveGridRows();
     return computeGridLayoutMetrics(cols, rows);
 }
 
@@ -1841,12 +1856,17 @@ WiiUMenuApp::GridLayoutMetrics WiiUMenuApp::computeGridLayoutMetrics(int cols,
     // The fixed grid presets keep their applet and pinned shortcuts in side
     // columns. Reserve that gutter here as well, so enlarging tiles can never
     // push a column into a shortcut or shrink a shortcut into the tiles.
-    float sideMargin = kGridSafeSideMargin;
-    if (m_appLayoutMode == AppLayoutMode::Grid && m_openFolderId == 0)
+    const float gridRectW = homeGridRectW();
+    const float gridRectH = homeGridRectH();
+    // Portrait keeps a narrower shortcut gutter: the tall canvas has no side
+    // columns to defend, only the touch margin the side buttons need.
+    float sideMargin = m_layoutMetrics.isPortrait() ? 100.f : kGridSafeSideMargin;
+    if (m_appLayoutMode == AppLayoutMode::Grid && m_openFolderId == 0
+        && !m_layoutMetrics.isPortrait())
         sideMargin = std::max(sideMargin,
             SidebarManager::sideGutterWidth(m_config.sidebarScale));
-    const float safeW = std::max(1.f, kGridRectW - (sideMargin * 2.f));
-    const float safeH = std::max(1.f, kGridRectH - (kGridSafeTopBottomMargin * 2.f));
+    const float safeW = std::max(1.f, gridRectW - (sideMargin * 2.f));
+    const float safeH = std::max(1.f, gridRectH - (kGridSafeTopBottomMargin * 2.f));
 
     const float scaleW = safeW / baseGridW;
     const float scaleH = safeH / baseGridH;
@@ -1862,9 +1882,9 @@ WiiUMenuApp::GridLayoutMetrics WiiUMenuApp::computeGridLayoutMetrics(int cols,
     m.padY = std::max(4.f, kGridBasePadY * scale * spacingScale);
     m.cellW = std::max(88.f, kGridBaseCellW * scale * userScale);
     m.cellH = std::max(88.f, kGridBaseCellH * scale * userScale);
-    const float maxCellW = (kGridRectW - sideMargin * 2.f
+    const float maxCellW = (gridRectW - sideMargin * 2.f
                             - (cols - 1) * m.padX) / cols;
-    const float maxCellH = (kGridRectH - (rows - 1) * m.padY) / rows;
+    const float maxCellH = (gridRectH - (rows - 1) * m.padY) / rows;
     m.cellW = std::min(m.cellW, std::max(88.f, maxCellW));
     m.cellH = std::min(m.cellH, std::max(88.f, maxCellH));
     return m;
@@ -1942,8 +1962,8 @@ void WiiUMenuApp::reflowHomeGrid() {
         placed.insert(tid);
     }
 
-    const int cols = std::clamp(m_config.gridColumns, 1, 8);
-    const int rows = std::clamp(m_config.gridRows, 1, 5);
+    const int cols = effectiveGridColumns();
+    const int rows = effectiveGridRows();
     const int perPage = std::max(1, cols * rows);
     int minSlots = std::max(perPage * kMinHomePages, (int)slots.size());
     int roundedSlots = ((minSlots + perPage - 1) / perPage) * perPage;
@@ -2042,8 +2062,65 @@ void WiiUMenuApp::reflowHomeGrid() {
                   cols, rows, m_model.count(), m_grid->currentPage());
 }
 
+switchu::widgets::WidgetSize WiiUMenuApp::fitHomeTileSize(switchu::widgets::WidgetSize size) const {
+    if (!m_layoutMetrics.isPortrait())
+        return size;
+    const auto fitted = m_layoutMetrics.fitSpan(size.columns, size.rows);
+    return switchu::widgets::WidgetSize{fitted.first, fitted.second};
+}
+
+void WiiUMenuApp::applyHomeOrientation(HomeOrientation orientation, bool persist) {
+    const bool wasPortrait = m_layoutMetrics.isPortrait();
+    const bool nowPortrait = homeOrientationIsPortrait(orientation);
+
+    if (wasPortrait != nowPortrait && m_config.separatePortraitLayout
+        && !m_layoutSlots.empty()) {
+        if (nowPortrait) {
+            m_landscapeLayoutSlots = m_layoutSlots;
+            if (!m_portraitLayoutSlots.empty())
+                m_layoutSlots = m_portraitLayoutSlots;
+        } else {
+            m_portraitLayoutSlots = m_layoutSlots;
+            if (!m_landscapeLayoutSlots.empty())
+                m_layoutSlots = m_landscapeLayoutSlots;
+        }
+        m_layoutDirty = true;
+    }
+
+    m_layoutMetrics.orientation = orientation;
+    const auto display = static_cast<nxui::DisplayOrientation>(orientation);
+    app().renderer().setLayoutOrientation(display, m_layoutMetrics.logicalW(),
+                                          m_layoutMetrics.logicalH());
+    app().input().setDisplayOrientation(display, m_layoutMetrics.logicalW(),
+                                        m_layoutMetrics.logicalH());
+
+    if (persist) {
+        m_config.homeOrientation = homeOrientationToString(orientation);
+        m_config.save();
+    }
+
+    if (m_grid)
+        reflowHomeGrid();
+
+    DebugLog::log("[home] orientation %s canvas %.0fx%.0f grid %dx%d",
+                  homeOrientationToString(orientation),
+                  m_layoutMetrics.logicalW(), m_layoutMetrics.logicalH(),
+                  effectiveGridColumns(), effectiveGridRows());
+}
+
+void WiiUMenuApp::cycleHomeOrientation() {
+    const std::uint8_t mask = sanitizeHomeOrientationCycle(
+        static_cast<std::uint8_t>(m_config.homeOrientationCycle),
+        m_layoutMetrics.orientation, true);
+    const HomeOrientation next = nextHomeOrientation(m_layoutMetrics.orientation, mask);
+    if (next == m_layoutMetrics.orientation)
+        return;
+    applyHomeOrientation(next, true);
+}
+
 void WiiUMenuApp::loadMenuLayout() {
     m_layoutSlots.clear();
+    m_portraitLayoutSlots.clear();
     m_gameSizes.clear();
     m_gameAspects.clear();
 
@@ -2108,6 +2185,33 @@ void WiiUMenuApp::loadMenuLayout() {
         }
         m_layoutSlots.push_back(tid);
     }
+
+    // Separate portrait arrangement written beside the landscape one.
+    if (const auto portrait = j.find("portraitSlots");
+        portrait != j.end() && portrait->is_array()) {
+        for (const auto& v : *portrait) {
+            uint64_t tid = 0;
+            if (v.is_string()) {
+                std::string s = v.get<std::string>();
+                if (!hexToTitleId(s, tid))
+                    tid = 0;
+            } else if (v.is_number_unsigned()) {
+                tid = v.get<uint64_t>();
+            } else if (v.is_number_integer()) {
+                auto raw = v.get<int64_t>();
+                tid = raw > 0 ? (uint64_t)raw : 0;
+            }
+            m_portraitLayoutSlots.push_back(tid);
+        }
+    }
+
+    // Booting straight into a folded HOME shows the portrait arrangement right
+    // away instead of waiting for the first orientation change.
+    if (m_layoutMetrics.isPortrait() && m_config.separatePortraitLayout
+        && !m_portraitLayoutSlots.empty()) {
+        m_landscapeLayoutSlots = m_layoutSlots;
+        m_layoutSlots = m_portraitLayoutSlots;
+    }
 }
 
 void WiiUMenuApp::saveMenuLayout() {
@@ -2118,12 +2222,31 @@ void WiiUMenuApp::saveMenuLayout() {
 
     nlohmann::json j;
     j["version"] = 1;
+    // The active vector depends on which way HOME is folded; keep both so the
+    // landscape arrangement survives a session spent in portrait.
+    std::vector<uint64_t> landscapeSlots = m_layoutSlots;
+    std::vector<uint64_t> portraitSlots;
+    if (m_config.separatePortraitLayout) {
+        if (m_layoutMetrics.isPortrait())
+            portraitSlots = m_layoutSlots;
+        else
+            portraitSlots = m_portraitLayoutSlots;
+        if (m_layoutMetrics.isPortrait() && !m_landscapeLayoutSlots.empty())
+            landscapeSlots = m_landscapeLayoutSlots;
+    }
     j["slots"] = nlohmann::json::array();
-    for (uint64_t tid : m_layoutSlots) {
+    for (uint64_t tid : landscapeSlots) {
         if (tid == 0)
             j["slots"].push_back("0");
         else
             j["slots"].push_back(titleIdToHex(tid));
+    }
+    j["portraitSlots"] = nlohmann::json::array();
+    for (uint64_t tid : portraitSlots) {
+        if (tid == 0)
+            j["portraitSlots"].push_back("0");
+        else
+            j["portraitSlots"].push_back(titleIdToHex(tid));
     }
     j["gameSizes"] = nlohmann::json::array();
     for (const auto& [titleId, size] : m_gameSizes) {
@@ -2298,8 +2421,8 @@ void WiiUMenuApp::applyMenuLayoutToPending(std::vector<PendingApp>& apps) {
 }
 
 void WiiUMenuApp::composeRootPending(std::vector<PendingApp>& apps) {
-    const int cols = std::clamp(m_config.gridColumns, 1, 8);
-    const int rows = std::clamp(m_config.gridRows, 1, 5);
+    const int cols = effectiveGridColumns();
+    const int rows = effectiveGridRows();
     const int perPage = std::max(1, cols * rows);
 
     m_allApps.clear();
@@ -2366,12 +2489,13 @@ void WiiUMenuApp::composeRootPending(std::vector<PendingApp>& apps) {
         item.widgetType = widget.type;
         auto effectiveSize = switchu::widgets::validatedSize(
             widget.type, widget.size, m_appLayoutMode);
+        effectiveSize = fitHomeTileSize(effectiveSize);
         // Narrow presets clamp widgets instead of letting a 4x2 card spill out
         // of a three-column Showcase or a two-row wall.
         effectiveSize.columns = std::max(1, std::min(
-            effectiveSize.columns, std::clamp(m_config.gridColumns, 1, 8)));
+            effectiveSize.columns, effectiveGridColumns()));
         effectiveSize.rows = std::max(1, std::min(
-            effectiveSize.rows, std::clamp(m_config.gridRows, 1, 5)));
+            effectiveSize.rows, effectiveGridRows()));
         item.widgetColumns = effectiveSize.columns;
         item.widgetRows = effectiveSize.rows;
         item.widgetAssetRef = widget.assetRef;
@@ -2576,18 +2700,19 @@ GridModel WiiUMenuApp::buildRootFolderModel() {
         entry.widgetType = widget.type;
         auto size = switchu::widgets::validatedSize(
             widget.type, widget.size, m_appLayoutMode);
+        size = fitHomeTileSize(size);
         size.columns = std::max(1, std::min(
-            size.columns, std::clamp(m_config.gridColumns, 1, 8)));
+            size.columns, effectiveGridColumns()));
         size.rows = std::max(1, std::min(
-            size.rows, std::clamp(m_config.gridRows, 1, 5)));
+            size.rows, effectiveGridRows()));
         entry.widgetColumns = size.columns;
         entry.widgetRows = size.rows;
         entry.widgetAssetRef = widget.assetRef;
         entries.emplace(entry.titleId, std::move(entry));
     }
 
-    const int perPage = std::max(1, std::clamp(m_config.gridColumns, 1, 8) *
-                                     std::clamp(m_config.gridRows, 1, 5));
+    const int perPage = std::max(1, effectiveGridColumns() *
+                                     effectiveGridRows());
     if (m_layoutSlots.empty()) {
         for (const auto& app : m_allApps)
             if (entries.count(app.titleId)) m_layoutSlots.push_back(app.titleId);
@@ -2599,7 +2724,7 @@ GridModel WiiUMenuApp::buildRootFolderModel() {
     for (const auto& pair : entries) {
         if (std::find(m_layoutSlots.begin(), m_layoutSlots.end(), pair.first) == m_layoutSlots.end()) {
             const std::size_t free = firstFreeSlot(
-                m_layoutSlots, std::clamp(m_config.gridColumns, 1, 8), perPage,
+                m_layoutSlots, effectiveGridColumns(), perPage,
                 m_appLayoutMode == AppLayoutMode::Grid,
                 [&](std::uint64_t id) {
                     auto it = entries.find(id);
@@ -2626,8 +2751,8 @@ GridModel WiiUMenuApp::buildRootFolderModel() {
     std::vector<std::uint64_t> projected;
     if ((m_config.sortMode != 0 || m_config.alphaOrder) &&
         m_appLayoutMode == AppLayoutMode::Grid) {
-        const int columns = std::clamp(m_config.gridColumns, 1, 8);
-        const int gridRows = std::clamp(m_config.gridRows, 1, 5);
+        const int columns = effectiveGridColumns();
+        const int gridRows = effectiveGridRows();
         // With sortLargeTiles, applications that use a bigger tile also join
         // the order instead of staying anchored where they were placed.
         const bool sortLarge = m_config.sortLargeTiles || m_config.alphaOrder;
@@ -2774,8 +2899,8 @@ GridModel WiiUMenuApp::buildRootFolderModel() {
     }
     const auto& displaySlots = projected.empty() ? m_layoutSlots : projected;
 
-    const int columns = std::clamp(m_config.gridColumns, 1, 8);
-    const int rows = std::clamp(m_config.gridRows, 1, 5);
+    const int columns = effectiveGridColumns();
+    const int rows = effectiveGridRows();
     std::vector<int> coveredBy(displaySlots.size(), -1);
     if (m_appLayoutMode == AppLayoutMode::Grid) {
         for (int index = 0; index < static_cast<int>(displaySlots.size()); ++index) {
@@ -3040,8 +3165,8 @@ void WiiUMenuApp::completeDisplayModelApply(
         m_folderCoverCache.clear();
         m_folderPeekBorrowed.clear();
     }
-    int columns = std::clamp(m_config.gridColumns, 1, 8);
-    int rows = std::clamp(m_config.gridRows, 1, 5);
+    int columns = effectiveGridColumns();
+    int rows = effectiveGridRows();
     if (m_openFolderId != 0)
         std::tie(columns, rows) = folderGridDimensions(m_openFolderId);
     auto metrics = computeGridLayoutMetrics(columns, rows);
@@ -3621,9 +3746,9 @@ switchu::widgets::WidgetSize WiiUMenuApp::layoutSlotSpan(
         auto size = switchu::widgets::validatedSize(
             widget->type, widget->size, AppLayoutMode::Grid);
         size.columns = std::max(1, std::min(
-            size.columns, std::clamp(m_config.gridColumns, 1, 8)));
+            size.columns, effectiveGridColumns()));
         size.rows = std::max(1, std::min(
-            size.rows, std::clamp(m_config.gridRows, 1, 5)));
+            size.rows, effectiveGridRows()));
         return size;
     }
     return gameGridSize(titleId, AppLayoutMode::Grid);
@@ -3637,8 +3762,8 @@ int WiiUMenuApp::layoutSpanAnchorFor(const std::vector<std::uint64_t>& slots,
                                      int cell) const {
     if (cell < 0 || cell >= static_cast<int>(slots.size()))
         return -1;
-    const int columns = std::clamp(m_config.gridColumns, 1, 8);
-    const int rows = std::clamp(m_config.gridRows, 1, 5);
+    const int columns = effectiveGridColumns();
+    const int rows = effectiveGridRows();
     const int perPage = std::max(1, columns * rows);
     const int pageStart = (cell / perPage) * perPage;
     for (int anchor = pageStart; anchor <= cell; ++anchor) {
@@ -3665,8 +3790,8 @@ bool WiiUMenuApp::layoutFitsAt(const std::vector<std::uint64_t>& slots,
         return false;
     if (m_appLayoutMode == AppLayoutMode::DynamicLine)
         return true;
-    const int columns = std::clamp(m_config.gridColumns, 1, 8);
-    const int rows = std::clamp(m_config.gridRows, 1, 5);
+    const int columns = effectiveGridColumns();
+    const int rows = effectiveGridRows();
     const int perPage = std::max(1, columns * rows);
     const int local = anchor % perPage;
     size.columns = std::max(1, size.columns);
@@ -3699,8 +3824,8 @@ int WiiUMenuApp::layoutDropAnchorFor(const std::vector<std::uint64_t>& slots,
     if (layoutFitsAt(slots, dropCell, size))
         return dropCell;
 
-    const int columns = std::clamp(m_config.gridColumns, 1, 8);
-    const int rows = std::clamp(m_config.gridRows, 1, 5);
+    const int columns = effectiveGridColumns();
+    const int rows = effectiveGridRows();
     const int perPage = std::max(1, columns * rows);
     const int pageStart = (dropCell / perPage) * perPage;
     const int dropLocal = dropCell % perPage;
@@ -3743,8 +3868,8 @@ bool WiiUMenuApp::canPlaceGridItem(int targetSlot,
         return false;
     size = m_appLayoutMode == AppLayoutMode::DynamicLine
         ? switchu::widgets::WidgetSize{1, 1} : size;
-    const int columns = std::clamp(m_config.gridColumns, 1, 8);
-    const int rows = std::clamp(m_config.gridRows, 1, 5);
+    const int columns = effectiveGridColumns();
+    const int rows = effectiveGridRows();
     const int perPage = columns * rows;
     const int local = targetSlot % perPage;
     const int targetColumn = local % columns;
@@ -3792,8 +3917,8 @@ bool WiiUMenuApp::canPlaceGridItem(int targetSlot,
 
 void WiiUMenuApp::normalizeWidgetPlacements() {
     if (m_layoutSlots.empty()) return;
-    const int columns = std::clamp(m_config.gridColumns, 1, 8);
-    const int rows = std::clamp(m_config.gridRows, 1, 5);
+    const int columns = effectiveGridColumns();
+    const int rows = effectiveGridRows();
     const int perPage = std::max(1, columns * rows);
 
     struct Placement {
@@ -4736,8 +4861,8 @@ void WiiUMenuApp::layoutPrefetchWindow(int& page, int& pageSize) const {
             pageSize = std::max(1, m_grid->iconsPerPage());
             page = m_grid->currentPage();
         } else {
-            int cols = std::clamp(m_config.gridColumns, 1, 8);
-            int rows = std::clamp(m_config.gridRows, 1, 5);
+            int cols = effectiveGridColumns();
+            int rows = effectiveGridRows();
             if (m_openFolderId != 0)
                 std::tie(cols, rows) = folderGridDimensions(m_openFolderId);
             pageSize = std::max(1, cols * rows);
@@ -4942,8 +5067,8 @@ bool WiiUMenuApp::tryCommitInPlaceLayoutMorph(std::uint64_t focused) {
         icon->setPosterFrame(posterTile);
     }
 
-    int columns = std::clamp(m_config.gridColumns, 1, 8);
-    int rows = std::clamp(m_config.gridRows, 1, 5);
+    int columns = effectiveGridColumns();
+    int rows = effectiveGridRows();
     if (m_openFolderId != 0)
         std::tie(columns, rows) = folderGridDimensions(m_openFolderId);
     auto metrics = computeGridLayoutMetrics(columns, rows);
@@ -5912,7 +6037,7 @@ void WiiUMenuApp::finishCloseFolder(std::uint32_t oldId, bool preserveEditMode) 
     if (m_leftSidebar) m_leftSidebar->setVisible(true);
     m_sidebar.setStripPlateSuppressed(false);
     if (m_rightSidebar) m_rightSidebar->setVisible(true);
-    m_grid->setRect({kGridRectX, kGridRectY, kGridRectW, kGridRectH});
+    m_grid->setRect({kGridRectX, kGridRectY, homeGridRectW(), homeGridRectH()});
     applyDisplayModel(buildRootFolderModel(), folderTitleId(oldId), false, {}, true);
     configureDynamicLineNavigation();
     // Leaving Grid-default folders back to single-row HOME can clear poster
@@ -7005,7 +7130,7 @@ void WiiUMenuApp::buildGrid() {
                   static_cast<int>(m_appLayoutMode));
 
     m_grid = std::make_shared<IconGrid>();
-    m_grid->setRect({kGridRectX, kGridRectY, kGridRectW, kGridRectH});
+    m_grid->setRect({kGridRectX, kGridRectY, homeGridRectW(), homeGridRectH()});
     // Snap to the saved layout immediately — morphing Grid→Line on HOME return
     // briefly showed the grid under/after the leave splash.
     m_grid->setLayoutMode(m_appLayoutMode, false);
@@ -7014,8 +7139,8 @@ void WiiUMenuApp::buildGrid() {
     // boot ignored the Translate setting until a rebuild happened to fix it.
     m_grid->setSlideTransition(m_config.pageTransitionMode == 0);
     m_grid->setup(std::move(icons),
-                  std::clamp(m_config.gridColumns, 1, 8),
-                  std::clamp(m_config.gridRows, 1, 5),
+                  effectiveGridColumns(),
+                  effectiveGridRows(),
                   gridMetrics.cellW, gridMetrics.cellH,
                   gridMetrics.padX, gridMetrics.padY);
     applyIconPresentation();
@@ -8091,6 +8216,15 @@ void WiiUMenuApp::onUpdate(float dt) {
         m_lockGuardPending = false;
         refreshLockProfilesState();
         beginLockSettingsVerify(m_pendingLockUid);
+    }
+    // Flip-Grip: L3 cycles HOME orientation through the configured mask, so the
+    // console can be flipped without opening Settings.
+    if (m_config.homeOrientationCycle != 0
+        && app().input().isDown(nxui::Button::LStick)
+        && !(m_settings && m_settings->isActive())
+        && !(m_themeShop && m_themeShop->isActive())
+        && !(m_dialog && m_dialog->isActive())) {
+        cycleHomeOrientation();
     }
     if (m_systemAsleep) {
         // Console is asleep. Application stopped presenting frames, so the only
@@ -10877,8 +11011,8 @@ void WiiUMenuApp::createPage() {
         return;
     }
 
-    const int cols = std::clamp(m_config.gridColumns, 1, 8);
-    const int rows = std::clamp(m_config.gridRows, 1, 5);
+    const int cols = effectiveGridColumns();
+    const int rows = effectiveGridRows();
     const int perPage = std::max(1, cols * rows);
     const int pages = m_grid->totalPages();
     if (pages >= kMaxHomePages)

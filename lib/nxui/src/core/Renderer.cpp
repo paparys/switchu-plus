@@ -42,6 +42,34 @@ static void ortho(float* m, float w, float h) {
     m[15] =  1.f;
 }
 
+// Flip-Grip: the UI is laid out in a logical canvas (720x1280 in portrait) and
+// projected into the 1280x720 framebuffer rotated, so the panel presents an
+// upright tall HOME. `quarters` is the buffer rotation, matching
+// DisplayOrientation.
+static void orthoRotated(float* m, float fbW, float fbH, int quarters) {
+    std::memset(m, 0, 16 * sizeof(float));
+    m[10] = -1.f;
+    m[15] =  1.f;
+    switch (quarters & 3) {
+        case 1: // Rot90: (lx,ly) -> FB (ly, fbH-lx)
+            m[ 4] =  2.f / fbW;  m[12] = -1.f;
+            m[ 1] =  2.f / fbH;  m[13] = -1.f;
+            break;
+        case 2: // Rot180: (lx,ly) -> FB (fbW-lx, fbH-ly)
+            m[ 0] = -2.f / fbW;  m[12] =  1.f;
+            m[ 5] =  2.f / fbH;  m[13] = -1.f;
+            break;
+        case 3: // Rot270: (lx,ly) -> FB (fbW-ly, lx)
+            m[ 4] = -2.f / fbW;  m[12] =  1.f;
+            m[ 1] = -2.f / fbH;  m[13] =  1.f;
+            break;
+        case 0:
+        default:
+            ortho(m, fbW, fbH);
+            break;
+    }
+}
+
 Renderer::Renderer(GpuDevice& gpu) : m_gpu(gpu) {
     m_clipStack.reserve(8);
     // Descriptor slots churn every icon swap; reserving keeps the frame path
@@ -383,11 +411,60 @@ void Renderer::updateProjection() {
     int slot = m_gpu.slot();
     auto* ubo = static_cast<uint8_t*>(m_gpu.vsUboCpuAddr(slot));
     VsUniforms vs;
-    ortho(vs.projection, (float)m_gpu.width(), (float)m_gpu.height());
+    orthoRotated(vs.projection, (float)m_gpu.width(), (float)m_gpu.height(),
+                 static_cast<int>(m_layoutOrientation));
     std::memcpy(ubo, &vs, sizeof(vs));
 
     auto cmd = m_gpu.cmdBuf();
     cmd.bindUniformBuffer(DkStage_Vertex, 0, m_gpu.vsUboGpuAddr(slot), GpuDevice::VS_UBO_SIZE);
+}
+
+void Renderer::setLayoutOrientation(DisplayOrientation orientation,
+                                    float logicalW, float logicalH) {
+    if (orientation == m_layoutOrientation
+        && (logicalW == m_layoutW || logicalW <= 0.f)
+        && (logicalH == m_layoutH || logicalH <= 0.f))
+        return;
+    flush();
+    m_layoutOrientation = orientation;
+    const bool portrait = orientation == DisplayOrientation::Rot90
+        || orientation == DisplayOrientation::Rot270;
+    m_layoutW = portrait ? (logicalW > 0.f ? logicalW : (float)m_gpu.height()) : 0.f;
+    m_layoutH = portrait ? (logicalH > 0.f ? logicalH : (float)m_gpu.width()) : 0.f;
+}
+
+Rect Renderer::layoutToFramebuffer(const Rect& logical) const {
+    if (m_layoutOrientation == DisplayOrientation::Landscape0)
+        return logical;
+    const float fbW = static_cast<float>(m_gpu.width());
+    const float fbH = static_cast<float>(m_gpu.height());
+    auto map = [&](float lx, float ly) -> Vec2 {
+        switch (m_layoutOrientation) {
+            case DisplayOrientation::Rot90:  return {ly, fbH - lx};
+            case DisplayOrientation::Rot270: return {fbW - ly, lx};
+            case DisplayOrientation::Rot180: return {fbW - lx, fbH - ly};
+            case DisplayOrientation::Landscape0:
+            default: return {lx, ly};
+        }
+    };
+    const Vec2 c0 = map(logical.x, logical.y);
+    const Vec2 c1 = map(logical.x + logical.width, logical.y);
+    const Vec2 c2 = map(logical.x, logical.y + logical.height);
+    const Vec2 c3 = map(logical.x + logical.width, logical.y + logical.height);
+    const float minX = std::min(std::min(c0.x, c1.x), std::min(c2.x, c3.x));
+    const float maxX = std::max(std::max(c0.x, c1.x), std::max(c2.x, c3.x));
+    const float minY = std::min(std::min(c0.y, c1.y), std::min(c2.y, c3.y));
+    const float maxY = std::max(std::max(c0.y, c1.y), std::max(c2.y, c3.y));
+    return {minX, minY, maxX - minX, maxY - minY};
+}
+
+void Renderer::drawTextureFramebufferCover(const Texture* tex, const Color& tint,
+                                           float scale) {
+    const float s = scale > 0.01f ? scale : 1.f;
+    const float w = layoutWidth();
+    const float h = layoutHeight();
+    const Rect dest{(w - w * s) * 0.5f, (h - h * s) * 0.5f, w * s, h * s};
+    drawTexture(tex, dest, tint);
 }
 
 void Renderer::flush() {
@@ -476,7 +553,7 @@ void Renderer::restoreRenderTarget() {
         cmd.setScissors(0, DkScissor{0, 0,
             (uint32_t)fbWidth, (uint32_t)fbHeight});
     } else {
-        cmd.setScissors(0, uiScissor(m_clipStack.back(), fbWidth, fbHeight));
+        cmd.setScissors(0, uiScissor(layoutToFramebuffer(m_clipStack.back()), fbWidth, fbHeight));
     }
 
     updateProjection();
@@ -1053,7 +1130,7 @@ void Renderer::pushClipRect(const Rect& r) {
     const int fbWidth  = m_gpu.framebufferWidth();
     const int fbHeight = m_gpu.framebufferHeight();
     m_clipStack.push_back(clip);
-    m_gpu.cmdBuf().setScissors(0, uiScissor(clip, fbWidth, fbHeight));
+    m_gpu.cmdBuf().setScissors(0, uiScissor(layoutToFramebuffer(clip), fbWidth, fbHeight));
 }
 
 void Renderer::popClipRect() {

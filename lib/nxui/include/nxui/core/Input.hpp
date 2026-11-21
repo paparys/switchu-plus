@@ -1,5 +1,6 @@
 #pragma once
 #include <switch.h>
+#include <nxui/core/DisplayOrientation.hpp>
 #include <cstdint>
 
 namespace nxui {
@@ -61,6 +62,11 @@ public:
 
     bool  hasUserActivity() const;
 
+    // Flip-Grip portrait: unrotate panel touch and stick axes into the logical
+    // canvas the renderer projects, so hit-tests match the visible UI.
+    void setDisplayOrientation(DisplayOrientation orientation,
+                               float logicalW = 0.f, float logicalH = 0.f);
+
 private:
     PadState m_pad{};
     uint64_t m_kDown = 0;
@@ -75,6 +81,9 @@ private:
     float m_touchX = 0, m_touchY = 0;
     float m_touchStartX = 0, m_touchStartY = 0;
     uint64_t m_touchStartTick = 0;
+    DisplayOrientation m_displayOrientation = DisplayOrientation::Landscape0;
+    float m_logicalW = 0.f;
+    float m_logicalH = 0.f;
 };
 
 } // namespace nxui

@@ -1,5 +1,6 @@
 #pragma once
 #include <nxui/core/Types.hpp>
+#include <nxui/core/DisplayOrientation.hpp>
 #include <nxui/core/GpuDevice.hpp>
 #ifdef NXUI_BACKEND_DEKO3D
 #include <deko3d.hpp>
@@ -81,6 +82,10 @@ public:
     void drawGradientRectH(const Rect& r, const Color& left, const Color& right);
     void drawTexture(const Texture* tex, const Rect& dest, const Color& tint = Color::white());
     void drawTextureSub(const Texture* tex, const Rect& src, const Rect& dest, const Color& tint = Color::white());
+    /// Draw an already framebuffer-shaped capture so it covers the panel under
+    /// the current layout projection (wallpaper / leave splash in portrait).
+    void drawTextureFramebufferCover(const Texture* tex, const Color& tint = Color::white(),
+                                     float scale = 1.f);
     void drawTextureRounded(const Texture* tex, const Rect& dest, float radius, const Color& tint = Color::white());
     void drawTextureSubRounded(const Texture* tex, const Rect& src, const Rect& dest,
                                float radius, const Color& tint = Color::white());
@@ -119,9 +124,21 @@ public:
     void pushClipRect(const Rect& r);
     void popClipRect();
 
-    // Screen dimensions
+    // Screen dimensions (framebuffer)
     int width()  const { return m_gpu.width(); }
     int height() const { return m_gpu.height(); }
+
+    // Flip-Grip portrait: widgets draw in a logical canvas that the projection
+    // rotates into the framebuffer. Landscape is identity.
+    void setLayoutOrientation(DisplayOrientation orientation,
+                              float logicalW = 0.f, float logicalH = 0.f);
+    DisplayOrientation layoutOrientation() const { return m_layoutOrientation; }
+    float layoutWidth() const {
+        return m_layoutW > 0.f ? m_layoutW : static_cast<float>(m_gpu.width());
+    }
+    float layoutHeight() const {
+        return m_layoutH > 0.f ? m_layoutH : static_cast<float>(m_gpu.height());
+    }
 
     // Flush current batch
     void flush();
@@ -237,6 +254,12 @@ private:
     std::uint32_t m_drawCalls = 0;
     // Frame whose reusable backdrop capture is already in the offscreen target.
     std::uint64_t m_reuseCaptureFrame = 0;
+    DisplayOrientation m_layoutOrientation = DisplayOrientation::Landscape0;
+    float m_layoutW = 0.f;
+    float m_layoutH = 0.f;
+    // Logical clip rect → framebuffer AABB for the scissor under rotation.
+    Rect layoutToFramebuffer(const Rect& logical) const;
+
     static constexpr int WHITE_TEX_SLOT = 0;
 
     // Offscreen target descriptor slots

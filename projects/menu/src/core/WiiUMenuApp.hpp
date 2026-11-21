@@ -7,6 +7,7 @@
 #include <nxui/Theme.hpp>
 #include "widgets/IconGrid.hpp"
 #include "core/GridModel.hpp"
+#include "core/HomeLayoutMetrics.hpp"
 #include "widgets/SelectionCursor.hpp"
 #include "widgets/WaraWaraBackground.hpp"
 #include "widgets/DateTimeWidget.hpp"
@@ -635,6 +636,22 @@ private:
     void setHomeLayoutPreset(HomeLayoutPreset preset);
     HomeLayoutPreset homeLayoutPreset() const { return m_homeLayout; }
     void applyHomeLayoutTilePresentation();
+    // Flip-Grip portrait: swap the logical canvas, projection and grid packing.
+    void applyHomeOrientation(HomeOrientation orientation, bool persist = false);
+    void cycleHomeOrientation();
+    HomeOrientation homeOrientation() const { return m_layoutMetrics.orientation; }
+    int effectiveGridColumns() const {
+        return m_layoutMetrics.gridColumns(m_config.gridColumns);
+    }
+    int effectiveGridRows() const {
+        return m_layoutMetrics.gridRows(m_config.gridRows);
+    }
+    // Saved tile spans that cannot pack the active grid shrink (4x2 -> 2x2 on
+    // portrait 3x5); the stored size is left alone.
+    switchu::widgets::WidgetSize fitHomeTileSize(switchu::widgets::WidgetSize size) const;
+    // HOME grid band in the active logical canvas.
+    float homeGridRectW() const;
+    float homeGridRectH() const;
     float homeTileAspectFor(std::uint64_t titleId) const;
     // Keeps the Change View button's single-row state in sync with the view.
     void syncLayoutFlipState();
@@ -1111,6 +1128,11 @@ private:
     std::uint64_t m_steamGridDbLastCompletedTitleId = 0;
     bool m_steamGridDbWasRunning = false;
     HomeLayoutPreset m_homeLayout = HomeLayoutPreset::Carousel;
+    HomeLayoutMetrics m_layoutMetrics;
+    // separatePortraitLayout keeps the two arrangements apart; the one that is
+    // not active rides along in its own vector.
+    std::vector<uint64_t> m_portraitLayoutSlots;
+    std::vector<uint64_t> m_landscapeLayoutSlots;
     AppLayoutMode m_appLayoutMode = AppLayoutMode::DynamicLine;
     bool m_settingsNeedRefresh        = false;
     std::string m_loadedRegularFontPath;

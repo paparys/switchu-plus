@@ -315,6 +315,13 @@ struct AppConfig {
     int lockScreenZoomDir = 0;
     // Wipe exit direction: 0 = Up, 1 = Right, 2 = Down, 3 = Left.
     int lockScreenWipeDir = 1;
+    // HOME presentation from 1.4.2's Flip-Grip: "landscape" or one of the
+    // quarter turns. Portrait lays the grid out on a 720x1280 logical canvas.
+    std::string homeOrientation = "landscape";
+    // Orientation cycle mask for the L3 shortcut (bit per orientation).
+    int homeOrientationCycle = 0x0F;
+    // Keep the portrait HOME arrangement separate from the landscape one.
+    bool separatePortraitLayout = false;
     // Lock view D-pad passcode: four directional steps (U/D/L/R) that must be
     // pressed in order. Off by default; the lock screen falls back to swipe /
     // any-button unlock while this is false.

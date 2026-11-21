@@ -4,6 +4,13 @@
 
 namespace nxui {
 
+namespace {
+// Panel touch coordinates arrive in framebuffer space (the 1280x720 buffer),
+// while widgets live in the projected logical canvas.
+constexpr float kTouchFbW = 1280.f;
+constexpr float kTouchFbH = 720.f;
+} // namespace
+
 void Input::initialize() {
     padConfigureInput(8, HidNpadStyleSet_NpadStandard);
     padInitializeAny(&m_pad);
@@ -11,6 +18,13 @@ void Input::initialize() {
 }
 
 void Input::shutdown() {
+}
+
+void Input::setDisplayOrientation(DisplayOrientation orientation,
+                                  float logicalW, float logicalH) {
+    m_displayOrientation = orientation;
+    m_logicalW = logicalW;
+    m_logicalH = logicalH;
 }
 
 void Input::update() {
@@ -27,10 +41,48 @@ void Input::update() {
     m_rx = rs.x / 32767.f;
     m_ry = rs.y / 32767.f;
 
+    // Flip-Grip: a physically right push must still move the focus right on the
+    // rotated UI, so sticks are expressed in logical-canvas axes too.
+    if (m_displayOrientation != DisplayOrientation::Landscape0) {
+        const float slx = m_lx, sly = m_ly, srx = m_rx, sry = m_ry;
+        switch (m_displayOrientation) {
+            case DisplayOrientation::Rot90:
+                m_lx = -sly; m_ly = slx; m_rx = -sry; m_ry = srx; break;
+            case DisplayOrientation::Rot180:
+                m_lx = -slx; m_ly = -sly; m_rx = -srx; m_ry = -sry; break;
+            case DisplayOrientation::Rot270:
+                m_lx = sly; m_ly = -slx; m_rx = sry; m_ry = -srx; break;
+            case DisplayOrientation::Landscape0:
+            default:
+                break;
+        }
+    }
+
     HidTouchScreenState tState = {};
     bool hardwareTouching = hidGetTouchScreenStates(&tState, 1) && tState.count > 0;
     float hardwareTouchX = hardwareTouching ? tState.touches[0].x : m_touchX;
     float hardwareTouchY = hardwareTouching ? tState.touches[0].y : m_touchY;
+    if (hardwareTouching) {
+        const float fx = hardwareTouchX;
+        const float fy = hardwareTouchY;
+        switch (m_displayOrientation) {
+            case DisplayOrientation::Rot90:
+                hardwareTouchX = kTouchFbH - fy;
+                hardwareTouchY = fx;
+                break;
+            case DisplayOrientation::Rot180:
+                hardwareTouchX = kTouchFbW - fx;
+                hardwareTouchY = kTouchFbH - fy;
+                break;
+            case DisplayOrientation::Rot270:
+                hardwareTouchX = fy;
+                hardwareTouchY = kTouchFbW - fx;
+                break;
+            case DisplayOrientation::Landscape0:
+            default:
+                break;
+        }
+    }
 
     m_wasTouching = m_touching;
     if (hardwareTouching) {
