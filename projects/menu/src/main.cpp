@@ -143,6 +143,7 @@ extern "C" void userAppInit(void) {
     plInitialize(PlServiceType_System);
     setInitialize();
     setsysInitialize();
+    hidsysInitialize();
     accountInitialize(AccountServiceType_Application);
     psmInitialize();
     lblInitialize();
@@ -153,6 +154,7 @@ extern "C" void userAppExit(void) {
     lblExit();
     psmExit();
     accountExit();
+    hidsysExit();
     setsysExit();
     setExit();
     plExit();
@@ -184,6 +186,7 @@ extern "C" void __appInit(void) {
     timeInitialize();
     __libnx_init_time();
     setsysInitialize();
+    hidsysInitialize();
     setInitialize();
     plInitialize(PlServiceType_System);
     psmInitialize();
@@ -293,6 +296,7 @@ extern "C" void __appExit(void) {
     appletExit();
 
     setExit();
+    hidsysExit();
     setsysExit();
     timeExit();
 

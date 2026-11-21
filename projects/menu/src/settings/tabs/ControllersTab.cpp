@@ -3,6 +3,25 @@
 #include <switch.h>
 #include <algorithm>
 
+namespace {
+
+bool readUsbFullKeyEnabled() {
+    bool val = false;
+    if (R_SUCCEEDED(hidsysIsUsbFullKeyControllerEnabled(&val)))
+        return val;
+    if (R_SUCCEEDED(setsysGetUsbFullKeyEnableFlag(&val)))
+        return val;
+    return false;
+}
+
+void writeUsbFullKeyEnabled(bool enabled) {
+    // Persist (stock Controllers setting) and apply live for USB / 2.4 GHz dongles.
+    setsysSetUsbFullKeyEnableFlag(enabled);
+    hidsysEnableUsbFullKeyController(enabled);
+}
+
+} // namespace
+
 SettingsScreen::Tab settings::tabs::ControllersTab::build(SettingsScreen& screen) {
     (void)screen;
     using Tab = SettingsScreen::Tab;
@@ -84,14 +103,15 @@ SettingsScreen::Tab settings::tabs::ControllersTab::build(SettingsScreen& screen
     }
 
     {
-        SettingItem it; it.label = i18n.tr("settings.controllers.usb_wired", "USB Wired Communication"); it.type = ItemType::Toggle;
-        it.description = i18n.tr("settings.controllers.usb_wired_desc", "Use USB wired mode to reduce latency on compatible controllers.");
+        // Stock HOME Controllers page name — needed for Pro / 8BitDo 2.4 GHz dongles.
+        SettingItem it; it.label = i18n.tr("settings.controllers.usb_wired", "Pro Controller Wired Communication"); it.type = ItemType::Toggle;
+        it.description = i18n.tr("settings.controllers.usb_wired_desc", "Allow Pro Controllers over USB or a 2.4 GHz dongle.");
         bool val = false;
-        setsysGetUsbFullKeyEnableFlag(&val);
+        val = readUsbFullKeyEnabled();
         it.boolVal = val;
         it.anim01 = val ? 1.f : 0.f;
         it.onChange = [](SettingItem& self) {
-            setsysSetUsbFullKeyEnableFlag(self.boolVal);
+            writeUsbFullKeyEnabled(self.boolVal);
         };
         t.items.push_back(std::move(it));
     }
