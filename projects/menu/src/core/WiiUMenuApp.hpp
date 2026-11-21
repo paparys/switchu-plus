@@ -522,6 +522,9 @@ private:
     /// Sleep-only Lock view (not AppLayoutMode). Curtain unlock restores HOME.
     void enterLockView(bool instant = false);
     void finishExitLockView(bool resumeSuspended);
+    /// Lock settings guard: hold a code change until the current code is entered.
+    void beginLockSettingsVerify(const std::string& uidHex);
+    void applyPendingLockChange();
     bool lockViewActive() const { return m_lockViewActive; }
     void applyLockScreenClockFont();
     void refreshLockClockFontEntries();
@@ -770,6 +773,15 @@ private:
     std::uint64_t m_lockReturnTitleId = 0;
     int m_lockExitCursorHoldFrames = 0;
     bool m_lockViewActive = false;
+    // Settings guard state (Lock Sign-in's guarded settings, fork dialect).
+    bool m_lockSettingsVerified = false;
+    bool m_lockVerifySettings = false;
+    bool m_pendingLockChange = false;
+    bool m_pendingLockEnabled = false;
+    std::string m_pendingLockUid;
+    std::string m_pendingLockCode;
+    bool m_lockGuardPending = false;
+    std::optional<AccountUid> m_lockEntryUidRestore;
     bool m_lockEntryPending = false;
     bool m_lockProfileSelectActive = false;
     bool m_lockAfterProfilePick = false;

@@ -411,6 +411,7 @@ bool AppConfig::load() {
     heroBackdropBlur = std::clamp(heroBackdropBlur, 0, 100);
     lockScreenWipeDir = std::clamp(lockScreenWipeDir, 0, 3);
     readJsonOpt(j, "lockPadCodeEnabled", lockPadCodeEnabled);
+    readJsonOpt(j, "lockSettingsGuard", lockSettingsGuard);
     readJsonOpt(j, "lockPadCode", lockPadCode);
     lockPadCodes.clear();
     if (auto it = j.find("lockPadCodes"); it != j.end() && it->is_object()) {
@@ -897,6 +898,7 @@ bool AppConfig::save(bool writeUserSettings) const {
     j["heroBackdropResolution"] = std::clamp(heroBackdropResolution, 0, 2);
     j["heroBackdropBlur"] = std::clamp(heroBackdropBlur, 0, 100);
     j["lockPadCodeEnabled"] = lockPadCodeEnabled;
+    j["lockSettingsGuard"] = lockSettingsGuard;
     j["lockPadCode"] = lockPadCode;
     {
         nlohmann::json codes = nlohmann::json::object();

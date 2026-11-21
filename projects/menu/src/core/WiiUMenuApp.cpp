@@ -8085,6 +8085,13 @@ void WiiUMenuApp::finalizeRefresh() {
 
 void WiiUMenuApp::onUpdate(float dt) {
     perf::tick(dt);
+    // Lock settings guard: revert the edited row and ask for the current code
+    // on the next frame, so the settings list is not rebuilt mid-callback.
+    if (m_lockGuardPending) {
+        m_lockGuardPending = false;
+        refreshLockProfilesState();
+        beginLockSettingsVerify(m_pendingLockUid);
+    }
     if (m_systemAsleep) {
         // Console is asleep. Application stopped presenting frames, so the only
         // work left is reading the wake notification: the frame work in
@@ -8432,6 +8439,64 @@ void WiiUMenuApp::restoreFocusAfterLock() {
     ensureHomeTitleFocus(m_lockReturnTitleId);
 }
 
+void WiiUMenuApp::beginLockSettingsVerify(const std::string& uidHex) {
+    if (!m_lockScreen || !m_settings || m_lockViewActive)
+        return;
+
+    m_lockVerifySettings = true;
+    m_lockEntryUidRestore = m_lockEntryUid;
+
+    // Verify the code of the profile being edited, not the session's profile.
+    bool haveAccount = false;
+    if (uidHex.size() == 32) {
+        AccountUid account{};
+        account.uid[0] = std::strtoull(uidHex.substr(0, 16).c_str(), nullptr, 16);
+        account.uid[1] = std::strtoull(uidHex.substr(16, 16).c_str(), nullptr, 16);
+        if (accountUidIsValid(&account)) {
+            m_lockEntryUid = account;
+            haveAccount = true;
+        }
+    }
+    if (!haveAccount)
+        m_lockEntryUid.reset();
+
+    m_lockEntryReturnFocus = m_settings.get();
+    DebugLog::log("[lock] settings guard — verifying code before change (uid=%s)",
+                  uidHex.empty() ? "<default>" : uidHex.c_str());
+    enterLockView(false);
+}
+
+void WiiUMenuApp::applyPendingLockChange() {
+    if (!m_pendingLockChange)
+        return;
+
+    m_pendingLockChange = false;
+    const std::string uid = m_pendingLockUid;
+    const bool enabled = m_pendingLockEnabled;
+    const std::string code = m_pendingLockCode;
+    m_pendingLockUid.clear();
+    m_pendingLockCode.clear();
+
+    if (uid.empty()) {
+        m_config.lockPadCodeEnabled = enabled;
+        m_config.lockPadCode = code;
+    } else {
+        m_config.lockPadCodes[uid] = enabled ? code : std::string();
+    }
+    m_config.save();
+    m_lockSettingsVerified = true;
+    if (enabled && !m_lockEntryUid && uid.size() == 32) {
+        AccountUid account{};
+        account.uid[0] = std::strtoull(uid.substr(0, 16).c_str(), nullptr, 16);
+        account.uid[1] = std::strtoull(uid.substr(16, 16).c_str(), nullptr, 16);
+        if (accountUidIsValid(&account))
+            m_lockEntryUid = account;
+    }
+    refreshLockProfilesState();
+    DebugLog::log("[lock] settings guard — verified, code change applied (enabled=%d)",
+                  enabled ? 1 : 0);
+}
+
 void WiiUMenuApp::finishExitLockView(bool resumeSuspended) {
     m_lockEntryPending = false;
     m_lockProfileSelectActive = false;
@@ -8440,6 +8505,12 @@ void WiiUMenuApp::finishExitLockView(bool resumeSuspended) {
     // Lock reopen directly in Lock instead of showing the account picker.
     m_lockEntryReturnFocus = nullptr;
     m_lockEntryInstant = false;
+    const bool returnToSettings = m_lockVerifySettings;
+    m_lockVerifySettings = false;
+    if (returnToSettings) {
+        m_lockEntryUid = m_lockEntryUidRestore;
+        m_lockEntryUidRestore.reset();
+    }
 #ifdef SWITCHU_MENU
     if (resumeSuspended) {
         // Stay on Lock until the title claims the foreground — revealing HOME
@@ -8473,6 +8544,11 @@ void WiiUMenuApp::finishExitLockView(bool resumeSuspended) {
     beginForcedCursorTeleport();
     m_leaveCaptureLockCursor = true;
     m_lockExitCursorHoldFrames = 3;
+    if (returnToSettings) {
+        // Come back to Settings, not the grid, once the guard is satisfied.
+        m_lockReturnTitleId = 0;
+        m_lockReturnFocus = m_settings.get();
+    }
     restoreFocusAfterLock();
     snapCursorToFocus();
     if (m_cursor) {
@@ -8486,6 +8562,8 @@ void WiiUMenuApp::finishExitLockView(bool resumeSuspended) {
     m_lockReturnTitleId = 0;
 
     m_startLocked = false;
+    if (returnToSettings)
+        applyPendingLockChange();
     DebugLog::log("[lock] Lock view -> HOME layout=%d", static_cast<int>(m_appLayoutMode));
 }
 

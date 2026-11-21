@@ -788,6 +788,26 @@ void WiiUMenuApp::createSettings() {
         }
         while (clean.size() < 4)
             clean.push_back('U');
+        // Settings guard (Lock Sign-in's guarded settings): changing an existing
+        // code requires entering it first. Hold the change, show the Lock view
+        // to verify, then re-apply once it is satisfied.
+        if (m_config.lockSettingsGuard && !m_lockSettingsVerified) {
+            bool currentEnabled = false;
+            std::string currentCode;
+            lockCodeForUidHex(uid, currentEnabled, currentCode);
+            if (currentEnabled) {
+                m_pendingLockChange = true;
+                m_pendingLockEnabled = enabled;
+                m_pendingLockUid = uid;
+                m_pendingLockCode = clean;
+                // Rows snap back and the Lock view opens on the next frame:
+                // mutating the settings list from inside its change callback
+                // would rebuild the row that is currently dispatching.
+                m_lockGuardPending = true;
+                DebugLog::log("[lock] settings guard — change held for verification");
+                return;
+            }
+        }
         if (uid.empty()) {
             m_config.lockPadCodeEnabled = enabled;
             m_config.lockPadCode = clean;
@@ -1375,6 +1395,11 @@ void WiiUMenuApp::createSettings() {
             focusManager().setFocus(m_dialog.get());
         });
     m_settings->onClosed([this]() {
+        m_lockSettingsVerified = false;
+        m_lockGuardPending = false;
+        m_pendingLockChange = false;
+        m_pendingLockUid.clear();
+        m_pendingLockCode.clear();
         m_navigator.routeDidClose(switchu::navigation::Route::Settings);
         if (m_configSaveFuture.valid())
             m_configSaveFuture.wait();

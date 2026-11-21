@@ -504,6 +504,8 @@ void LockScreen::setPadCode(bool enabled, const std::string& code) {
         clean.push_back('U');
     m_padCodeEnabled = enabled;
     m_padCode = std::move(clean);
+    m_padFailCount = 0;
+    m_padLockoutT = 0.f;
     m_padInput.clear();
     m_padErrorT = 0.f;
     wireActions();
@@ -511,6 +513,8 @@ void LockScreen::setPadCode(bool enabled, const std::string& code) {
 
 void LockScreen::appendPadStep(char step) {
     if (!m_active || m_unlocking || m_age < kInputGuard)
+        return;
+    if (padLockedOut())
         return;
     if (m_padInput.size() >= 4)
         m_padInput.clear();
@@ -523,14 +527,34 @@ void LockScreen::appendPadStep(char step) {
 void LockScreen::submitPadCode() {
     if (!m_active || m_unlocking || m_age < kInputGuard)
         return;
+    if (padLockedOut())
+        return;
     if (m_padInput.size() == 4 && m_padInput == m_padCode) {
         m_padInput.clear();
         m_padErrorT = 0.f;
+        m_padFailCount = 0;
+        m_padLockoutT = 0.f;
         beginCurtainUnlock();
         return;
     }
     m_padInput.clear();
-    m_padErrorT = 1.4f;
+    // Throttle guessing: five misses lock code entry for half a minute.
+    ++m_padFailCount;
+    if (m_padFailCount >= kPadFailLimit) {
+        m_padFailCount = 0;
+        m_padLockoutT = kPadLockoutSec;
+        m_padErrorT = 0.f;
+    } else {
+        m_padErrorT = 1.4f;
+    }
+}
+
+std::string LockScreen::padLockoutHint() const {
+    char buf[96];
+    const std::string fmt = nxui::I18n::instance().tr(
+        "lock.code_locked", "Try again in %.0fs");
+    std::snprintf(buf, sizeof(buf), fmt.c_str(), std::ceil(m_padLockoutT));
+    return buf;
 }
 
 void LockScreen::clearPadInput() {
@@ -540,6 +564,9 @@ void LockScreen::clearPadInput() {
 
 void LockScreen::resumeGame() {
     if (!m_active || !m_canResume || m_unlocking || m_age < kInputGuard)
+        return;
+    // Resume is a way out of Lock, so it needs the code just like Unlock.
+    if (m_padCodeEnabled)
         return;
     // Keep Lock painted until the suspended title takes the foreground —
     // hiding here flashed HOME for a frame.
@@ -603,7 +630,15 @@ void LockScreen::handleTouch(nxui::Input& input) {
         if (progress >= kSwipeCommit || flick >= kSwipeFlickPx) {
             if (m_transition != Transition::Zoom)
                 m_zoom.set(1.f, 0.30f, nxui::Easing::outCubic);
-            beginCurtainUnlock();
+            if (m_padCodeEnabled) {
+                // A swipe is not a way past the D-pad code: ease the curtain
+                // back instead of unlocking (the old path skipped the code).
+                m_curtain.set(0.f, 0.30f, nxui::Easing::outCubic);
+                m_fade.set(1.f, 0.30f, nxui::Easing::outCubic);
+                m_zoom.set(1.f, 0.36f, nxui::Easing::outBack);
+            } else {
+                beginCurtainUnlock();
+            }
         } else {
             m_curtain.set(0.f, 0.30f, nxui::Easing::outCubic);
             m_fade.set(1.f, 0.30f, nxui::Easing::outCubic);
@@ -671,6 +706,8 @@ void LockScreen::refreshClock() {
 }
 
 void LockScreen::update(float dt) {
+    if (m_padLockoutT > 0.f)
+        m_padLockoutT = std::max(0.f, m_padLockoutT - dt);
     if (m_padErrorT > 0.f)
         m_padErrorT = std::max(0.f, m_padErrorT - dt);
     if (!m_active)
@@ -1074,12 +1111,15 @@ void LockScreen::render(nxui::Renderer& ren) {
                                     th.cursorNormal.withAlpha(fade * 0.85f), 1.5f * zoom);
             }
         }
-        const std::string hint = error
+        const std::string hint = padLockedOut()
+            ? padLockoutHint()
+            : error
             ? nxui::I18n::instance().tr("lock.code_wrong", "Wrong code")
             : nxui::I18n::instance().tr("lock.code_hint", "Enter code");
         nxui::Font* hintFont = m_smallFont ? m_smallFont : m_font;
         drawCentered(ren, hint, y0 + cellH + 34.f, hintFont,
-                     error ? bad.withAlpha(fade) : inkSoft, 0.92f, dx, dy, zoom);
+                     (error || padLockedOut()) ? bad.withAlpha(fade) : inkSoft,
+                     0.92f, dx, dy, zoom);
         if (!error && !m_padInput.empty()) {
             drawCentered(ren, nxui::I18n::instance().tr("lock.code_clear", "B clears"),
                          y0 + cellH + 56.f, hintFont,

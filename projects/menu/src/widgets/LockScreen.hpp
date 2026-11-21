@@ -146,6 +146,14 @@ private:
     std::string m_padCode = "UDLR";
     std::string m_padInput;
     float m_padErrorT = 0.f;
+    // Wrong-code throttling: after kPadFailLimit misses, code entry is ignored
+    // until the lockout runs out (matches Lock Sign-in's failed-attempt limit).
+    static constexpr int kPadFailLimit = 5;
+    static constexpr float kPadLockoutSec = 30.f;
+    bool padLockedOut() const { return m_padLockoutT > 0.f; }
+    std::string padLockoutHint() const;
+    int m_padFailCount = 0;
+    float m_padLockoutT = 0.f;
 
     nxui::Texture m_heroTex;
     std::vector<std::uint8_t> m_pendingHero;

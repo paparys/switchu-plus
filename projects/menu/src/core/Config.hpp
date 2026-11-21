@@ -319,6 +319,8 @@ struct AppConfig {
     // pressed in order. Off by default; the lock screen falls back to swipe /
     // any-button unlock while this is false.
     bool lockPadCodeEnabled = false;
+    // Require the current D-pad code before it can be changed in Settings.
+    bool lockSettingsGuard = true;
     std::string lockPadCode = "UDLR";
     // Per-user lock codes keyed by AccountUid hex. An empty value explicitly
     // disables the code for that user; a missing entry inherits the legacy
