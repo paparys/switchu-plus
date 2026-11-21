@@ -13,6 +13,32 @@ SettingsScreen::Tab settings::tabs::StyleTab::build(SettingsScreen& screen) {
     SettingsScreen::Tab tab;
     tab.name = i18n.tr("settings.tabs.style", "Style");
 
+    // System-wide typeface. The face is swapped at runtime for every widget
+    // that shares the app fonts, so the clock, grid labels, dialogs and these
+    // rows all change together.
+    if (!screen.m_uiFontEntries.empty()) {
+        SettingItem font;
+        font.type = ItemType::Selector;
+        font.label = i18n.tr("settings.style.ui_font", "System font");
+        font.description = i18n.tr("settings.style.ui_font_desc",
+            "Typeface for the whole menu, including the clock. Theme follows the "
+            "active theme's font; fonts shipped by installed themes appear here too.");
+        for (const auto& entry : screen.m_uiFontEntries)
+            font.options.push_back(entry.label);
+        font.intVal = switchu::lockfonts::indexForId(screen.m_uiFontEntries,
+                                                     screen.m_uiFontId);
+        font.onChange = [&screen](SettingItem& self) {
+            if (screen.m_uiFontEntries.empty())
+                return;
+            const int idx = std::clamp(self.intVal, 0,
+                                       (int)screen.m_uiFontEntries.size() - 1);
+            screen.m_uiFontId = screen.m_uiFontEntries[(size_t)idx].id;
+            if (screen.m_uiFontCb)
+                screen.m_uiFontCb(screen.m_uiFontId);
+        };
+        tab.items.push_back(std::move(font));
+    }
+
     // Style lab. Every default matches the shipped look, so the section is a
     // place to discover the controls rather than a change users must undo.
     auto addSection = [&tab](std::string label) {

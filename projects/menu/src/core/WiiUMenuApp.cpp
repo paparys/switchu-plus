@@ -1332,7 +1332,16 @@ void WiiUMenuApp::onDestroy() {
 
 void WiiUMenuApp::loadResources() {
     DebugLog::log("[init] loadResources: regular font");
-    std::string fontPath = std::string(SD_ASSETS) + "/fonts/DejaVuSans.ttf";
+    // The system font setting applies before the first frame: "theme" resolves
+    // to the active theme face, anything else to a built-in or package font.
+    m_uiFontEntries = switchu::lockfonts::buildEntries(m_allPresets);
+    const ThemePreset bootPreset = buildEffectiveThemePreset();
+    const std::string bootThemeFontPath =
+        resolveThemeAssetPath(bootPreset, bootPreset.fonts.regularPath);
+    std::string fontPath = switchu::lockfonts::resolvePath(
+        m_config.uiFontId, m_uiFontEntries, SD_ASSETS, bootThemeFontPath);
+    if (fontPath.empty())
+        fontPath = std::string(SD_ASSETS) + "/fonts/DejaVuSans.ttf";
     if (m_fontNormal.load(app().gpu(), app().renderer(), fontPath, 24))
         m_loadedRegularFontPath = fontPath;
     DebugLog::log("[init] loadResources: small font");
@@ -8558,6 +8567,39 @@ void WiiUMenuApp::applyLockScreenClockFont() {
             : m_loadedRegularFontPath);
     m_lockScreen->setTimeFontSource(&app().gpu(), &app().renderer(), path);
     m_lockScreen->warmTimeFont();
+}
+
+void WiiUMenuApp::applyUiFont() {
+    if (m_uiFontEntries.empty())
+        m_uiFontEntries = switchu::lockfonts::buildEntries(m_allPresets);
+    const ThemePreset effective = buildEffectiveThemePreset();
+    const std::string themePath =
+        resolveThemeAssetPath(effective, effective.fonts.regularPath);
+    const std::string path = switchu::lockfonts::resolvePath(
+        m_config.uiFontId, m_uiFontEntries, SD_ASSETS, themePath);
+    if (path.empty())
+        return;
+
+    auto& gpu = app().gpu();
+    auto& ren = app().renderer();
+    // Font::load destroys the old glyph textures and atlases.
+    gpu.waitIdle();
+    const bool normalLoaded = m_fontNormal.load(gpu, ren, path, 24);
+    const bool smallLoaded = m_fontSmall.load(gpu, ren, path, 18);
+    if (normalLoaded)
+        m_loadedRegularFontPath = path;
+    if (smallLoaded)
+        m_loadedSmallFontPath = path;
+    DebugLog::log("[font] system UI font: %s (%d/%d)", path.c_str(),
+                  normalLoaded ? 1 : 0, smallLoaded ? 1 : 0);
+
+    if (m_settings) {
+        m_settings->setUiFontEntries(m_uiFontEntries);
+        m_settings->setUiFontState(m_config.uiFontId);
+        // Row heights were measured with the old face; rebuild on the next
+        // frame so the row that triggered the change is not freed under itself.
+        m_settings->requestUiFontRefresh();
+    }
 }
 
 void WiiUMenuApp::restoreFocusAfterLock() {

@@ -207,6 +207,7 @@ bool AppConfig::load() {
     readJsonOpt(j, "cursorMotionMode", cursorMotionMode);
     readJsonOpt(j, "pageTransitionMode", pageTransitionMode);
     readJsonOpt(j, "uiLanguageOverride", uiLanguageOverride);
+    readJsonOpt(j, "uiFontId", uiFontId);
     readJsonOpt(j, "soundPreset", soundPreset);
     readJsonOpt(j, "defaultProfileEnabled", defaultProfileEnabled);
     readJsonOpt(j, "defaultProfileUid", defaultProfileUid);
@@ -570,6 +571,7 @@ bool AppConfig::load() {
     cursorMotionMode = std::clamp(cursorMotionMode, 0, 1);
     pageTransitionMode = std::clamp(pageTransitionMode, 0, 1);
     if (uiLanguageOverride.empty()) uiLanguageOverride = "auto";
+    if (uiFontId.empty()) uiFontId = "theme";
     if (soundPreset.empty()) soundPreset = "wiiu";
     if (!defaultProfileEnabled) defaultProfileUid.clear();
     accessibilitySpeechRate = std::clamp(accessibilitySpeechRate, 120, 320);
@@ -743,6 +745,7 @@ bool AppConfig::save(bool writeUserSettings) const {
     j["cursorMotionMode"] = std::clamp(cursorMotionMode, 0, 1);
     j["pageTransitionMode"] = std::clamp(pageTransitionMode, 0, 1);
     j["uiLanguageOverride"] = uiLanguageOverride;
+    j["uiFontId"] = uiFontId;
     j["soundPreset"] = soundPreset;
     j["defaultProfileEnabled"] = defaultProfileEnabled;
     j["defaultProfileUid"] = defaultProfileEnabled ? defaultProfileUid : std::string();

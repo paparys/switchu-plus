@@ -9,66 +9,6 @@ GlassPanel::GlassPanel() {}
 
 namespace {
 
-void drawPanelMaterialTexture(Renderer& ren, const Rect& r, float radius,
-                              float opacity, float intensity) {
-    float mat = std::clamp(opacity * intensity, 0.f, 1.f);
-    if (mat <= 0.004f)
-        return;
-
-    float innerRadius = std::max(0.f, radius - 1.5f);
-    Rect inner = r.shrunk(1.5f);
-    Rect lower = {
-        inner.x + 1.f,
-        inner.y + inner.height * 0.48f,
-        std::max(0.f, inner.width - 2.f),
-        std::max(0.f, inner.height * 0.50f)
-    };
-
-    ren.drawRoundedRect(inner, Color::white().withAlpha(0.030f * mat), innerRadius);
-    ren.drawRoundedRect(lower, Color::black().withAlpha(0.040f * mat),
-                        std::max(0.f, innerRadius * 0.72f));
-    ren.drawRoundedRectOutline(inner,
-                               Color::white().withAlpha(0.090f * mat),
-                               innerRadius,
-                               1.f);
-    ren.drawRoundedRectOutline(r.shrunk(3.f),
-                               Color::black().withAlpha(0.050f * mat),
-                               std::max(0.f, radius - 3.f),
-                               1.f);
-
-    Rect grain = r.shrunk(5.f);
-    if (grain.width <= 4.f || grain.height <= 4.f)
-        return;
-
-    float step = std::clamp(grain.height * 0.28f, 9.f, 16.f);
-    int lineCount = std::min(22, std::max(3, (int)((grain.width + grain.height) / step)));
-    float diag = grain.height * 0.72f;
-    for (int i = 0; i < lineCount; ++i) {
-        float x0 = grain.x - grain.height * 0.45f + i * step;
-        float x1 = x0 + diag;
-        if (x1 < grain.x || x0 > grain.right())
-            continue;
-        Color c = (i % 2 == 0)
-            ? Color::white().withAlpha(0.020f * mat)
-            : Color::black().withAlpha(0.014f * mat);
-        ren.drawLine({std::max(grain.x, x0), grain.bottom() - 2.f},
-                     {std::min(grain.right(), x1), grain.y + 2.f},
-                     c,
-                     1.f);
-    }
-
-    int speckles = std::min(9, std::max(2, (int)(grain.width / 34.f)));
-    for (int i = 0; i < speckles; ++i) {
-        float t = (float)(i + 1) / (float)(speckles + 1);
-        float x = grain.x + std::fmod((t * 37.0f + r.x * 0.013f), 1.0f) * grain.width;
-        float y = grain.y + std::fmod((t * 23.0f + r.y * 0.017f), 1.0f) * grain.height;
-        Color c = (i % 2 == 0)
-            ? Color::white().withAlpha(0.026f * mat)
-            : Color::black().withAlpha(0.020f * mat);
-        ren.drawCircle({x, y}, 0.8f, c, 8);
-    }
-}
-
 // Rounded-rect perimeter point at t in [0, 1], clockwise from the top-left
 // straight edge. Used by the gradient fill so its silhouette matches the flat
 // rounded fill exactly.
@@ -229,12 +169,9 @@ void GlassPanel::onRender(Renderer& ren) {
         ren.drawRoundedRect(r, m_backingColor.withAlpha(op), m_radius);
     }
 
-    if (m_blurEnabled && !solidOpacity && op > 0.01f) {
-        // Capture and blur only this panel's region plus the kernel spread,
-        // instead of the whole offscreen target.
-        ren.captureSharedBackdrop(r, m_blurRadius, m_blurPasses);
-        ren.drawOffscreenRounded(0, r, m_radius, Color::white().withAlpha(op));
-    }
+    // The frosted backdrop is gone for good: a panel is a flat tinted surface
+    // over whatever is behind it. Nothing samples the offscreen targets here,
+    // which also keeps a scrolling list from paying for a blur capture.
 
     if (m_gradientEnabled) {
         // The shortcut strip already resolves its stops through the opacity
@@ -248,20 +185,9 @@ void GlassPanel::onRender(Renderer& ren) {
         ren.drawRoundedRect(r, body, m_radius);
     }
 
-    const float grain = std::clamp(ren.panelGrainPct() / 100.f, 0.f, 1.f);
-    if (m_materialTextureEnabled)
-        drawPanelMaterialTexture(ren, r, m_radius, op, m_materialTextureIntensity);
-    if (m_panelGrainEnabled && grain > 0.001f)
-        drawPanelMaterialTexture(ren, r, m_radius, op, grain * 0.85f);
-
+    // Grain, speckles and the specular rim belonged to the liquid-glass pass.
+    // A plate is now one filled shape plus an optional hairline border.
     const float borderScale = std::clamp(ren.panelBorderPct() / 100.f, 0.f, 2.f);
-    if (m_panelHighlightEnabled && m_highlight.a > 0.01f && op > 0.01f) {
-        ren.pushClipRect({r.x, r.y, r.width, 2.f});
-        ren.drawRoundedRectOutline(r.shrunk(0.5f),
-                                   m_highlight.withAlpha(m_highlight.a * 0.65f * op * borderScale),
-                                   m_radius - 0.5f, 1.f);
-        ren.popClipRect();
-    }
 
     if (m_borderW > 0.f)
         ren.drawRoundedRectOutline(r, m_border.withAlpha(m_border.a * op * borderScale),

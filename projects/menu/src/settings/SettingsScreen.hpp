@@ -2,6 +2,7 @@
 
 #include "TabbedOverlayScreen.hpp"
 #include "core/AppLayoutMode.hpp"
+#include "widgets/LockClockFonts.hpp"
 #include <cstdint>
 #include <functional>
 #include <future>
@@ -59,6 +60,16 @@ public:
     void onAllAppsColumnsChange(IntCb cb) { m_allAppsColumnsCb = std::move(cb); }
     void onAllAppsRowsChange(IntCb cb)    { m_allAppsRowsCb = std::move(cb); }
     void onUiLanguageChange(StringCb cb) { m_uiLanguageCb = std::move(cb); }
+    void onUiFontChange(StringCb cb) { m_uiFontCb = std::move(cb); }
+    void setUiFontState(const std::string& id) {
+        m_uiFontId = id.empty() ? "theme" : id;
+    }
+    void setUiFontEntries(std::vector<switchu::lockfonts::Entry> entries) {
+        m_uiFontEntries = std::move(entries);
+    }
+    // The font swap happens inside a row's onChange; rebuilding the tab there
+    // would free that row mid-callback. Defer it to the next frame.
+    void requestUiFontRefresh() { m_uiFontRebuildPending = true; }
     void onClockUse12HourChange(BoolCb cb) { m_clockUse12HourCb = std::move(cb); }
     void onWebClockSyncChange(BoolCb cb) { m_webClockSyncCb = std::move(cb); }
     using ExternalToastCb = std::function<void(const std::string& msg, float holdSeconds)>;
@@ -568,6 +579,7 @@ private:
     IntCb m_allAppsColumnsCb;
     IntCb m_allAppsRowsCb;
     StringCb m_uiLanguageCb;
+    StringCb m_uiFontCb;
     BoolCb m_clockUse12HourCb;
     BoolCb m_webClockSyncCb;
     ExternalToastCb m_externalToastCb;
@@ -700,6 +712,9 @@ private:
     int m_allAppsColumns = 6;
     int m_allAppsRows = 3;
     std::string m_uiLanguageOverride = "auto";
+    std::string m_uiFontId = "theme";
+    std::vector<switchu::lockfonts::Entry> m_uiFontEntries;
+    bool m_uiFontRebuildPending = false;
     bool m_clockUse12Hour = false;
     bool m_webClockSyncEnabled = false;
     bool m_clockSyncToastFailureOnly = false;

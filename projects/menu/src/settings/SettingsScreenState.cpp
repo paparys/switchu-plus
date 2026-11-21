@@ -515,6 +515,11 @@ void SettingsScreen::applyLookPresetName(int slot, const std::string& name) {
 
 void SettingsScreen::onContentUpdate(float dt) {
     pollTabLoaders();
+    if (m_uiFontRebuildPending) {
+        m_uiFontRebuildPending = false;
+        // New face: row heights and pill widths were measured with the old one.
+        rebuildCurrentTab();
+    }
     if (m_lockProfileRefreshPending) {
         m_lockProfileRefreshPending = false;
         // Selecting another user changes every value below the selector, so

@@ -3941,13 +3941,10 @@ void QuickSettingsOverlay::render(nxui::Renderer& ren) {
             } // visibleH
         }
 
-        // Frosted player card — sample the cached cover blur (no per-frame re-blur).
+        // Player card is a flat tinted plate. The frosted cover sample it used
+        // to composite was the last liquid-glass surface in the menu.
         constexpr float kFsCardRadius = 18.f;
         nxui::Rect fsCard = computeCoverFsCardRect();
-        if (canBlur && m_coverFsBlurCached) {
-            ren.drawOffscreenRounded(kCoverFsBlurTarget, fsCard, kFsCardRadius,
-                                     nxui::Color(1.f, 1.f, 1.f, alpha));
-        }
         nxui::Color fsFill = lightMode
             ? nxui::Color(0.97f, 0.98f, 1.f, 0.52f * alpha)
             : (m_theme

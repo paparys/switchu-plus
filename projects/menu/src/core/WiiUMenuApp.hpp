@@ -528,6 +528,10 @@ private:
     void applyPendingLockChange();
     bool lockViewActive() const { return m_lockViewActive; }
     void applyLockScreenClockFont();
+    // Reload the app's normal/small faces from Config::uiFontId. Every widget
+    // holds a pointer to these two Font objects, so one reload restyles the
+    // whole menu, the clock included.
+    void applyUiFont();
     void refreshLockClockFontEntries();
     void restoreFocusAfterLock();
     void pollSleepNotifications();
@@ -786,6 +790,7 @@ private:
     std::shared_ptr<ProfileCarouselScreen> m_profileCarousel;
     std::shared_ptr<LockScreen> m_lockScreen;
     std::vector<switchu::lockfonts::Entry> m_lockClockFontEntries;
+    std::vector<switchu::lockfonts::Entry> m_uiFontEntries;
     nxui::Widget* m_lockReturnFocus = nullptr;
     std::uint64_t m_lockReturnTitleId = 0;
     int m_lockExitCursorHoldFrames = 0;

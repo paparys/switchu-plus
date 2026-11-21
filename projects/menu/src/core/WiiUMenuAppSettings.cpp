@@ -362,6 +362,17 @@ void WiiUMenuApp::createSettings() {
             m_allAppsScreen->setGridShape(m_config.allAppsColumns, m_config.allAppsRows);
     });
     m_settings->setUiLanguageOverride(m_config.uiLanguageOverride);
+    if (m_uiFontEntries.empty())
+        m_uiFontEntries = switchu::lockfonts::buildEntries(m_allPresets);
+    m_settings->setUiFontEntries(m_uiFontEntries);
+    m_settings->setUiFontState(m_config.uiFontId);
+    m_settings->onUiFontChange([this](const std::string& id) {
+        if (m_config.uiFontId == id)
+            return;
+        m_config.uiFontId = id.empty() ? std::string("theme") : id;
+        m_config.save();
+        applyUiFont();
+    });
     m_settings->setClockUse12HourState(m_config.clockUse12Hour);
     m_settings->setWebClockSyncState(m_config.webClockSyncEnabled);
     m_settings->setAccessibilityEnabledState(m_config.accessibilityEnabled);
@@ -4783,11 +4794,29 @@ void WiiUMenuApp::applyThemeResources(const ThemePreset& preset) {
     bool settingsLayoutNeedsRebuild = false;
 
     const bool regularFontExists = !regularFontPath.empty() && pathExists(regularFontPath);
-    const std::string desiredRegularFontPath = regularFontExists ? regularFontPath : fallbackFontPath;
+    const bool smallFontExists = !smallFontPath.empty() && pathExists(smallFontPath);
+
+    // A user-chosen system font outranks the theme face: switching themes must
+    // not quietly undo the System font setting.
+    std::string uiFontOverride;
+    if (!m_config.uiFontId.empty() && m_config.uiFontId != "theme") {
+        if (m_uiFontEntries.empty())
+            m_uiFontEntries = switchu::lockfonts::buildEntries(m_allPresets);
+        const std::string resolved = switchu::lockfonts::resolvePath(
+            m_config.uiFontId, m_uiFontEntries, SD_ASSETS,
+            regularFontExists ? regularFontPath : fallbackFontPath);
+        if (!resolved.empty() && pathExists(resolved))
+            uiFontOverride = resolved;
+    }
+
+    const std::string desiredRegularFontPath = !uiFontOverride.empty()
+        ? uiFontOverride
+        : (regularFontExists ? regularFontPath : fallbackFontPath);
     const bool regularFontNeedsReload = forceResourceReload || m_loadedRegularFontPath != desiredRegularFontPath;
 
-    const bool smallFontExists = !smallFontPath.empty() && pathExists(smallFontPath);
-    const std::string desiredSmallFontPath = smallFontExists ? smallFontPath : fallbackFontPath;
+    const std::string desiredSmallFontPath = !uiFontOverride.empty()
+        ? uiFontOverride
+        : (smallFontExists ? smallFontPath : fallbackFontPath);
     const bool smallFontNeedsReload = forceResourceReload || m_loadedSmallFontPath != desiredSmallFontPath;
 
     const std::string defaultGameCardPath = std::string(SD_ASSETS) + "/icons/default/gamecard.png";

@@ -32,6 +32,9 @@ struct AppConfig {
     // 0 = pages slide sideways, 1 = pages swap instantly.
     int pageTransitionMode = 0;
     std::string uiLanguageOverride = "auto";
+    // System-wide UI typeface. "theme" follows the active theme's font; any
+    // other value is a font id from lockfonts (built-in name or path:<abs>).
+    std::string uiFontId = "theme";
     std::string soundPreset = "wiiu";
     bool  defaultProfileEnabled = false;
     std::string defaultProfileUid;
