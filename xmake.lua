@@ -6,7 +6,7 @@ add_repositories("switch-repo https://github.com/PoloNX/switch-repo.git")
 includes("toolchain/*.lua")
 add_rules("mode.debug", "mode.release")
 
-local version = "1.4.0"
+local version = "1.4.2"
 local version_define = string.format('SWITCHU_VERSION="%s"', version)
 
 set_version(version)
@@ -48,6 +48,7 @@ target("nxui")
     add_files("lib/nxui/src/widgets/*.cpp")
     add_files("lib/nxui/src/focus/*.cpp")
     add_files("lib/nxui/src/core/Font.cpp")
+    add_files("lib/nxui/src/core/SharedFonts.cpp")
 
     if get_config("backend") == "sdl2" then
         add_defines("NXUI_BACKEND_SDL2", {public = true})
@@ -210,6 +211,8 @@ target("SwitchU")
         add_linkorders(is_mode("debug") and "deko3dd" or "deko3d", "nx")
     end
     add_syslinks("nx")
+    -- CLOCK_MONOTONIC from the CPU counter (projects/menu/src/services/SystemTime.cpp).
+    add_ldflags("-Wl,--wrap=clock_gettime", {force = true})
 
     if is_mode("release") then
         add_cxflags("-O3", "-ffast-math", {force = true})

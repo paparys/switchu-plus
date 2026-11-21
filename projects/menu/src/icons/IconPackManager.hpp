@@ -9,11 +9,12 @@ namespace switchu::icons {
 inline constexpr const char* kDefaultPackId = "default";
 
 // Theme-bundled icon sets appear as theme:<themeFolder> (e.g. theme:iisu).
-// Glyphs stay under sdmc:/config/SwitchU/themes/<folder>/assets/icons/.
+// Glyphs live under <themeRoot>/assets/icons/ for both shop and manual installs.
 // Use a string literal array (not const char*) so sizeof gives the text length.
 inline constexpr char kThemePackPrefix[] = "theme:";
 inline constexpr std::size_t kThemePackPrefixLen = sizeof(kThemePackPrefix) - 1; // 6
 inline constexpr const char* kInstalledThemesDir = "sdmc:/config/SwitchU/themes";
+inline constexpr const char* kManualThemesDir = "sdmc:/switch/SwitchU/themes";
 
 // Writable pack directory on the SD card. Downloaded packs land here even in
 // the homebrew build, where the built-in packs are read from romfs.
@@ -32,6 +33,7 @@ inline constexpr const char* kPackGlyphFiles[] = {
 };
 inline constexpr int kPackGlyphCount = 6;
 inline constexpr const char* kChangeViewFile = "change_view.png";
+inline constexpr const char* kScreenRotateFile = "screen_rotate.png";
 inline constexpr const char* kAtmosPackId = "atmos";
 inline constexpr const char* kMusicGlyphFiles[] = {
     "prev.png",

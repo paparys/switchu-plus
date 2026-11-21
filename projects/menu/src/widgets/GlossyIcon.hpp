@@ -121,10 +121,18 @@ public:
         m_folderPeeks = peeks;
         m_folderPeekCount = std::clamp(count, 0, switchu::folders::kFolderPeekMax);
     }
+    void setFolderPeekGrid(int columns, int rows) {
+        m_folderPeekColumns = std::clamp(columns, 1, switchu::folders::kFolderPeekMaxColumns);
+        m_folderPeekRows = std::clamp(rows, 1, switchu::folders::kFolderPeekMaxRows);
+    }
+    int folderPeekColumns() const { return m_folderPeekColumns; }
+    int folderPeekRows() const { return m_folderPeekRows; }
     int folderPeekCount() const { return m_folderPeekCount; }
     void clearFolderPeeks() {
         m_folderPeeks.fill(nullptr);
         m_folderPeekCount = 0;
+        m_folderPeekColumns = 2;
+        m_folderPeekRows = 3;
     }
     void setThemeMode(nxui::ThemeMode mode) { m_themeMode = mode; }
     void setFont(nxui::Font* font) {
@@ -172,10 +180,30 @@ public:
         m_consoleBatteryPercent = std::clamp(percentage, 0, 100);
         m_consoleBatteryCharging = charging;
     }
+    enum class BatteryDeviceKind { JoyLeft, JoyRight, Pro };
+    struct ControllerBattery {
+        int percent = 0;
+        bool charging = false;
+        std::string label;
+        BatteryDeviceKind kind = BatteryDeviceKind::Pro;
+        nxui::Color tint{1.f, 1.f, 1.f, 1.f};
+        bool hasColor = false;
+    };
+    void setControllerBatteries(std::vector<ControllerBattery> batteries) {
+        m_controllerBatteries = std::move(batteries);
+    }
+    void setConsoleRailColors(nxui::Color left, nxui::Color right) {
+        m_batteryRailLeft = left;
+        m_batteryRailRight = right;
+    }
     void setBatteryIconTextures(nxui::Texture* console,
-                                nxui::Texture*,
-                                nxui::Texture*) {
+                                nxui::Texture* joyconLeft,
+                                nxui::Texture* joyconRight,
+                                nxui::Texture* pro = nullptr) {
         m_batteryConsoleIcon = console;
+        m_batteryJoyconLeftIcon = joyconLeft;
+        m_batteryJoyconRightIcon = joyconRight;
+        m_batteryProIcon = pro;
     }
     void setWideGameTextures(nxui::Texture* hero, nxui::Texture* logo) {
         m_wideGameHero = hero;
@@ -183,6 +211,8 @@ public:
     }
     nxui::Texture* wideGameHero() const { return m_wideGameHero; }
     nxui::Texture* wideGameLogo() const { return m_wideGameLogo; }
+    void setTallGamePoster(nxui::Texture* poster) { m_tallGamePoster = poster; }
+    nxui::Texture* tallGamePoster() const { return m_tallGamePoster; }
     int gridSpanColumns() const { return m_widgetColumns; }
     int gridSpanRows() const { return m_widgetRows; }
 
@@ -229,6 +259,7 @@ private:
     nxui::Texture*    m_gameCardTex = nullptr;
     nxui::Texture*    m_wideGameHero = nullptr;
     nxui::Texture*    m_wideGameLogo = nullptr;
+    nxui::Texture*    m_tallGamePoster = nullptr;
     uint64_t    m_titleId = 0;
     bool        m_focused = false;
     bool        m_focusable = true;
@@ -249,7 +280,13 @@ private:
     float       m_skeletonT = 0.f;
     int         m_consoleBatteryPercent = 0;
     bool        m_consoleBatteryCharging = false;
+    std::vector<ControllerBattery> m_controllerBatteries;
     nxui::Texture* m_batteryConsoleIcon = nullptr;
+    nxui::Texture* m_batteryJoyconLeftIcon = nullptr;
+    nxui::Texture* m_batteryJoyconRightIcon = nullptr;
+    nxui::Texture* m_batteryProIcon = nullptr;
+    nxui::Color m_batteryRailLeft{0.043f, 0.725f, 0.902f, 1.f};
+    nxui::Color m_batteryRailRight{0.902f, 0.f, 0.071f, 1.f};
 
     nxui::AnimatedFloat m_animScale;
     nxui::AnimatedFloat m_appearOpacity;
@@ -278,6 +315,8 @@ private:
     bool          m_folderPeekComposite = false;
     std::array<nxui::Texture*, switchu::folders::kFolderPeekMax> m_folderPeeks{};
     int           m_folderPeekCount = 0;
+    int           m_folderPeekColumns = 2;
+    int           m_folderPeekRows = 3;
     std::uint64_t m_folderCoverTitleId = 0;
     nxui::ThemeMode m_themeMode = nxui::ThemeMode::Dark;
     nxui::Font*   m_font = nullptr;

@@ -109,6 +109,8 @@ public:
     std::uint32_t drawCallCount() const { return m_drawCalls; }
     void copyOffscreen(int srcTarget, int dstTarget);
     void drawOffscreen(int target, const Rect& dest, const Color& tint = Color::white());
+    void drawOffscreenFramebufferCover(int target, const Color& tint = Color::white(),
+                                       float scale = 1.f);
     void drawOffscreenRounded(int target, const Rect& dest, float radius,
                               const Color& tint = Color::white());
     void applyBlur(float radius = 1.0f, int passes = 2);
@@ -317,6 +319,11 @@ private:
     int   m_panelBorderPct = 100;
     int   m_panelGrainPct = 0;
     int   m_panelShadowPct = 0;
+
+    DisplayOrientation m_layoutOrientation = DisplayOrientation::Landscape0;
+    float m_layoutW = 0.f;
+    float m_layoutH = 0.f;
+    Rect layoutClipToFramebuffer(const Rect& logical) const;
 
     static inline std::string s_shaderBasePath = "romfs:/shaders/";
 };

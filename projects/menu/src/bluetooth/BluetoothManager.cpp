@@ -1,5 +1,8 @@
 #include "BluetoothManager.hpp"
 #include "core/DebugLog.hpp"
+#ifdef SWITCHU_MENU
+#include "smi_commands.hpp"
+#endif
 #include <atomic>
 #include <algorithm>
 #include <cctype>
@@ -38,6 +41,8 @@ std::atomic_bool g_discoveredChanged = false;
 std::atomic_bool g_threadRunning = false;
 std::atomic_int g_pendingOps = 0;
 std::atomic_bool g_discovering = false;
+// The search was started by the daemon (btm:sys refused it from this applet).
+std::atomic_bool g_discoveringViaDaemon = false;
 std::atomic_bool g_initialized = false;
 
 Thread g_thread;
@@ -369,12 +374,21 @@ void StartDiscovery() {
 }
 
 void StopDiscovery() {
-    Result rc = btmsysStopAudioDeviceDiscovery();
+    bool viaDaemon = g_discoveringViaDaemon;
+    Result rc = viaDaemon
+        ? switchu::menu::smi_cmd::setAudioDeviceDiscovery(false)
+        : btmsysStopAudioDeviceDiscovery();
+    if (R_FAILED(rc) && !viaDaemon) {
+        // A search found already running may be the daemon's (menu restarted).
+        viaDaemon = true;
+        rc = switchu::menu::smi_cmd::setAudioDeviceDiscovery(false);
+    }
     if (R_FAILED(rc))
-        DebugLog::log("[bt] StopDiscovery failed: 0x%x", rc);
+        DebugLog::log("[bt] StopDiscovery (%s) failed: 0x%x", viaDaemon ? "daemon" : "menu", rc);
     else
-        DebugLog::log("[bt] Discovery stopped");
+        DebugLog::log("[bt] Discovery stopped (%s)", viaDaemon ? "daemon" : "menu");
     g_discovering = false;
+    g_discoveringViaDaemon = false;
     g_discoveredChanged = true;
 }
 

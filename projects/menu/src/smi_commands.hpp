@@ -78,10 +78,12 @@ inline Result launchUserPage(AccountUid uid) {
     return pushOutStorage(buf, sizeof(buf));
 }
 
-static Result waitForCommandResponse(uint64_t requestId) {
+static Result waitForCommandResponse(uint64_t requestId,
+                                     int maxRetries = kCommandResponseRetries) {
     uint8_t response[smi::kStorageSize]{};
     size_t actual = 0;
-    for (int retry = 0; retry < kCommandResponseRetries; ++retry) {
+    const int retries = maxRetries > 0 ? maxRetries : 1;
+    for (int retry = 0; retry < retries; ++retry) {
         const Result rc = popInStorage(response, sizeof(response), &actual);
         if (R_SUCCEEDED(rc) && actual >= sizeof(smi::CommandHeader)) {
             smi::CommandHeader responseHeader{};
@@ -113,6 +115,26 @@ inline Result setManualDateTime(const smi::ManualDateTimeArgs& value) {
     return waitForCommandResponse(requestId);
 }
 
+inline Result setPosixNetworkTime(uint64_t posixUtc, bool wait = false) {
+    uint8_t buf[sizeof(smi::CommandHeader) + sizeof(smi::PosixTimeArgs)]{};
+    auto* hdr = reinterpret_cast<smi::CommandHeader*>(buf);
+    auto* args = reinterpret_cast<smi::PosixTimeArgs*>(buf + sizeof(smi::CommandHeader));
+
+    hdr->magic = smi::kCommandMagic;
+    hdr->message = static_cast<uint32_t>(smi::SystemMessage::SetPosixNetworkTime);
+    const uint64_t requestId = nextRequestId();
+    hdr->request_id = requestId;
+    args->posix_utc = posixUtc;
+
+    Result rc = pushOutStorage(buf, sizeof(buf));
+    if (R_FAILED(rc)) return rc;
+    if (!wait)
+        return 0;
+
+    // Short wait only — a 4s IPC stall freezes HOME. Daemon apply is fail-fast.
+    return waitForCommandResponse(requestId, 15);
+}
+
 inline Result setInternetTimeSync(bool enabled) {
     uint8_t buf[sizeof(smi::CommandHeader) + sizeof(smi::InternetTimeSyncArgs)]{};
     auto* hdr = reinterpret_cast<smi::CommandHeader*>(buf);
@@ -125,6 +147,21 @@ inline Result setInternetTimeSync(bool enabled) {
     args->enabled = enabled ? 1 : 0;
 
     Result rc = pushOutStorage(buf, sizeof(buf));
+    if (R_FAILED(rc)) return rc;
+
+    return waitForCommandResponse(requestId);
+}
+
+// Start or stop the Bluetooth audio device search from the daemon.
+inline Result setAudioDeviceDiscovery(bool start) {
+    const uint64_t requestId = nextRequestId();
+    const smi::CommandHeader hdr{
+        smi::kCommandMagic,
+        static_cast<uint32_t>(start ? smi::SystemMessage::StartAudioDiscovery
+                                    : smi::SystemMessage::StopAudioDiscovery),
+        requestId,
+    };
+    Result rc = pushOutStorage(&hdr, sizeof(hdr));
     if (R_FAILED(rc)) return rc;
 
     return waitForCommandResponse(requestId);
@@ -154,6 +191,25 @@ inline Result resumeApplication() {
 
 inline Result terminateApplication() {
     return sendSimple(smi::SystemMessage::TerminateApplication);
+}
+
+inline Result parentalAuthenticate(smi::ParentalAuthMode mode,
+                                   uint64_t titleId = 0,
+                                   AccountUid uid = {}) {
+    uint8_t buf[sizeof(smi::CommandHeader) + sizeof(smi::ParentalAuthArgs)]{};
+    auto* hdr = reinterpret_cast<smi::CommandHeader*>(buf);
+    auto* args = reinterpret_cast<smi::ParentalAuthArgs*>(buf + sizeof(smi::CommandHeader));
+    hdr->magic = smi::kCommandMagic;
+    hdr->message = static_cast<uint32_t>(smi::SystemMessage::ParentalAuthenticate);
+    hdr->request_id = nextRequestId();
+    args->mode = static_cast<uint8_t>(mode);
+    args->title_id = titleId;
+    std::memcpy(args->user_uid, &uid, sizeof(uid));
+    return pushOutStorage(buf, sizeof(buf));
+}
+
+inline Result parentalDismissLock() {
+    return sendSimple(smi::SystemMessage::ParentalDismissLock);
 }
 
 inline Result enterSleep()  { return sendSimple(smi::SystemMessage::EnterSleep); }

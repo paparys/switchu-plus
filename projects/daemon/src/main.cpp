@@ -8,6 +8,8 @@
 #include <switchu/ns_ext.hpp>
 #include <switchu/file_log.hpp>
 #include <switchu/sd_commit.hpp>
+#include <switchu/pctl_honor.hpp>
+#include <switch/applets/pctlauth.h>
 #include "app_manager.hpp"
 #include "ecs.hpp"
 #include "library_applet_runner.hpp"
@@ -250,6 +252,10 @@ static std::atomic<bool> g_batteryRefreshPending{true};
 // Extra forced pushes after MenuReady so a notify that races the menu's first
 // AppletStorage drain still lands (undock/redock was the only recovery before).
 static int g_batteryReadyPushesLeft = 0;
+// PSM events fire on plug/unplug, not every 1% drain. A slow heartbeat while
+// HOME is up keeps the pill in sync without a per-frame query.
+static uint64_t g_lastBatteryPollTick = 0;
+static constexpr uint64_t kBatteryHeartbeatNs = 30ULL * 1'000'000'000ULL;
 static std::atomic<Result> g_eventGcMountRc{0};
 static bool g_initialEventSkipped = false;
 static int  g_eventPollCountdown  = 0;
@@ -264,6 +270,7 @@ static int  g_menuFastExitCount = 0;
 // MenuReady for the current Album holder session. Used to detect BadGfxInit /
 // early aborts that exit before the menu can talk to the daemon.
 static bool g_menuReadyThisSession = false;
+static bool g_webClockSyncedThisBoot = false;
 static int  g_menuGfxRelaunchTries = 0;
 static int  g_menuGfxRelaunchDelay = 0;
 static bool g_menuGfxRelaunchPending = false;
@@ -286,6 +293,10 @@ static constexpr uint64_t kMenuEarlyExitNs = 10'000'000'000ULL;
 static constexpr uint64_t kHomeMenuSettleNsIdle = 80'000'000ULL;        // ~80ms
 static constexpr uint64_t kHomeMenuSettleNsSuspended = 300'000'000ULL;  // ~300ms
 static constexpr uint64_t kHomeMenuGfxFailSettleNs = 2'500'000'000ULL; // 2.5s before sole relaunch
+// HOME asked for the foreground but AE never sent ChangeIntoForeground (it
+// already arrived just before the request, e.g. right at an app launch). Past
+// this, launch the menu anyway instead of ignoring every later HOME.
+static constexpr uint64_t kHomeForegroundHandoffDeadlineNs = 2'000'000'000ULL; // 2s
 static constexpr const char* kLastGfxFailPath = "sdmc:/config/SwitchU/last_gfx_fail.txt";
 static uint64_t g_lastMenuLaunchTick = 0;
 static uint64_t g_lastMenuLaunchSuspended = 0;
@@ -334,6 +345,10 @@ static bool g_pendingForegroundAppletHome = false;
 static bool g_pendingHomeMenuLaunch = false;
 static const char* g_pendingHomeMenuSource = nullptr;
 static uint64_t g_pendingHomeMenuStartedAt = 0;
+// MainMenu for HOME; LockScreen when waking with Lock enabled + suspended game.
+static smi::MenuStartMode g_pendingHomeMenuMode = smi::MenuStartMode::MainMenu;
+// Non-zero when mode is LockScreen (menu startLocked belt).
+static uint8_t g_pendingHomeMenuLockWake = 0;
 static uint8_t g_lastBatteryPercent = 0xFF;
 static PsmChargerType g_lastChargerType = (PsmChargerType)0xFF;
 
@@ -654,10 +669,20 @@ static void cancelViewPolling(const char* reason) {
     g_eventPollsRemaining = 0;
 }
 
+static std::atomic<uint8_t> g_nextStatusLockWake{0};
+static std::atomic<bool> g_parentalLockActive{false};
+static uint64_t g_lastParentalPollTick = 0;
+static constexpr uint64_t kParentalPollNs = 2'000'000'000ULL;
+
+static void requestParentalLock(const char* source);
+
 static smi::SystemStatus buildSystemStatus() {
     smi::SystemStatus st{};
     st.suspended_app_id = daemon::app::suspendedTitleId();
     st.app_running = daemon::app::isRunning();
+    st.web_clock_synced = g_webClockSyncedThisBoot ? 1 : 0;
+    st.lock_wake = g_nextStatusLockWake.exchange(0);
+    st.parental_lock = g_parentalLockActive.load() ? 1 : 0;
     st.last_failure = g_lastOperationFailure;
     return st;
 }
@@ -703,6 +728,33 @@ static bool isBoostPerformanceConfiguration(u32 config) {
 
 static Result readPerformanceConfiguration(Service& apmSys, u32& out) {
     return serviceDispatchOut(&apmSys, 7, out);
+}
+
+// APM PerformanceMode 0/1 tracks docked state (sys-clk reads this via
+// apm GetPerformanceMode). Handheld + dock power → "Official charger".
+static u32 performanceModeForOperationMode() {
+    return (appletGetOperationMode() == AppletOperationMode_Console) ? 1u : 0u;
+}
+
+/// Re-assert Handheld(0) / Docked(1) from OperationMode without clearing CPU
+/// boost (safe while a title is running across dock/undock).
+static void syncPerformanceModeFromOperation(const char* source) {
+    if (hosversionBefore(7, 0, 0))
+        return;
+
+    ScopedService apmSys;
+    const Result openRc = smGetService(&apmSys.value, "apm:sys");
+    if (R_FAILED(openRc)) {
+        switchu::FileLog::log("[perf-config] %s open apm:sys FAIL: 0x%X", source, openRc);
+        return;
+    }
+
+    const u32 perfMode = performanceModeForOperationMode();
+    const Result reqRc = serviceDispatchIn(&apmSys.value, 0, perfMode);
+    const Result loadRc = serviceDispatch(&apmSys.value, 5);
+    switchu::FileLog::log(
+        "[perf-config] %s sync reqMode=%u req=0x%X load=0x%X",
+        source, perfMode, reqRc, loadRc);
 }
 
 static void restoreNormalPerformance(const char* source) {
@@ -762,21 +814,31 @@ static Result setLiveAutomaticCorrection(bool enabled) {
     return rc;
 }
 
+// btm:sys accepts the audio device search from the system applet (stock HOME
+// runs System Settings in qlaunch); the menu's library applet gets 0x4028F.
+// The session stays open for the daemon's lifetime once a search was asked.
+static Result setAudioDeviceDiscovery(bool start) {
+    static bool btmsysOpen = false;
+    if (!btmsysOpen) {
+        const Result rc = btmsysInitialize();
+        if (R_FAILED(rc))
+            return rc;
+        btmsysOpen = true;
+    }
+    return start ? btmsysStartAudioDeviceDiscovery() : btmsysStopAudioDeviceDiscovery();
+}
+
 static Result setInternetTimeSync(bool enabled) {
+    // setsys only — do not open time:a. That admin session is single-client and
+    // Discord Activity / similar sysmodules can hold it for the whole boot.
     const Result setsysRc =
         setsysSetUserSystemClockAutomaticCorrectionEnabled(enabled);
-    const Result liveRc = R_SUCCEEDED(setsysRc)
-        ? setLiveAutomaticCorrection(enabled)
-        : setsysRc;
-
     bool confirmed = !enabled;
     const Result confirmRc =
         setsysIsUserSystemClockAutomaticCorrectionEnabled(&confirmed);
     Result result = 0;
     if (R_FAILED(setsysRc)) {
         result = setsysRc;
-    } else if (R_FAILED(liveRc)) {
-        result = liveRc;
     } else if (R_FAILED(confirmRc)) {
         result = confirmRc;
     } else if (confirmed != enabled) {
@@ -784,10 +846,117 @@ static Result setInternetTimeSync(bool enabled) {
     }
 
     switchu::FileLog::log(
-        "[settings-time] daemon internetTimeSync enabled=%d setsys=0x%X live=0x%X confirm=0x%X state=%d result=0x%X",
-        enabled ? 1 : 0, setsysRc, liveRc, confirmRc,
+        "[settings-time] daemon internetTimeSync enabled=%d setsys=0x%X confirm=0x%X state=%d result=0x%X",
+        enabled ? 1 : 0, setsysRc, confirmRc,
         confirmed ? 1 : 0, result);
     return result;
+}
+
+static Result setClockFromPosix(u64 targetTimestamp) {
+    // Write through the daemon's existing time:s session. Never open time:a —
+    // that is the exclusive seat Discord can occupy. If the time sysmodule is
+    // busy this IPC waits here (worker thread only) until it is our turn.
+    const Result userRc = timeSetCurrentTime(TimeType_UserSystemClock, targetTimestamp);
+    const Result localRc = timeSetCurrentTime(TimeType_LocalSystemClock, targetTimestamp);
+    switchu::FileLog::log(
+        "[settings-time] daemon posix user=0x%X local=0x%X posix=%llu",
+        userRc, localRc, (unsigned long long)targetTimestamp);
+    if (R_SUCCEEDED(userRc) || R_SUCCEEDED(localRc))
+        return 0;
+    return R_FAILED(userRc) ? userRc : localRc;
+}
+
+static bool clockMatchesPosix(u64 targetTimestamp) {
+    u64 now = 0;
+    Result rc = timeGetCurrentTime(TimeType_UserSystemClock, &now);
+    if (R_FAILED(rc))
+        rc = timeGetCurrentTime(TimeType_LocalSystemClock, &now);
+    if (R_FAILED(rc))
+        return false;
+    const u64 delta = now > targetTimestamp ? now - targetTimestamp
+                                            : targetTimestamp - now;
+    return delta <= 15;
+}
+
+static std::atomic<u64> g_clockApplyPosix{0};
+static std::atomic<bool> g_clockWorkerRunning{false};
+static Thread g_clockThread{};
+static bool g_clockWorkerStarted = false;
+
+static void requestClockApply(u64 posixUtc) {
+    if (posixUtc == 0)
+        return;
+    g_clockApplyPosix.store(posixUtc, std::memory_order_relaxed);
+    if (!g_clockWorkerStarted)
+        setClockFromPosix(posixUtc);
+}
+
+static void clockWorkerThreadFunc(void* arg) {
+    (void)arg;
+    switchu::FileLog::log("[settings-time] clock worker alive");
+    int backoffMs = 50;
+    while (g_clockWorkerRunning.load(std::memory_order_relaxed)) {
+        const u64 target = g_clockApplyPosix.load(std::memory_order_relaxed);
+        if (target == 0) {
+            svcSleepThread(50'000'000ULL);
+            backoffMs = 50;
+            continue;
+        }
+
+        const Result rc = setClockFromPosix(target);
+        if (R_SUCCEEDED(rc) || clockMatchesPosix(target)) {
+            u64 expected = target;
+            g_clockApplyPosix.compare_exchange_strong(
+                expected, 0, std::memory_order_relaxed);
+            g_webClockSyncedThisBoot = true;
+            if (g_setsysReady)
+                setsysSetUserSystemClockAutomaticCorrectionEnabled(false);
+            switchu::FileLog::log(
+                "[settings-time] public clock applied posix=%llu rc=0x%X",
+                (unsigned long long)target, rc);
+            backoffMs = 50;
+            continue;
+        }
+
+        switchu::FileLog::log(
+            "[settings-time] clock apply retry posix=%llu rc=0x%X backoff=%dms",
+            (unsigned long long)target, rc, backoffMs);
+        svcSleepThread(static_cast<u64>(backoffMs) * 1'000'000ULL);
+        if (backoffMs < 2000)
+            backoffMs *= 2;
+    }
+    switchu::FileLog::log("[settings-time] clock worker exiting");
+}
+
+static Result startClockWorker() {
+    g_clockWorkerRunning.store(true);
+    Result rc = threadCreate(&g_clockThread, clockWorkerThreadFunc, nullptr,
+                             nullptr, 0x4000, 0x2C, -2);
+    if (R_FAILED(rc)) {
+        g_clockWorkerRunning.store(false);
+        switchu::FileLog::log("[settings-time] clock threadCreate FAIL: 0x%X", rc);
+        return rc;
+    }
+    rc = threadStart(&g_clockThread);
+    if (R_FAILED(rc)) {
+        g_clockWorkerRunning.store(false);
+        threadClose(&g_clockThread);
+        switchu::FileLog::log("[settings-time] clock threadStart FAIL: 0x%X", rc);
+        return rc;
+    }
+    g_clockWorkerStarted = true;
+    switchu::FileLog::log("[settings-time] clock worker started");
+    return 0;
+}
+
+static void stopClockWorker() {
+    if (!g_clockWorkerStarted)
+        return;
+    g_clockWorkerRunning.store(false);
+    threadWaitForExit(&g_clockThread);
+    threadClose(&g_clockThread);
+    g_clockWorkerStarted = false;
+    switchu::FileLog::log("[settings-time] clock worker stopped");
 }
 
 static Result setManualDateTime(const smi::ManualDateTimeArgs& args) {
@@ -811,55 +980,8 @@ static Result setManualDateTime(const smi::ManualDateTimeArgs& args) {
         rc = MAKERESULT(Module_Libnx, 902);
     if (R_FAILED(rc))
         return rc;
-    const u64 targetTimestamp = timestamps[0];
-
-    auto isCloseToTarget = [&](u64 actual) -> bool {
-        const u64 delta = actual > targetTimestamp ? actual - targetTimestamp
-                                                   : targetTimestamp - actual;
-        return delta <= 120;
-    };
-
-    auto waitForUserClock = [&]() -> Result {
-        Result lastRc = 0;
-        u64 last = 0;
-        for (int attempt = 0; attempt < 20; ++attempt) {
-            lastRc = timeGetCurrentTime(TimeType_UserSystemClock, &last);
-            const bool close = R_SUCCEEDED(lastRc) && isCloseToTarget(last);
-            if (close)
-                return 0;
-            svcSleepThread(100'000'000ULL);
-        }
-        switchu::FileLog::log(
-            "[settings-time] daemon user clock verification failed rc=0x%X posix=%llu",
-            lastRc, (unsigned long long)last);
-        return R_FAILED(lastRc) ? lastRc : MAKERESULT(Module_Libnx, 906);
-    };
-
-    const Result enableRc = setLiveAutomaticCorrection(true);
-    Result networkRc = enableRc;
-    Result waitRc = enableRc;
-    if (R_SUCCEEDED(enableRc)) {
-        networkRc = timeSetCurrentTime(
-            TimeType_NetworkSystemClock, targetTimestamp);
-        switchu::FileLog::log(
-            "[settings-time] daemon temporary automaticCorrection network set rc=0x%X",
-            networkRc);
-        if (R_SUCCEEDED(networkRc))
-            waitRc = waitForUserClock();
-    }
-
-    const Result restoreRc = setLiveAutomaticCorrection(false);
-    switchu::FileLog::log(
-        "[settings-time] daemon temporary automaticCorrection enable=0x%X network=0x%X wait=0x%X restore=0x%X",
-        enableRc, networkRc, waitRc, restoreRc);
-
-    if (R_FAILED(enableRc))
-        return enableRc;
-    if (R_FAILED(networkRc))
-        return networkRc;
-    if (R_FAILED(waitRc))
-        return waitRc;
-    return restoreRc;
+    requestClockApply(timestamps[0]);
+    return 0;
 }
 
 static void pushNotification(smi::MenuMessage msg,
@@ -920,8 +1042,10 @@ static bool pushBatteryStatusNotification(bool force) {
     if (!queryBatteryStatus(percent, chargerType))
         return false;
 
-    if (!force && percent == g_lastBatteryPercent && chargerType == g_lastChargerType)
+    if (!force && percent == g_lastBatteryPercent && chargerType == g_lastChargerType) {
+        g_lastBatteryPollTick = armGetSystemTick();
         return true;
+    }
 
     g_lastBatteryPercent = percent;
     g_lastChargerType = chargerType;
@@ -931,6 +1055,7 @@ static bool pushBatteryStatusNotification(bool force) {
                           (unsigned)percent,
                           (unsigned)chargerType);
     pushNotification(smi::MenuMessage::BatteryStatusChanged, 0, payload);
+    g_lastBatteryPollTick = armGetSystemTick();
     return true;
 }
 
@@ -992,13 +1117,68 @@ static bool takeForegroundFromRunningApp(const char* source) {
         return false;
 
     daemon::app::onHomeSuspend();
+    const Result stopRc = switchu::pctl_honor::stopPlayTimer();
+    if (R_FAILED(stopRc))
+        switchu::FileLog::log("[%s] pctl StopPlayTimer rc=0x%X (non-fatal)", source, stopRc);
     return true;
+}
+
+// PlayGuard / stock pctl: interrupt a foreground game when the play timer blocks.
+// Do NOT re-show Lock every poll while the user is already on HOME — launch/resume
+// gating handles that. Spamming ParentalLock every 2s made Lock fire on its own.
+static void requestParentalLock(const char* source) {
+    const bool gameHasFg = daemon::app::isRunning() && daemon::app::hasForeground();
+    if (!gameHasFg) {
+        g_parentalLockActive.store(true);
+        return;
+    }
+
+    const bool already = g_parentalLockActive.exchange(true);
+    switchu::FileLog::log("[pctl] parental lock from %s (already=%d game_fg=1)",
+                          source ? source : "?", already ? 1 : 0);
+
+    if (!takeForegroundFromRunningApp(source ? source : "pctl"))
+        appletRequestToGetForeground();
+    g_pendingHomeMenuLaunch = true;
+    g_pendingHomeMenuSource = source ? source : "pctl";
+    g_pendingHomeMenuStartedAt = armGetSystemTick();
+    g_pendingHomeMenuMode = smi::MenuStartMode::LockScreen;
+    g_pendingHomeMenuLockWake = 1;
+}
+
+static void honorPlayTimerTick() {
+    if (g_powerSequenceStarted.load())
+        return;
+
+    const uint64_t now = armGetSystemTick();
+    if (g_lastParentalPollTick != 0
+        && armTicksToNs(now - g_lastParentalPollTick) < kParentalPollNs)
+        return;
+    g_lastParentalPollTick = now;
+
+    bool temporary = false;
+    const Result tempRc = switchu::pctl_honor::isTemporaryUnlocked(&temporary);
+    if (R_SUCCEEDED(tempRc) && temporary) {
+        if (g_parentalLockActive.exchange(false))
+            switchu::FileLog::log("[pctl] temporary unlock cleared parental lock");
+        return;
+    }
+
+    if (!switchu::pctl_honor::playCurrentlyBlocked())
+        return;
+
+    // Only yank FG from a playing title. Idle HOME must stay quiet.
+    if (!(daemon::app::isRunning() && daemon::app::hasForeground()))
+        return;
+
+    requestParentalLock("play-timer");
 }
 
 static Result startControlCacheWorker();
 static void stopControlCacheWorker();
 static Result startEventManager();
 static void stopEventManager();
+static void handleGeneralChannel();
 
 static Result launchPendingHomeMenu() {
     if (!g_pendingHomeMenuLaunch)
@@ -1006,23 +1186,34 @@ static Result launchPendingHomeMenu() {
 
     const char* source = g_pendingHomeMenuSource ? g_pendingHomeMenuSource : "home";
     const uint64_t startedAt = g_pendingHomeMenuStartedAt;
+    const smi::MenuStartMode mode = g_pendingHomeMenuMode;
+    const uint8_t lockWakeKind = g_pendingHomeMenuLockWake;
     g_pendingHomeMenuLaunch = false;
     g_pendingHomeMenuSource = nullptr;
     g_pendingHomeMenuStartedAt = 0;
+    g_pendingHomeMenuMode = smi::MenuStartMode::MainMenu;
+    g_pendingHomeMenuLockWake = 0;
 
     // Restore pre-#161 HOME behaviour: suspended homebrew/forwarders stay
     // suspended and can be resumed instead of being force-closed on HOME.
+    if (mode == smi::MenuStartMode::LockScreen)
+        g_nextStatusLockWake.store(lockWakeKind != 0 ? lockWakeKind : 1);
     const auto status = buildSystemStatus();
     switchu::FileLog::log(
-        "[%s] HOME foreground acquired; launching MainMenu status.running=%d suspended=0x%016lX",
-        source, status.app_running ? 1 : 0, status.suspended_app_id);
+        "[%s] HOME foreground acquired; launching mode=%u lock_wake=%u status.running=%d suspended=0x%016lX",
+        source, static_cast<unsigned>(mode), static_cast<unsigned>(status.lock_wake),
+        status.app_running ? 1 : 0, status.suspended_app_id);
     // Give VI a beat after the app loses foreground before Album creates a layer.
     // Keep the happy path snappy; gfx-fail recovery uses a longer settle instead.
-    const uint64_t settleNs = (status.suspended_app_id != 0)
-        ? kHomeMenuSettleNsSuspended
-        : kHomeMenuSettleNsIdle;
-    switchu::FileLog::log("[%s] HOME settle_ms=%lu", source,
-                          static_cast<unsigned long>(settleNs / 1'000'000ULL));
+    // LockScreen: short settle so the game layer is gone before first cover paint.
+    const uint64_t settleNs = (mode == smi::MenuStartMode::LockScreen)
+        ? 80'000'000ULL
+        : ((status.suspended_app_id != 0)
+               ? kHomeMenuSettleNsSuspended
+               : kHomeMenuSettleNsIdle);
+    switchu::FileLog::log("[%s] HOME settle_ms=%lu mode=%u", source,
+                          static_cast<unsigned long>(settleNs / 1'000'000ULL),
+                          static_cast<unsigned>(mode));
     svcSleepThread(settleNs);
     g_menuReadyThisSession = false;
     g_menuGfxRelaunchTries = 0;
@@ -1030,11 +1221,11 @@ static Result launchPendingHomeMenu() {
     g_menuRelaunchCooldown = 0;
     noteMenuLaunch(source);
     const uint64_t launchStartedAt = armGetSystemTick();
-    const Result rc = daemon::menu_la::launch(smi::MenuStartMode::MainMenu, status);
+    const Result rc = daemon::menu_la::launch(mode, status);
     const uint64_t launchDoneAt = armGetSystemTick();
     switchu::FileLog::log(
-        "[%s] HOME MainMenu launch rc=0x%X foreground_wait=%lums launch=%lums total=%lums",
-        source, rc,
+        "[%s] HOME menu launch mode=%u rc=0x%X foreground_wait=%lums launch=%lums total=%lums",
+        source, static_cast<unsigned>(mode), rc,
         static_cast<unsigned long>(armTicksToNs(launchStartedAt - startedAt) / 1'000'000ULL),
         static_cast<unsigned long>(armTicksToNs(launchDoneAt - launchStartedAt) / 1'000'000ULL),
         static_cast<unsigned long>(armTicksToNs(launchDoneAt - startedAt) / 1'000'000ULL));
@@ -1042,6 +1233,29 @@ static Result launchPendingHomeMenu() {
         armCatalogHold(kCatalogHoldAfterHomeNs);
     logHomeState(source, "after");
     return rc;
+}
+
+// The foreground handoff waited past kHomeForegroundHandoffDeadlineNs with no
+// ChangeIntoForeground: open the menu now (or drop the request if one is up).
+static void expirePendingHomeHandoff(const char* source) {
+    if (!g_pendingHomeMenuLaunch)
+        return;
+    const uint64_t waitedMs =
+        armTicksToNs(armGetSystemTick() - g_pendingHomeMenuStartedAt) / 1'000'000ULL;
+    if (daemon::menu_la::isActive()) {
+        switchu::FileLog::log("[%s] HOME handoff expired after %lums; menu already active",
+                              source, static_cast<unsigned long>(waitedMs));
+        g_pendingHomeMenuLaunch = false;
+        g_pendingHomeMenuSource = nullptr;
+        g_pendingHomeMenuStartedAt = 0;
+        g_pendingHomeMenuMode = smi::MenuStartMode::MainMenu;
+        g_pendingHomeMenuLockWake = 0;
+        return;
+    }
+    switchu::FileLog::log("[%s] HOME: no ChangeIntoForeground after %lums; launching mode=%u",
+                          source, static_cast<unsigned long>(waitedMs),
+                          static_cast<unsigned>(g_pendingHomeMenuMode));
+    launchPendingHomeMenu();
 }
 
 static void requestPowerStateChange(const char* source, bool reboot) {
@@ -1074,15 +1288,59 @@ static std::atomic<bool> g_lockScreenEnabled{false};
 static std::atomic<uint8_t> g_powerButtonAction{0};
 
 static void startSleepSequence(const char* source) {
-    switchu::FileLog::logCommit("[power] sleep requested source=%s menuActive=%d",
-                                source, daemon::menu_la::isActive() ? 1 : 0);
-    pushNotification(smi::MenuMessage::SleepSequence);
+    switchu::FileLog::logCommit(
+        "[power] sleep requested source=%s menuActive=%d pending=%d mode=%u",
+        source, daemon::menu_la::isActive() ? 1 : 0,
+        g_pendingHomeMenuLaunch ? 1 : 0,
+        static_cast<unsigned>(g_pendingHomeMenuMode));
     // Preserve the final state even if the sleep ends in a forced power loss.
     switchu::commitSdCard("sleep");
     // With Lock view on, the menu holds ~1.2s so the panel retains Lock for
     // wake. Without it, a short beat is enough to pause audio / stop presents.
+    // Pump AE during the handoff so a pre-sleep LockScreen launch can land
+    // ChangeIntoForeground (a blind svcSleepThread would miss it).
     const u64 handoffNs = g_lockScreenEnabled.load() ? 1'500'000'000ULL : 50'000'000ULL;
-    svcSleepThread(handoffNs);
+    const u64 deadline = armGetSystemTick() + armNsToTicks(handoffNs);
+    bool sleepNotified = false;
+    auto notifySleepIfMenuUp = [&]() {
+        if (sleepNotified || !daemon::menu_la::isActive())
+            return;
+        pushNotification(smi::MenuMessage::SleepSequence);
+        sleepNotified = true;
+        switchu::FileLog::log("[power] SleepSequence pushed (menu active)");
+    };
+    notifySleepIfMenuUp();
+    while (armGetSystemTick() < deadline) {
+        handleGeneralChannel();
+        u32 msg = 0;
+        while (R_SUCCEEDED(appletGetMessage(&msg))) {
+            if (msg == AppletMessage_OperationModeChanged
+                || msg == AppletMessage_PerformanceModeChanged
+                || msg == AppletMessage_FocusStateChanged) {
+                appletProcessMessage(msg);
+            }
+            if (msg == 1) {
+                switchu::FileLog::log("[ae] handoff ChangeIntoForeground");
+                launchPendingHomeMenu();
+                notifySleepIfMenuUp();
+            } else if (msg == 22 || msg == 29 || msg == 32) {
+                switchu::FileLog::log("[ae] handoff: ignore nested sleep msg=%u", msg);
+            } else if (msg == 26) {
+                switchu::FileLog::log("[ae] handoff: ignore wake msg during sleep prep");
+            }
+            // Other AE messages wait until after sleep — avoid re-entering sleep.
+        }
+        if (g_pendingHomeMenuLaunch
+            && armTicksToNs(armGetSystemTick() - g_pendingHomeMenuStartedAt)
+                >= kHomeForegroundHandoffDeadlineNs) {
+            expirePendingHomeHandoff(source);
+            notifySleepIfMenuUp();
+        }
+        notifySleepIfMenuUp();
+        svcSleepThread(5'000'000ULL);
+    }
+    if (!sleepNotified)
+        pushNotification(smi::MenuMessage::SleepSequence);
     appletStartSleepSequence(true);
 }
 
@@ -1133,7 +1391,15 @@ static void openMenuFromHome(const char* source) {
     cancelViewPolling("home");
 
     if (g_pendingHomeMenuLaunch) {
-        switchu::FileLog::log("[%s] HOME ignored: foreground handoff already pending", source);
+        if (armTicksToNs(homeStartedAt - g_pendingHomeMenuStartedAt)
+                >= kHomeForegroundHandoffDeadlineNs) {
+            expirePendingHomeHandoff(source);
+            return;
+        }
+        // Ask again: a lost or pre-empted request must not leave HOME dead.
+        const Result fgRc = appletRequestToGetForeground();
+        switchu::FileLog::log("[%s] HOME repeat while handoff pending: RequestToGetForeground rc=0x%X",
+                              source, fgRc);
         return;
     }
 
@@ -1149,6 +1415,8 @@ static void openMenuFromHome(const char* source) {
         g_pendingHomeMenuLaunch = true;
         g_pendingHomeMenuSource = source;
         g_pendingHomeMenuStartedAt = homeStartedAt;
+        g_pendingHomeMenuMode = smi::MenuStartMode::MainMenu;
+        g_pendingHomeMenuLockWake = 0;
         switchu::FileLog::log("[%s] HOME waiting for ChangeIntoForeground", source);
         return;
     }
@@ -1273,6 +1541,15 @@ static void handleAppletMessages() {
         return;
 
     switchu::FileLog::log("[ae] msg=%u", msg);
+
+    // appletGetMessage only dequeues — libnx caches (operation/performance/
+    // focus) refresh in appletProcessMessage. Do that before we read mode.
+    if (msg == AppletMessage_OperationModeChanged
+        || msg == AppletMessage_PerformanceModeChanged
+        || msg == AppletMessage_FocusStateChanged) {
+        appletProcessMessage(msg);
+    }
+
     switch (msg) {
         case 1:
         switchu::FileLog::log("[ae] -> ChangeIntoForeground");
@@ -1294,6 +1571,36 @@ static void handleAppletMessages() {
         case 29:
         case 32:
         switchu::FileLog::log("[ae] -> Sleep (msg=%u)", msg);
+        if (g_pendingHomeMenuLaunch) {
+            // A HOME still waiting for the foreground must not survive sleep:
+            // after wake the app resumes and a fresh HOME press starts over.
+            switchu::FileLog::log("[ae] clearing pending HOME foreground handoff: sleep");
+            g_pendingHomeMenuLaunch = false;
+            g_pendingHomeMenuSource = nullptr;
+            g_pendingHomeMenuStartedAt = 0;
+            g_pendingHomeMenuMode = smi::MenuStartMode::MainMenu;
+            g_pendingHomeMenuLockWake = 0;
+        }
+        // With Lock on, steal FG from the game *before* sleep so the wake
+        // framebuffer isn't the game (avoids the flash→leave-splash→Lock path).
+        if (g_lockScreenEnabled.load() && daemon::app::isRunning()
+                && !daemon::menu_la::isActive()) {
+            switchu::FileLog::log(
+                "[ae] pre-sleep Lock: take FG + open LockScreen before sleep");
+            if (daemon::app::hasForeground()) {
+                takeForegroundFromRunningApp("pre-sleep-lock");
+            } else {
+                daemon::app::onHomeSuspend();
+                appletRequestToGetForeground();
+            }
+            g_pendingHomeMenuLaunch = true;
+            g_pendingHomeMenuSource = "pre-sleep-lock";
+            g_pendingHomeMenuStartedAt = armGetSystemTick();
+            g_pendingHomeMenuMode = smi::MenuStartMode::LockScreen;
+            g_pendingHomeMenuLockWake = 1;
+            startSleepSequence("applet-sleep-lock");
+            break;
+        }
         // The application keeps its IApplicationAccessor across system sleep,
         // but must reacquire the foreground after wake. Keep our session state
         // in sync so the Wakeup path is allowed to call app::resume().
@@ -1306,6 +1613,29 @@ static void handleAppletMessages() {
         case 26:
         switchu::FileLog::log("[ae] -> Wakeup");
         g_batteryRefreshPending.store(true);
+        // True lock: with Lock Screen on (or PlayGuard parental lockout), never
+        // drop straight into a suspended game. Open LockScreen; resume after unlock.
+        if ((g_lockScreenEnabled.load() || g_parentalLockActive.load())
+                && daemon::app::isRunning()
+                && !daemon::menu_la::isActive()) {
+            switchu::FileLog::log(
+                "[ae] wake: Lock/parental — defer game resume, open LockScreen");
+            if (daemon::app::hasForeground()) {
+                if (!takeForegroundFromRunningApp("wake-lock")) {
+                    switchu::FileLog::log("[ae] wake-lock: RequestToGetForeground failed");
+                    appletRequestToGetForeground();
+                }
+            } else {
+                appletRequestToGetForeground();
+            }
+            g_pendingHomeMenuLaunch = true;
+            g_pendingHomeMenuSource = "wake-lock";
+            g_pendingHomeMenuStartedAt = armGetSystemTick();
+            g_pendingHomeMenuMode = smi::MenuStartMode::LockScreen;
+            g_pendingHomeMenuLockWake = 1;
+            switchu::FileLog::log("[ae] wake-lock waiting for ChangeIntoForeground");
+            break;
+        }
         if (daemon::app::isRunning() && !daemon::menu_la::isActive()) {
             Result rc = daemon::app::resume();
             if (R_FAILED(rc)) {
@@ -1319,10 +1649,26 @@ static void handleAppletMessages() {
         }
         if (daemon::menu_la::isActive()) {
             pushNotification(smi::MenuMessage::WakeUp);
+            // Menu libnx mode cache is stale across sleep; re-send current mode
+            // so layer fit matches TV vs LCD after wake.
+            const auto mode = static_cast<uint32_t>(appletGetOperationMode());
+            pushNotification(smi::MenuMessage::OperationModeChanged, 0, mode);
         } else if (!daemon::app::isRunning()) {
             daemon::menu_la::launch(smi::MenuStartMode::MainMenu, buildSystemStatus());
         }
         break;
+
+        case AppletMessage_OperationModeChanged: {
+            // Live dock/undock: tell the menu so it can resize its VI layer.
+            // payload carries Console(1)/Handheld(0) — menu libnx cache is stale.
+            const auto mode = static_cast<uint32_t>(appletGetOperationMode());
+            switchu::FileLog::log("[ae] -> OperationModeChanged mode=%u", mode);
+            // Undock correctly drops APM to handheld; redock does not always
+            // promote it back to Docked — sys-clk then sticks on Official charger.
+            syncPerformanceModeFromOperation("operation-mode");
+            pushNotification(smi::MenuMessage::OperationModeChanged, 0, mode);
+            break;
+        }
     }
 }
 
@@ -1563,6 +1909,16 @@ static void handleMenuCommand() {
     switch (msg) {
     case smi::SystemMessage::LaunchApplication: {
         auto args = reader.pop<smi::LaunchAppArgs>();
+        if (switchu::pctl_honor::shouldBlockApplicationStart()) {
+            switchu::FileLog::log(
+                "[smi] launch blocked by pctl play timer tid=0x%016lX", args.title_id);
+            g_parentalLockActive.store(true);
+            recordOperationResult(requestId, msg,
+                                  MAKERESULT(Module_Libnx, LibnxError_BadInput),
+                                  args.title_id);
+            pushNotification(smi::MenuMessage::ParentalLock, args.title_id, 1);
+            return;
+        }
         daemon::SystemAction action{};
         action.type = daemon::SystemActionType::LaunchApplication;
         action.requestId = requestId;
@@ -1576,6 +1932,15 @@ static void handleMenuCommand() {
 
     case smi::SystemMessage::ResumeApplication:
         {
+            if (switchu::pctl_honor::shouldBlockApplicationStart()) {
+                switchu::FileLog::log("[smi] resume blocked by pctl play timer");
+                g_parentalLockActive.store(true);
+                recordOperationResult(requestId, msg,
+                                      MAKERESULT(Module_Libnx, LibnxError_BadInput),
+                                      daemon::app::suspendedTitleId());
+                pushNotification(smi::MenuMessage::ParentalLock, 0, 1);
+                return;
+            }
             daemon::SystemAction action{};
             action.type = daemon::SystemActionType::ResumeApplication;
             action.requestId = requestId;
@@ -1585,6 +1950,30 @@ static void handleMenuCommand() {
         }
         switchu::FileLog::logCommit("[smi] queued resume (actions=%zu)", g_actionQueue.size());
         break;
+
+    case smi::SystemMessage::ParentalAuthenticate: {
+        auto args = reader.pop<smi::ParentalAuthArgs>();
+        daemon::SystemAction action{};
+        action.type = daemon::SystemActionType::ParentalAuthenticate;
+        action.requestId = requestId;
+        action.parentalAuthMode = args.mode;
+        action.titleId = args.title_id;
+        std::memcpy(&action.uid, args.user_uid, sizeof(action.uid));
+        result = g_actionQueue.enqueue(action);
+        recordOperationResult(requestId, msg, result);
+        switchu::FileLog::log(
+            "[smi] queued parental auth mode=%u tid=0x%016lX (actions=%zu)",
+            (unsigned)args.mode, args.title_id, g_actionQueue.size());
+        break;
+    }
+
+    case smi::SystemMessage::ParentalDismissLock: {
+        // Unlock→HOME: allow browsing; launch/resume still gated by pctl.
+        g_parentalLockActive.store(false);
+        g_lastOperationFailure = {};
+        switchu::FileLog::log("[smi] parental dismiss Lock (HOME browse; play still gated)");
+        break;
+    }
 
     case smi::SystemMessage::TerminateApplication:
         {
@@ -1721,10 +2110,31 @@ static void handleMenuCommand() {
         return;
     }
 
+    case smi::SystemMessage::SetPosixNetworkTime: {
+        auto args = reader.pop<smi::PosixTimeArgs>();
+        switchu::FileLog::log(
+            "[settings-time] daemon SetPosixNetworkTime queued posix=%llu",
+            (unsigned long long)args.posix_utc);
+        requestClockApply(args.posix_utc);
+        pushCommandResult(requestId, 0, "SetPosixNetworkTime");
+        return;
+    }
+
     case smi::SystemMessage::SetInternetTimeSync: {
         auto args = reader.pop<smi::InternetTimeSyncArgs>();
         result = setInternetTimeSync(args.enabled != 0);
         pushCommandResult(requestId, result, "SetInternetTimeSync");
+        return;
+    }
+
+    case smi::SystemMessage::StartAudioDiscovery:
+    case smi::SystemMessage::StopAudioDiscovery: {
+        const bool start = msg == smi::SystemMessage::StartAudioDiscovery;
+        result = setAudioDeviceDiscovery(start);
+        switchu::FileLog::log("[smi] Bluetooth audio search %s rc=0x%X",
+                              start ? "start" : "stop", result);
+        pushCommandResult(requestId, result,
+                          start ? "StartAudioDiscovery" : "StopAudioDiscovery");
         return;
     }
 
@@ -1781,6 +2191,16 @@ static bool handleAction(daemon::SystemAction& action) {
     switchu::FileLog::log("[action] handling type=%u", (u32)action.type);
     switch (action.type) {
         case daemon::SystemActionType::LaunchApplication: {
+            if (switchu::pctl_honor::shouldBlockApplicationStart()) {
+                switchu::FileLog::log(
+                    "[action] launch blocked by pctl tid=0x%016lX", action.titleId);
+                g_parentalLockActive.store(true);
+                recordOperationResult(action.requestId, smi::SystemMessage::LaunchApplication,
+                                      MAKERESULT(Module_Libnx, LibnxError_BadInput),
+                                      action.titleId);
+                daemon::menu_la::launch(smi::MenuStartMode::LockScreen, buildSystemStatus());
+                return true;
+            }
             Result rc = daemon::app::launch(action.titleId, action.uid);
             recordOperationResult(action.requestId, smi::SystemMessage::LaunchApplication,
                                   rc, action.titleId);
@@ -1788,11 +2208,23 @@ static bool handleAction(daemon::SystemAction& action) {
                 switchu::FileLog::log("[action] launch 0x%016lX FAIL: 0x%X", action.titleId, rc);
                 daemon::menu_la::launch(smi::MenuStartMode::MainMenu,
                                         buildSystemStatus());
+            } else {
+                const Result startRc = switchu::pctl_honor::startPlayTimer();
+                switchu::FileLog::log("[action] pctl StartPlayTimer rc=0x%X", startRc);
             }
             return true;
         }
 
         case daemon::SystemActionType::ResumeApplication: {
+            if (switchu::pctl_honor::shouldBlockApplicationStart()) {
+                switchu::FileLog::log("[action] resume blocked by pctl");
+                g_parentalLockActive.store(true);
+                recordOperationResult(action.requestId, smi::SystemMessage::ResumeApplication,
+                                      MAKERESULT(Module_Libnx, LibnxError_BadInput),
+                                      daemon::app::suspendedTitleId());
+                daemon::menu_la::launch(smi::MenuStartMode::LockScreen, buildSystemStatus());
+                return true;
+            }
             switchu::FileLog::logCommit("[action] resume: calling app::resume()");
             Result rc = daemon::app::resume();
             switchu::FileLog::logCommit("[action] resume: app::resume() -> 0x%X", rc);
@@ -1802,7 +2234,88 @@ static bool handleAction(daemon::SystemAction& action) {
                 switchu::FileLog::log("[action] resume FAIL: 0x%X", rc);
                 daemon::menu_la::launch(smi::MenuStartMode::MainMenu,
                                         buildSystemStatus());
+            } else {
+                const Result startRc = switchu::pctl_honor::startPlayTimer();
+                switchu::FileLog::log("[action] pctl StartPlayTimer rc=0x%X", startRc);
             }
+            return true;
+        }
+
+        case daemon::SystemActionType::ParentalAuthenticate: {
+            const auto mode = static_cast<smi::ParentalAuthMode>(action.parentalAuthMode);
+            switchu::FileLog::log("[action] parental auth (pctlauth) mode=%u tid=0x%016lX",
+                                  (unsigned)action.parentalAuthMode, action.titleId);
+            // Same foreground dance as launchLibraryApplet: PIN owns the display,
+            // then we must reclaim FG before launch/resume or the title can start
+            // invisible (black screen until HOME / relaunch).
+            {
+                const Result fgRc = appletRequestToGetForeground();
+                switchu::FileLog::log(
+                    "[action] parental auth RequestToGetForeground (pre) rc=0x%X", fgRc);
+            }
+            g_foregroundAppletActive = true;
+            g_pendingForegroundAppletHome = false;
+            // pctlauth needs the privileged session free — no held pctl handle here.
+            Result rc = pctlauthShow(false);
+            g_foregroundAppletActive = false;
+            {
+                const Result fgRc = appletRequestToGetForeground();
+                switchu::FileLog::log(
+                    "[action] parental auth RequestToGetForeground (post) rc=0x%X", fgRc);
+            }
+            handleAppletMessages();
+            switchu::FileLog::log("[action] pctlauthShow rc=0x%X", rc);
+            // 0x690 = library applet canceled (user backed out of PIN). Not a hard failure.
+            constexpr Result kAppletCanceled = 0x690;
+            if (rc == kAppletCanceled) {
+                switchu::FileLog::log(
+                    "[action] parental auth canceled — HOME usable, play still gated");
+                recordOperationResult(action.requestId, smi::SystemMessage::ParentalAuthenticate, 0);
+                g_lastOperationFailure = {};
+                g_parentalLockActive.store(true);
+                daemon::menu_la::launch(smi::MenuStartMode::MainMenu, buildSystemStatus());
+                return true;
+            }
+            recordOperationResult(action.requestId, smi::SystemMessage::ParentalAuthenticate, rc);
+
+            bool temporary = false;
+            const Result tempRc = switchu::pctl_honor::isTemporaryUnlocked(&temporary);
+            const bool unlocked = R_SUCCEEDED(rc)
+                && (R_FAILED(tempRc) || temporary
+                    || !switchu::pctl_honor::playCurrentlyBlocked());
+
+            if (!unlocked) {
+                g_parentalLockActive.store(true);
+                g_nextStatusLockWake.store(1);
+                daemon::menu_la::launch(smi::MenuStartMode::LockScreen, buildSystemStatus());
+                return true;
+            }
+
+            g_parentalLockActive.store(false);
+            if (mode == smi::ParentalAuthMode::Launch && action.titleId != 0) {
+                // Intended title (e.g. PlayGuard) — not whatever was suspended.
+                if (daemon::app::isRunning()
+                    && daemon::app::suspendedTitleId() != action.titleId) {
+                    const Result termRc = daemon::app::terminate();
+                    switchu::FileLog::log(
+                        "[action] parental auth terminate other before launch rc=0x%X", termRc);
+                }
+                Result launchRc = daemon::app::launch(action.titleId, action.uid);
+                switchu::FileLog::log("[action] parental auth → launch 0x%016lX rc=0x%X",
+                                      action.titleId, launchRc);
+                if (R_SUCCEEDED(launchRc)) {
+                    switchu::pctl_honor::startPlayTimer();
+                    return true;
+                }
+            } else if (mode == smi::ParentalAuthMode::Resume && daemon::app::isRunning()) {
+                Result resumeRc = daemon::app::resume();
+                switchu::FileLog::log("[action] parental auth → resume rc=0x%X", resumeRc);
+                if (R_SUCCEEDED(resumeRc)) {
+                    switchu::pctl_honor::startPlayTimer();
+                    return true;
+                }
+            }
+            daemon::menu_la::launch(smi::MenuStartMode::MainMenu, buildSystemStatus());
             return true;
         }
 
@@ -1938,6 +2451,8 @@ static void mainLoop() {
     if (g_powerSequenceStarted.load())
         return;
 
+    honorPlayTimerTick();
+
     bool didWork = false;
 
     if (g_eventRefreshPending.load() && shouldDeferViewPolling()) {
@@ -2011,6 +2526,12 @@ static void mainLoop() {
             g_batteryRefreshPending.store(false);
             if (g_batteryReadyPushesLeft > 0)
                 --g_batteryReadyPushesLeft;
+        }
+    } else if (daemon::menu_la::isActive()) {
+        const uint64_t now = armGetSystemTick();
+        if (g_lastBatteryPollTick == 0
+            || armTicksToNs(now - g_lastBatteryPollTick) >= kBatteryHeartbeatNs) {
+            pushBatteryStatusNotification(false);
         }
     }
 
@@ -2190,6 +2711,8 @@ static void mainLoop() {
             g_pendingHomeMenuLaunch = false;
             g_pendingHomeMenuSource = nullptr;
             g_pendingHomeMenuStartedAt = 0;
+            g_pendingHomeMenuMode = smi::MenuStartMode::MainMenu;
+            g_pendingHomeMenuLockWake = 0;
         }
         if (daemon::menu_la::isActive()) {
             pushNotification(smi::MenuMessage::ApplicationExited);
@@ -2562,6 +3085,10 @@ int main(int argc, char* argv[]) {
     if (R_FAILED(rc))
         switchu::FileLog::log("[daemon] event manager failed: 0x%X (non-fatal)", rc);
 
+    rc = startClockWorker();
+    if (R_FAILED(rc))
+        switchu::FileLog::log("[daemon] clock worker failed: 0x%X (non-fatal)", rc);
+
     switchu::FileLog::log("[daemon] launching menu...");
     rc = daemon::menu_la::launch(smi::MenuStartMode::StartupBoot, buildSystemStatus());
     if (R_FAILED(rc))
@@ -2574,6 +3101,7 @@ int main(int argc, char* argv[]) {
 
     stopEventManager();
     stopControlCacheWorker();
+    stopClockWorker();
     daemon::menu_la::terminate();
     daemon::app::cleanup();
     if (g_generalChannelEventReady) {

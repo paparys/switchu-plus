@@ -38,6 +38,10 @@ public:
 
     void update(float dt, nxui::Widget* focusedWidget);
 
+    // Logical canvas size (1280x720 landscape, 720x1280 portrait). Column
+    // placement uses these instead of hardcoded FB dimensions.
+    void setCanvasSize(float width, float height);
+
     // The dynamic-line HOME layout turns the two side columns into one
     // horizontal control strip between the profile bar and the applications.
     void setDynamicLineLayout(bool enabled);

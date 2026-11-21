@@ -6,12 +6,14 @@
 #include <nxui/core/I18n.hpp>
 #include <nxui/Theme.hpp>
 #include "widgets/IconGrid.hpp"
+#include "widgets/GlossyIcon.hpp"
 #include "core/GridModel.hpp"
 #include "core/HomeLayoutMetrics.hpp"
 #include "widgets/SelectionCursor.hpp"
 #include "widgets/WaraWaraBackground.hpp"
 #include "widgets/DateTimeWidget.hpp"
 #include "widgets/LayoutFlipButton.hpp"
+#include "widgets/OrientationButton.hpp"
 #include "widgets/BatteryWidget.hpp"
 #include "widgets/TitlePillWidget.hpp"
 #include "core/AudioManager.hpp"
@@ -22,6 +24,8 @@
 #include "widgets/ContextMenu.hpp"
 #include "widgets/ProgressDialog.hpp"
 #include "widgets/LockScreen.hpp"
+#include "lockauth/LockAuthStore.hpp"
+#include "lockauth/LockAuthOverlay.hpp"
 #include "widgets/AppletButton.hpp"
 #include "widgets/AllAppsScreen.hpp"
 #include "widgets/ProfileCarouselScreen.hpp"
@@ -41,6 +45,7 @@
 #include "settings/TextEntryScreen.hpp"
 #include "themeshop/ThemeShopScreen.hpp"
 #include "core/Config.hpp"
+#include "core/HomeLayoutMetrics.hpp"
 #include "core/FolderStore.hpp"
 #include "core/FolderPeekComposite.hpp"
 #include "core/WidgetStore.hpp"
@@ -76,9 +81,9 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <switch.h>
-#ifdef SWITCHU_MENU
+/* Common SMI types (ParentalAuthMode, …). Needed for Lock/PlayGuard decls in
+ * homebrew builds too — those still compile requestParentalUnlock (stub body). */
 #include <switchu/smi_protocol.hpp>
-#endif
 
 
 #ifdef SWITCHU_HOMEBREW
@@ -129,7 +134,27 @@ private:
     GridLayoutMetrics computeGridLayoutMetrics() const;
     GridLayoutMetrics computeGridLayoutMetrics(int columns, int rows) const;
     std::pair<int, int> folderGridDimensions(std::uint32_t folderId) const;
+    /// Portrait display dims for an open folder (storage dims stay landscape).
+    std::pair<int, int> folderViewDimensions(std::uint32_t folderId) const;
     void reflowHomeGrid();
+    void reflowHomeShell();
+    int activeGridColumns() const;
+    int activeGridRows() const;
+    int landscapeGridColumns() const;
+    int landscapeGridRows() const;
+    /// Portrait with separatePortraitLayout off — view-only dense projection.
+    bool portraitLayoutDerived() const;
+    const std::vector<std::uint64_t>& viewLayoutSlots() const;
+    /// Landscape slots, or portrait slots (auto-enables separate on first edit).
+    std::vector<std::uint64_t>& mutableLayoutSlots();
+    void refreshDerivedPortraitLayout();
+    void ensurePortraitLayoutEditable();
+    void setSeparatePortraitLayout(bool enabled);
+    std::vector<std::uint64_t> packDenseLayout(
+        const std::vector<std::uint64_t>& source,
+        int sourceCols, int sourceRows,
+        int destCols, int destRows) const;
+    nxui::Rect homeGridRect() const;
     void buildGrid();
     void loadProfiles(bool loadImmediately = true);
     void loadNextProfile();
@@ -279,6 +304,8 @@ private:
     /// title before the splash frame is captured (does not open folders).
     void previewLeaveCaptureTitle(std::uint64_t titleId);
     LeaveFrameSession captureLeaveSession() const;
+    /// Hash of on-screen tile order / sizes / sort — resume misses when HOME moved.
+    std::uint64_t leaveLayoutFingerprint() const;
     bool saveLeaveFrame(nxui::Renderer& ren);
     void restoreLeaveSession();
     void setLeaveMotionFrozen(bool frozen);
@@ -294,12 +321,17 @@ private:
     void editSteamGridDbApiKey();
     void startSteamGridDbScrape();
     void cancelSteamGridDbScrape();
+    void confirmSteamGridDbClearDecodeCaches();
+    void confirmSteamGridDbClearUnused();
+    void confirmSteamGridDbClearAll();
     void openSteamGridDbPicker(GameOptionsScreen::ArtworkKind kind,
                                const std::string& query = std::string());
     void openSteamGridDbPickerForTitle(std::uint64_t titleId,
                                        const std::string& title,
                                        GameOptionsScreen::ArtworkKind kind,
                                        const std::string& query = std::string());
+    void openHeroCustomize(std::uint64_t titleId = 0,
+                           const std::string& titleName = {});
     void clearSteamGridDbArtwork(std::uint64_t titleId,
                                  GameOptionsScreen::ArtworkKind kind);
     void editSteamGridDbPickerQuery();
@@ -311,6 +343,7 @@ private:
     void applyHeroBackdropBlur();
     void showFocusedSteamGridDbArtwork(bool forceReload = false);
     bool steamGridDbArtworkAllowedHere() const;
+    void applySteamGridDbHeroPresentation();
     // Layout the user still sees (grid stays up during poster prefetch).
     AppLayoutMode presentationLayoutMode() const;
     void applyTheme();
@@ -403,6 +436,7 @@ private:
     void renderDeletePageButton(nxui::Renderer& ren);
     bool m_touchBattery = false;
     bool m_touchLayoutFlip = false;
+    bool m_touchOrientationBtn = false;
 
     nxui::Rect deletePageButtonRect() const;
     bool flipPage(int dir);
@@ -441,7 +475,7 @@ private:
     std::uint64_t resolveFolderCoverTitleId(const switchu::folders::Folder& folder,
                                             bool preferPoster) const;
     bool preferSingleRowPosters() const;
-    /// Single-row posters, or 2x3 grid tiles that already have poster art.
+    /// Single-row streamer posters. Grid 2x3 uses dedicated game-artwork instead.
     bool preferPosterIconData(std::uint64_t titleId) const;
     // centerIndex < 0 or radius < 0 → all folders; otherwise only nearby slots
     // (used by slim layout morph so commit stays cheap).
@@ -479,7 +513,8 @@ private:
     // HOME button shortcuts arm on press. Shoulder/face actions fire only as
     // clean taps (press+release under kHomeChordTapMaxSec) so holding L/R/A/…
     // for Sphaira / Ultrahand / HOS overlays does not open Quick Settings etc.
-    // D-pad still settles after a short grace while held for focus repeat.
+    // R+A is Atmosphere title override (hbmenu, full RAM) — Activate still
+    // launches while R is held. D-pad settles after a short grace while held.
     enum class HomeChordShortcut : std::uint8_t {
         QuickSettings = 0, // L
         Sort,              // R
@@ -498,6 +533,7 @@ private:
     void armHomeChordShortcut(HomeChordShortcut which);
     void cancelHomeChordShortcuts();
     void tickHomeChordShortcutGuards(float dt);
+    void tryActivateFocusedHomeIcon();
     void openFocusedSelectionProperties();
     void toggleAccessibilitySpeech();
     bool handleAccessibilityToggleCombo();
@@ -662,6 +698,15 @@ private:
     // Poster tiles + icon-loader preference for single-row and Poster Wall.
     void syncSingleRowPosterPresentation(bool forceReloadIcons = false);
     bool preferPosterForMode(AppLayoutMode mode) const;
+    // Posters / heroes down: Battery Saver, or Frame Tap mapping its capture
+    // memory. A viewer merely watching HOME keeps the art.
+    bool frameTapArtSuppressed() const;
+    // NeedHeadroom that free memory already covers (logs when true).
+    bool frameTapHeadroomCoveredWithoutReclaim(std::uint32_t needMb) const;
+    // Present at start: a connected viewer always gets the hard reclaim again.
+    static constexpr const char* kFtViewerReclaimFlag =
+        "sdmc:/config/SwitchU/ft_viewer_reclaim";
+    bool m_ftViewerReclaimForced = false;
     void beginLayoutArtPrefetch();
     void beginVisibleArtWait();
     void commitPendingLayoutVisuals();
@@ -670,7 +715,7 @@ private:
     bool tryCommitInPlaceLayoutMorph(std::uint64_t focused);
     void updateLayoutTransition(float dt);
     void layoutPrefetchWindow(int& page, int& pageSize) const;
-    void configureDynamicLineNavigation();
+    void configureDynamicLineNavigation(bool animateSidebar = true);
     void cycleSortMode();
     std::string sortModeLabel() const;
     AppLayoutMode appLayoutMode() const { return m_appLayoutMode; }
@@ -762,6 +807,7 @@ private:
     std::shared_ptr<SelectionCursor>   m_cursor;
     std::shared_ptr<DateTimeWidget>    m_clock;
     std::shared_ptr<LayoutFlipButton>  m_layoutFlip;
+    std::shared_ptr<OrientationButton> m_orientationBtn;
     std::shared_ptr<BatteryWidget>     m_battery;
     std::shared_ptr<TitlePillWidget>   m_titlePill;
     std::shared_ptr<LaunchAnimation>   m_launchAnim;
@@ -789,6 +835,32 @@ private:
     std::shared_ptr<ControllerTestScreen> m_controllerTest;
     std::shared_ptr<ProfileCarouselScreen> m_profileCarousel;
     std::shared_ptr<LockScreen> m_lockScreen;
+    switchu::lockauth::LockAuthStore m_lockAuthStore;
+    std::shared_ptr<switchu::lockauth::LockAuthOverlay> m_lockAuthOverlay;
+    int m_lockAuthPendingMode = 0; // enroll target while verifying guard
+    enum class LockAuthFlow : std::uint8_t {
+        None,
+        Unlock,
+        Enroll,
+        Disable,
+        ChangeGuard,
+    };
+    LockAuthFlow m_lockAuthFlow = LockAuthFlow::None;
+    std::function<void()> m_lockAuthPendingAfterVerify;
+    bool m_lockAuthResumeIntent = false;
+    bool m_lockAuthPasswordConfirm = false;
+    std::string m_lockAuthPasswordFirst;
+    int m_lockAuthPasswordFails = 0;
+    float m_lockAuthPasswordLockout = 0.f;
+    void syncLockAuthToThemeShop();
+    void beginLockAuthEnroll(int mode);
+    void beginLockAuthDisable();
+    bool gateLockAuthSettingsChange(std::function<void()> afterVerify);
+    void handleLockAuthDone(switchu::lockauth::LockAuthOverlay::PendingAction action);
+    void promptLockAuthPassword();
+    void handleLockAuthPasswordAccepted(const std::string& value);
+    void handleLockAuthPasswordCancelled();
+    bool beginLockAuthOverlayOrPassword(switchu::lockauth::Mode mode, bool resumeIntent);
     std::vector<switchu::lockfonts::Entry> m_lockClockFontEntries;
     std::vector<switchu::lockfonts::Entry> m_uiFontEntries;
     nxui::Widget* m_lockReturnFocus = nullptr;
@@ -893,6 +965,7 @@ private:
 
     nxui::ThreadPool m_threadPool{2};
     SidebarManager  m_sidebar;
+    HomeLayoutMetrics m_homeLayout;
     AppletLauncher  m_launcher;
     AppListLoader   m_appLoader;
     IconStreamer    m_iconStreamer;
@@ -910,6 +983,9 @@ private:
     // After recreateSwapchain, underscan / music / cursor run over a few frames
     // so a hang in any of them still leaves "console awake" + step logs.
     int  m_wakePostSwapchainFrames = 0;
+    // Mix_PlayMusic on the wake frame soft-locks the UI thread (Lock frozen).
+    // Count down after unlock (or after wake when Lock is off), then restore.
+    int  m_wakeMusicResumeFrames = 0;
     bool m_editMode          = false;
     // Same-frame A after edit place: icon action exits edit, then bubbled root
     // A would arm Activate and open/launch the tile — suppress that press.
@@ -939,7 +1015,11 @@ private:
     float m_editDragFolderHold = 0.f;
     // Countdown while the hover-opened folder swaps in.
     float m_editDragFolderOpenWait = 0.f;
-    std::vector<uint64_t> m_layoutSlots;
+    std::vector<uint64_t> m_layoutSlots;          // canonical landscape
+    std::vector<uint64_t> m_portraitLayoutSlots;  // when separatePortraitLayout
+    std::vector<uint64_t> m_derivedPortraitSlots; // ephemeral dense projection
+    // The A-Z / Recent grid as shown (empty when the personal layout is shown).
+    std::vector<uint64_t> m_lastProjectedSlots;
     std::unordered_map<std::uint64_t, switchu::widgets::WidgetSize> m_gameSizes;
     std::unordered_map<std::uint64_t, int> m_gameAspects;
     bool m_layoutDirty = false;
@@ -993,12 +1073,16 @@ private:
     struct GameArtworkTextures {
         std::unique_ptr<nxui::Texture> hero;
         std::unique_ptr<nxui::Texture> logo;
+        std::unique_ptr<nxui::Texture> poster;
     };
     std::unordered_map<std::uint64_t, GameArtworkTextures> m_gameArtwork;
     struct GameArtworkDecodeState {
         std::uint64_t titleId = 0;
+        bool wantWide = false;
+        bool wantTall = false;
         steamgriddb::artwork::DecodedImage hero;
         steamgriddb::artwork::DecodedImage logo;
+        steamgriddb::artwork::DecodedImage poster;
         std::atomic<bool> cancelled{false};
         std::int64_t elapsedMs = 0;
     };
@@ -1021,6 +1105,9 @@ private:
     std::vector<std::uint8_t> m_widgetAssetKeepScratch;
     int m_consoleBatteryPercent = 0;
     bool m_consoleBatteryCharging = false;
+    std::vector<GlossyIcon::ControllerBattery> m_controllerBatteries;
+    float m_controllerBatteryAge = 8.f;
+    int m_lastOperationMode = -1;
     std::vector<AppEntry> m_allApps;
     // Parsed once per hiddenGames change instead of once per title lookup.
     mutable std::vector<std::uint64_t> m_hiddenTitleIdsCache;
@@ -1307,7 +1394,7 @@ private:
     // >=0 while an armed HOME shortcut is pending; <0 idle.
     float m_pendingHomeChordSec[static_cast<std::size_t>(HomeChordShortcut::Count)] = {
         -1.f, -1.f, -1.f, -1.f, -1.f, -1.f, -1.f, -1.f,
-        -1.f, -1.f, -1.f, -1.f
+        -1.f, -1.f, -1.f, -1.f, -1.f
     };
     // D-pad: fire once after this grace while held, then Application repeats.
     static constexpr float kHomeChordGraceSec = 0.08f;

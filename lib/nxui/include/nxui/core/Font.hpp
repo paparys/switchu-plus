@@ -20,8 +20,20 @@ public:
     Font() = default;
     ~Font();
 
+    Font(const Font&) = delete;
+    Font& operator=(const Font&) = delete;
+
     bool load(GpuDevice& gpu, Renderer& ren,
               const std::string& path, int ptSize);
+
+    // Open a TTF/OTF already mapped in memory (e.g. pl shared font). The buffer
+    // must outlive this Font (Nintendo sharedmem does).
+    bool loadFromMemory(GpuDevice& gpu, Renderer& ren,
+                        const void* data, std::size_t size, int ptSize);
+
+    // Extra faces consulted when the primary font lacks a glyph (CJK).
+    bool addFallbackFromMemory(const void* data, std::size_t size);
+    void clearFallbacks();
 
     // Render a string to a texture (cached) and draw it
     void draw(Renderer& ren, const std::string& text,
@@ -45,6 +57,7 @@ public:
     int ptSize() const { return m_ptSize; }
 
     std::uint64_t revision() const { return m_revision; }
+    bool valid() const { return m_font != nullptr; }
 
 private:
     // Render full string to texture. Keyed by text + raster pixel size, so a

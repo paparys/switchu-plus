@@ -29,6 +29,15 @@ void PageIndicator::setCurrentPage(int page) {
         m_slide.set(static_cast<float>(clamped), 0.22f, nxui::Easing::outCubic);
 }
 
+void PageIndicator::placeOnCanvas(float canvasWidth, float y) {
+    m_layoutWidth = std::max(1.f, canvasWidth);
+    m_rect.y = y;
+    // Width/height come from sizeToFit; force a re-fit even when page count
+    // is unchanged (orientation cycling used to leave a full-strip pill).
+    m_geometryReady = false;
+    updateGeometryFromContent();
+}
+
 void PageIndicator::onUpdate(float dt) {
     m_slide.update(dt);
     if (m_popT < kDotPopDuration)

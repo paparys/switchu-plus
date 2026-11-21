@@ -358,6 +358,7 @@ void Application::run() {
                 // vsync. Input latency matters more than the idle submission.
                 const uint64_t frameStart = armGetSystemTick();
                 m_gpu.beginFrame();
+                const uint64_t renderStart = armGetSystemTick();
                 m_renderer->beginFrame();
                 m_activity->m_rootBox->render(*m_renderer);
                 m_activity->onRender(*m_renderer);

@@ -106,6 +106,9 @@ public:
     void setSmallFont(nxui::Font* f) { m_smallFont = f; clearMeasureCache(); }
     void setIconFont(nxui::Font* f)  { m_iconFont = f; clearMeasureCache(); }
     void setTheme(const nxui::Theme* t);
+    // Logical canvas (1280×720 landscape, 720×1280 portrait). Panel slide
+    // and cover-fs chrome key off these instead of FB dimensions.
+    void setCanvasSize(float width, float height);
     void setInstantCursorMotion(bool instant) { m_cursor.setInstantMotion(instant); }
     void setInput(nxui::Input* input) { m_input = input; }
     void setCallbacks(const Callbacks& cb) { m_callbacks = cb; }
@@ -345,6 +348,7 @@ private:
 
     int   m_batteryPercent = -1;
     bool  m_batteryCharging = false;
+    std::function<void(int, bool)> m_batterySampledCb;
     float m_socTemp = -1.f;
     float m_pcbTemp = -1.f;
     bool  m_hasSocTemp = false;

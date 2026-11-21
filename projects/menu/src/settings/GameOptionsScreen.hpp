@@ -9,7 +9,7 @@
 
 class GameOptionsScreen final : public TabbedOverlayScreen {
 public:
-    enum class ArtworkKind { Hero, Logo, Icon, Poster, PosterWide };
+    enum class ArtworkKind { Hero, Logo, Icon, Poster, PosterWide, SquareCover };
     struct GameInfo {
         std::uint64_t titleId = 0;
         std::string name;
@@ -28,6 +28,7 @@ public:
         // 0 = 3:4, 1 = 16:9, 2 = 1:1, 3 = 4:3.
         int aspectIndex = 2;
         bool hasHeroArt = false;
+        bool hasHeroPresentation = false;
         bool hasLogoArt = false;
         bool hasIconArt = false;
         bool hasPosterArt = false;
@@ -54,7 +55,9 @@ public:
     void setIconAnchor(const nxui::Rect& iconRect);
     /// Rebuild SteamGridDB rows so × only appears when that kind has art.
     void refreshArtworkPresence(bool hasHero, bool hasLogo, bool hasIcon,
-                                bool hasPoster, bool hasPosterWide);
+                                bool hasPoster, bool hasPosterWide,
+                                bool hasHeroPresentation = false,
+                                bool hasSquareCover = false);
     void onMove(VoidCb cb) { m_moveCb = std::move(cb); }
     void onResize(IntCb cb) { m_resizeCb = std::move(cb); }
     void onAspectChange(IntCb cb) { m_aspectCb = std::move(cb); }
@@ -86,6 +89,10 @@ public:
     }
     void onClearArtwork(std::function<void(ArtworkKind)> cb) {
         m_clearArtworkCb = std::move(cb);
+    }
+    void onCustomizeHero(VoidCb cb) { m_customizeHeroCb = std::move(cb); }
+    void onClearHeroPresentation(VoidCb cb) {
+        m_clearHeroPresentationCb = std::move(cb);
     }
 
 protected:

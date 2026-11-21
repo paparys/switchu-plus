@@ -74,10 +74,36 @@ public:
         std::uint64_t revision = 0;
     };
 
+    struct ScrapeKinds {
+        bool heroes = true;
+        bool logos = true;
+        bool posters = true;
+        bool gridWide = true;
+    };
+
+    /// Per-title hero crop for one orientation (HOME landscape vs Flip-Grip).
+    struct HeroPresentation {
+        bool fill = true; // true = cover, false = contain / letterbox
+        float focusX = 0.5f;
+        float focusY = 0.5f;
+        /// Zoom remembered per crop mode (1 = normal, up to ~2.5).
+        float zoomFill = 1.f;
+        float zoomFit = 1.f;
+
+        float activeZoom() const { return fill ? zoomFill : zoomFit; }
+        void setActiveZoom(float z) {
+            if (z < 1.f) z = 1.f;
+            if (z > 2.5f) z = 2.5f;
+            if (fill) zoomFill = z;
+            else zoomFit = z;
+        }
+    };
+
     SteamGridDbManager() = default;
     ~SteamGridDbManager();
 
-    bool start(const std::string& apiKey, const std::vector<AppEntry>& apps);
+    bool start(const std::string& apiKey, const std::vector<AppEntry>& apps,
+               ScrapeKinds kinds);
     bool startSelectNext(const std::string& apiKey, std::uint64_t titleId,
                          const std::string& title, ArtworkKind kind, int direction);
     void wait();
@@ -106,6 +132,12 @@ public:
                                       const AbortCheck& shouldAbort = {});
     /// Clear cached art. Pass ArtworkKind::None to clear all kinds.
     static bool clearArtwork(std::uint64_t titleId, ArtworkKind kind);
+    /// Delete *.rgba-cache / *.fit*.rgba-cache under kCacheRoot (art files kept).
+    static int clearDecodeCaches();
+    /// Delete title folders whose id is not in keepTitleIds.
+    static int clearUnusedArtwork(const std::vector<std::uint64_t>& keepTitleIds);
+    /// Delete every title folder under kCacheRoot.
+    static int clearAllArtwork();
     static bool hasIcon(std::uint64_t titleId);
     static bool hasPoster(std::uint64_t titleId);
     static bool hasGridWide(std::uint64_t titleId);
@@ -117,9 +149,18 @@ public:
     static bool hasPosterCached(std::uint64_t titleId);
     static void invalidateArtProbe(std::uint64_t titleId);
 
-    /// Per-title SteamGridDB search string shared by Hero/Logo/Icon/Poster/GridWide.
+    /// Per-title SteamGridDB search string shared across artwork kinds.
     static std::string savedSearchQuery(std::uint64_t titleId);
     static void saveSearchQuery(std::uint64_t titleId, const std::string& query);
+
+    /// Hero crop/pan for landscape (false) or portrait Flip-Grip (true).
+    static HeroPresentation heroPresentation(std::uint64_t titleId, bool portrait);
+    static void saveHeroPresentation(std::uint64_t titleId, bool portrait,
+                                     const HeroPresentation& presentation);
+    static bool hasHeroPresentation(std::uint64_t titleId);
+    static void clearHeroPresentation(std::uint64_t titleId);
+    /// Drop hero *.rgba-cache sidecars for this title (source hero.img kept).
+    static int clearHeroDecodeCaches(std::uint64_t titleId);
 
     static constexpr const char* kCacheRoot = "sdmc:/config/SwitchU/steamgriddb";
     static std::string heroPath(std::uint64_t titleId);
@@ -127,10 +168,11 @@ public:
     static std::string iconPath(std::uint64_t titleId);
     static std::string posterPath(std::uint64_t titleId);
     static std::string gridWidePath(std::uint64_t titleId);
+    static std::string gridSquarePath(std::uint64_t titleId);
     static bool hasArtwork(std::uint64_t titleId);
 
 private:
-    void scrape(std::string apiKey, std::vector<AppEntry> apps);
+    void scrape(std::string apiKey, std::vector<AppEntry> apps, ScrapeKinds kinds);
     void selectNext(std::string apiKey, std::uint64_t titleId,
                     std::string title, ArtworkKind kind, int direction);
     void updateStatus(const std::function<void(Status&)>& change);

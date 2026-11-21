@@ -73,8 +73,64 @@ void TextEntryScreen::setTheme(const nxui::Theme* theme) {
         std::clamp(m_theme->panelHighlight.a * 0.92f, 0.05f, 0.18f)));
 }
 
+void TextEntryScreen::setCanvasSize(float width, float height) {
+    m_canvasW = width > 1.f ? width : 1280.f;
+    m_canvasH = height > 1.f ? height : 720.f;
+    if (m_active || m_animatingOut)
+        applyPanelRect();
+}
+
 TextEntryScreen::Metrics TextEntryScreen::metrics() const {
     Metrics m;
+    if (isPortraitCanvas()) {
+        // Squish into 720-wide; compact hugs content + centers, full fills the canvas.
+        m.panelX = 12.f;
+        m.panelW = m_canvasW - 24.f;
+        m.inset = 12.f;
+        m.keyGap = 4.f;
+        m.keyRadius = 10.f;
+        m.boardPad = 0.f;
+        const int rowCount = std::max(1, static_cast<int>(rows().size()));
+        constexpr float kHintH = 32.f;
+        constexpr float kBottomPad = 14.f;
+        if (m_fullLayout) {
+            constexpr float kEdge = 6.f;
+            m.panelX = kEdge;
+            m.panelY = kEdge;
+            m.panelW = m_canvasW - kEdge * 2.f;
+            m.panelH = m_canvasH - kEdge * 2.f;
+            // Title + chips stay pinned; field / keys / hint center in the rest.
+            constexpr float kTitleBand = 88.f;
+            constexpr float kFieldToBoard = 16.f;
+            m.fieldHeight = 56.f;
+            m.rowHeight = 78.f;
+            const float gaps = static_cast<float>(std::max(0, rowCount - 1)) * m.keyGap;
+            float boardH = static_cast<float>(rowCount) * m.rowHeight + gaps;
+            float contentH = m.fieldHeight + kFieldToBoard + boardH + kHintH;
+            const float avail = m.panelH - kTitleBand - kBottomPad;
+            if (contentH + 48.f < avail) {
+                const float grow = std::min(
+                    18.f, (avail - contentH - 48.f) / static_cast<float>(rowCount));
+                m.rowHeight = std::min(96.f, m.rowHeight + grow);
+                boardH = static_cast<float>(rowCount) * m.rowHeight + gaps;
+                contentH = m.fieldHeight + kFieldToBoard + boardH + kHintH;
+            }
+            const float contentTop =
+                kTitleBand + std::max(0.f, (avail - contentH) * 0.5f);
+            m.fieldTop = contentTop;
+            m.keyboardTop = contentTop + m.fieldHeight + kFieldToBoard;
+        } else {
+            m.rowHeight = 56.f;
+            m.fieldTop = 86.f;
+            m.fieldHeight = 48.f;
+            m.keyboardTop = 148.f;
+            const float boardH = static_cast<float>(rowCount) * m.rowHeight
+                + static_cast<float>(std::max(0, rowCount - 1)) * m.keyGap;
+            m.panelH = m.keyboardTop + boardH + kHintH + kBottomPad;
+            m.panelY = std::max(12.f, (m_canvasH - m.panelH) * 0.5f);
+        }
+        return m;
+    }
     if (m_fullLayout) {
         // Large glass sheet — nearly full screen, still a rounded panel so the
         // frosted look matches the original keyboard language.
@@ -395,13 +451,17 @@ nxui::Rect TextEntryScreen::keyboardBoardRect() const {
 nxui::Rect TextEntryScreen::sizeToggleRect() const {
     const Metrics m = metrics();
     const nxui::Rect panel = rect();
-    return {panel.right() - m.inset - 228.f, panel.y + 18.f, 106.f, 40.f};
+    const float chipW = isPortraitCanvas() ? 118.f : 106.f;
+    const float gap = isPortraitCanvas() ? 8.f : 14.f;
+    const float span = chipW * 2.f + gap;
+    return {panel.right() - m.inset - span, panel.y + 18.f, chipW, 40.f};
 }
 
 nxui::Rect TextEntryScreen::cancelChipRect() const {
     const Metrics m = metrics();
     const nxui::Rect panel = rect();
-    return {panel.right() - m.inset - 110.f, panel.y + 18.f, 106.f, 40.f};
+    const float chipW = isPortraitCanvas() ? 118.f : 106.f;
+    return {panel.right() - m.inset - chipW, panel.y + 18.f, chipW, 40.f};
 }
 
 void TextEntryScreen::togglePage() {
@@ -1043,8 +1103,8 @@ void TextEntryScreen::onContentRender(nxui::Renderer& ren) {
             m_smallFont, m_theme->textPrimary.withAlpha(alpha), scale);
     };
     drawChip(sizeToggleRect(),
-             m_fullLayout ? i18n.tr("text_entry.layout_compact", "Compact")
-                          : i18n.tr("text_entry.layout_full", "Full"));
+             m_fullLayout ? i18n.tr("text_entry.chip_compact", "Compact")
+                          : i18n.tr("text_entry.chip_full", "Full"));
     drawChip(cancelChipRect(), i18n.tr("button.cancel", "Cancel"));
 
     const nxui::Rect field = textFieldRect();

@@ -1,5 +1,6 @@
 #include "ArtworkCache.hpp"
 
+#include "core/ChunkedIo.hpp"
 #include "core/DebugLog.hpp"
 
 #include <nxui/third_party/stb/stb_image.h>
@@ -14,6 +15,7 @@
 #include <mutex>
 #include <system_error>
 #include <unordered_map>
+#include <vector>
 
 namespace {
 
@@ -39,6 +41,22 @@ struct ArtworkCacheHeader {
 };
 static_assert(sizeof(ArtworkCacheHeader) == 40);
 
+// stbi_load reads through stdio about a kilobyte at a time, so a multi-MB
+// SteamGridDB PNG cost thousands of SD round trips (load=561ms for a 4.4 MB
+// logo). Read the file in large chunks and decode from memory instead.
+stbi_uc* loadSourceRgba(const std::string& source, int& width, int& height,
+                        int& channels) {
+    std::ifstream input(source, std::ios::binary | std::ios::ate);
+    if (!input) return nullptr;
+    const std::streamoff size = input.tellg();
+    if (size <= 0 || size > (64ll << 20)) return nullptr;
+    input.seekg(0);
+    std::vector<stbi_uc> bytes(static_cast<std::size_t>(size));
+    if (!switchu::io::readChunked(input, bytes.data(), bytes.size())) return nullptr;
+    return stbi_load_from_memory(bytes.data(), static_cast<int>(bytes.size()),
+                                 &width, &height, &channels, 4);
+}
+
 struct SourceStamp {
     std::uint64_t size = 0;
     std::int64_t writeTime = 0;
@@ -50,16 +68,30 @@ SourceStamp sourceStamp(const std::string& path) {
     SourceStamp stamp;
     stamp.size = std::filesystem::file_size(path, ec);
     if (ec) return stamp;
-    const auto writeTime = std::filesystem::last_write_time(path, ec);
-    if (ec) return stamp;
-    stamp.writeTime = static_cast<std::int64_t>(writeTime.time_since_epoch().count());
+    // Size only. last_write_time read differently on a HOME return before
+    // time services were up, so every poster/hero cache was rebuilt (decode +
+    // scale + 0.6-0.9 MB SD write each, 100-230 ms frames) although nothing
+    // changed. SteamGridDbManager deletes the caches when it applies new art.
     stamp.valid = true;
     return stamp;
 }
 
-std::string cachePathFor(const std::string& source, int width, int height) {
-    return source + "." + std::to_string(width) + "x" + std::to_string(height)
-        + ".rgba-cache";
+std::string cachePathFor(const std::string& source, int width, int height,
+                         float focusX = 0.5f, float focusY = 0.5f,
+                         bool fill = true, float zoom = 1.f) {
+    const int fx = std::clamp(static_cast<int>(std::lround(focusX * 100.f)), 0, 100);
+    const int fy = std::clamp(static_cast<int>(std::lround(focusY * 100.f)), 0, 100);
+    const int z = std::clamp(static_cast<int>(std::lround(zoom * 100.f)), 100, 250);
+    std::string path = source + "." + std::to_string(width) + "x" + std::to_string(height);
+    // Keep the legacy key for fill + dead-center + 1x zoom so existing caches stay warm.
+    if (!fill)
+        path += ".contain";
+    if (fx != 50 || fy != 50)
+        path += ".fx" + std::to_string(fx) + "fy" + std::to_string(fy);
+    if (z != 100)
+        path += ".z" + std::to_string(z);
+    path += ".rgba-cache";
+    return path;
 }
 
 std::string fitCachePathFor(const std::string& source, int maxWidth, int maxHeight) {
@@ -104,7 +136,6 @@ struct FitRamCache {
         auto it = found->second;
         if (!stamp.valid
             || it->stamp.size != stamp.size
-            || it->stamp.writeTime != stamp.writeTime
             || it->rgba.empty()) {
             bytes -= it->rgba.size();
             order.erase(it);
@@ -175,16 +206,13 @@ bool loadFit(const std::string& source, int maxWidth, int maxHeight,
         || header.width > static_cast<std::uint32_t>(maxWidth)
         || header.height > static_cast<std::uint32_t>(maxHeight)
         || header.sourceSize != stamp.size
-        || header.sourceWriteTime != stamp.writeTime
         || header.payloadSize
             != static_cast<std::uint64_t>(header.width) * header.height * 4ULL) {
         return false;
     }
 
     rgba.resize(static_cast<std::size_t>(header.payloadSize));
-    input.read(reinterpret_cast<char*>(rgba.data()),
-               static_cast<std::streamsize>(header.payloadSize));
-    if (!input) {
+    if (!switchu::io::readChunked(input, rgba.data(), rgba.size())) {
         rgba.clear();
         return false;
     }
@@ -221,8 +249,7 @@ void saveFit(const std::string& source, int maxWidth, int maxHeight,
     std::ofstream output(temporaryPath, std::ios::binary | std::ios::trunc);
     if (!output) return;
     output.write(reinterpret_cast<const char*>(&header), sizeof(header));
-    output.write(reinterpret_cast<const char*>(rgba.data()),
-                 static_cast<std::streamsize>(rgba.size()));
+    switchu::io::writeChunked(output, rgba.data(), rgba.size());
     output.close();
     if (!output) {
         std::error_code cleanupEc;
@@ -247,7 +274,7 @@ bool load(const std::string& source, int width, int height,
           std::vector<std::uint8_t>& rgba, const std::atomic<bool>* cancel = nullptr) {
     const SourceStamp stamp = sourceStamp(source);
     if (!stamp.valid) return false;
-    const std::string cachePath = cachePathFor(source, width, height);
+    const std::string cachePath = cachePathFor(source, width, height, focusX, focusY, fill, zoom);
     const auto started = std::chrono::steady_clock::now();
     std::ifstream input(cachePath, std::ios::binary);
     if (!input) return false;
@@ -261,7 +288,6 @@ bool load(const std::string& source, int width, int height,
         || header.width != static_cast<std::uint32_t>(width)
         || header.height != static_cast<std::uint32_t>(height)
         || header.sourceSize != stamp.size
-        || header.sourceWriteTime != stamp.writeTime
         || header.payloadSize != expected) {
         return false;
     }
@@ -294,7 +320,8 @@ bool load(const std::string& source, int width, int height,
 }
 
 void save(const std::string& source, int width, int height,
-          const std::vector<std::uint8_t>& rgba) {
+          const std::vector<std::uint8_t>& rgba, float focusX, float focusY, bool fill,
+          float zoom) {
     const SourceStamp stamp = sourceStamp(source);
     const std::uint64_t expected = static_cast<std::uint64_t>(width)
                                  * static_cast<std::uint64_t>(height) * 4ULL;
@@ -307,14 +334,13 @@ void save(const std::string& source, int width, int height,
     header.sourceWriteTime = stamp.writeTime;
     header.payloadSize = expected;
 
-    const std::string cachePath = cachePathFor(source, width, height);
+    const std::string cachePath = cachePathFor(source, width, height, focusX, focusY, fill, zoom);
     const std::string temporaryPath = cachePath + ".tmp";
     const auto started = std::chrono::steady_clock::now();
     std::ofstream output(temporaryPath, std::ios::binary | std::ios::trunc);
     if (!output) return;
     output.write(reinterpret_cast<const char*>(&header), sizeof(header));
-    output.write(reinterpret_cast<const char*>(rgba.data()),
-                 static_cast<std::streamsize>(rgba.size()));
+    switchu::io::writeChunked(output, rgba.data(), rgba.size());
     output.close();
     if (!output) {
         std::error_code cleanupEc;
@@ -364,7 +390,7 @@ DecodedImage decode(const std::string& source, int outputWidth, int outputHeight
 
     const auto loadStarted = std::chrono::steady_clock::now();
     int width = 0, height = 0, channels = 0;
-    stbi_uc* raw = stbi_load(source.c_str(), &width, &height, &channels, 4);
+    stbi_uc* raw = loadSourceRgba(source, width, height, channels);
     if (!raw || width <= 0 || height <= 0) {
         if (raw) stbi_image_free(raw);
         return out;
@@ -379,7 +405,7 @@ DecodedImage decode(const std::string& source, int outputWidth, int outputHeight
         return out;
     }
 
-    if (width == out.width && height == out.height) {
+    if (width == out.width && height == out.height && zoom <= 1.001f) {
         out.rgba.assign(raw, raw + static_cast<std::size_t>(width) * height * 4);
         stbi_image_free(raw);
         cacheSave(source, out.width, out.height, out.rgba);
@@ -393,11 +419,12 @@ DecodedImage decode(const std::string& source, int outputWidth, int outputHeight
     out.rgba.assign(static_cast<std::size_t>(out.width) * out.height * 4, 0);
     const float scaleX = static_cast<float>(out.width) / width;
     const float scaleY = static_cast<float>(out.height) / height;
-    const float scale = fill ? std::max(scaleX, scaleY) : std::min(scaleX, scaleY);
+    const float scale = (fill ? std::max(scaleX, scaleY) : std::min(scaleX, scaleY)) * zoom;
     const float drawnWidth = width * scale;
     const float drawnHeight = height * scale;
-    const float offsetX = (out.width - drawnWidth) * 0.5f;
-    const float offsetY = (out.height - drawnHeight) * 0.5f;
+    // Focus pans cover crops (fill) and letterbox placement (contain).
+    const float offsetX = (out.width - drawnWidth) * focusX;
+    const float offsetY = (out.height - drawnHeight) * focusY;
     const float inverseScale = 1.f / scale;
 
     // Bilinear sampling, with the per-axis source maps built once. Doing a
@@ -529,8 +556,9 @@ DecodedImage decode(const std::string& source, int outputWidth, int outputHeight
     return out;
 }
 
-bool prepare(const std::string& source, int outputWidth, int outputHeight, bool fill) {
-    return !decode(source, outputWidth, outputHeight, fill).rgba.empty();
+bool prepare(const std::string& source, int outputWidth, int outputHeight, bool fill,
+             float focusX, float focusY, float zoom) {
+    return !decode(source, outputWidth, outputHeight, fill, focusX, focusY, zoom).rgba.empty();
 }
 
 void remove(const std::string& source, int outputWidth, int outputHeight) {
@@ -547,7 +575,7 @@ DecodedImage decodeFit(const std::string& source, int maxWidth, int maxHeight) {
 
     const auto loadStarted = std::chrono::steady_clock::now();
     int width = 0, height = 0, channels = 0;
-    stbi_uc* raw = stbi_load(source.c_str(), &width, &height, &channels, 4);
+    stbi_uc* raw = loadSourceRgba(source, width, height, channels);
     if (!raw || width <= 0 || height <= 0) {
         if (raw) stbi_image_free(raw);
         return out;

@@ -81,6 +81,7 @@ public:
 
     void startWebClockSync(bool toastFailureOnly = false);
     void pollClockSync();
+    void pollClockVerify();
     void openSettingDropdown(int rawIdx) { openDropdown(rawIdx); }
     void onAccessibilityEnabledChange(BoolCb cb) { m_accessibilityEnabledCb = std::move(cb); }
     void onAccessibilitySpeakHintsChange(BoolCb cb) { m_accessibilitySpeakHintsCb = std::move(cb); }
@@ -474,8 +475,22 @@ public:
     void onSteamGridDbLogoInLineChange(BoolCb cb) {
         m_steamGridDbLogoInLineCb = std::move(cb);
     }
+    void onSteamGridDbHeroQualityChange(IntCb cb) {
+        m_steamGridDbHeroQualityCb = std::move(cb);
+    }
+    void onSteamGridDbHeroBlurChange(IntCb cb) {
+        m_steamGridDbHeroBlurCb = std::move(cb);
+    }
     void onSteamGridDbApiKeyRequest(VoidCb cb) { m_steamGridDbApiKeyCb = std::move(cb); }
     void onSteamGridDbScrapeRequest(VoidCb cb) { m_steamGridDbScrapeCb = std::move(cb); }
+    void onSteamGridDbScanKindsChange(std::function<void(bool, bool, bool, bool)> cb) {
+        m_steamGridDbScanKindsCb = std::move(cb);
+    }
+    void onSteamGridDbClearDecodeCaches(VoidCb cb) {
+        m_steamGridDbClearDecodeCachesCb = std::move(cb);
+    }
+    void onSteamGridDbClearUnused(VoidCb cb) { m_steamGridDbClearUnusedCb = std::move(cb); }
+    void onSteamGridDbClearAll(VoidCb cb) { m_steamGridDbClearAllCb = std::move(cb); }
     void onControllerPairing(VoidCb cb) { m_controllerPairingCb = std::move(cb); }
     void onControllerRemapping(VoidCb cb) { m_controllerRemappingCb = std::move(cb); }
     void onControllerTest(VoidCb cb) { m_controllerTestCb = std::move(cb); }
@@ -550,6 +565,7 @@ protected:
     void buildTabs() override;
     void ensureTabLoaded(int tabIndex) override;
     void onContentUpdate(float dt) override;
+    bool canApplyStashedFocusRestore() const override;
 
 private:
     friend class settings::tabs::SystemTab;
@@ -695,8 +711,14 @@ private:
     std::function<void(bool, bool, bool)> m_steamGridDbViewFlagsCb;
     BoolCb m_steamGridDbPosterInLineCb;
     BoolCb m_steamGridDbLogoInLineCb;
+    IntCb m_steamGridDbHeroQualityCb;
+    IntCb m_steamGridDbHeroBlurCb;
     VoidCb m_steamGridDbApiKeyCb;
     VoidCb m_steamGridDbScrapeCb;
+    std::function<void(bool, bool, bool, bool)> m_steamGridDbScanKindsCb;
+    VoidCb m_steamGridDbClearDecodeCachesCb;
+    VoidCb m_steamGridDbClearUnusedCb;
+    VoidCb m_steamGridDbClearAllCb;
     VoidCb m_controllerPairingCb;
     VoidCb m_controllerRemappingCb;
     VoidCb m_controllerTestCb;
@@ -792,6 +814,12 @@ private:
     bool m_steamGridDbShowInFolders = true;
     bool m_steamGridDbShowPosterInDynamicLine = true;
     bool m_steamGridDbShowLogoInDynamicLine = true;
+    int m_steamGridDbHeroQuality = 2;
+    int m_steamGridDbHeroBlur = 0;
+    bool m_steamGridDbScanHeroes = true;
+    bool m_steamGridDbScanLogos = true;
+    bool m_steamGridDbScanPosters = true;
+    bool m_steamGridDbScanGridWide = true;
     bool m_steamGridDbHasApiKey = false;
     bool m_steamGridDbRunning = false;
     bool m_steamGridDbFinished = false;
@@ -822,6 +850,10 @@ private:
         std::string error;
     };
     std::future<ClockSyncFetch> m_clockSyncFuture;
+    std::uint64_t m_clockVerifyPosix = 0;
+    int m_clockVerifyFrames = 0;
+    bool m_clockVerifyQuiet = false;
+    bool m_clockVerifyAnnounced = false;
 
     Tab buildTabNow(int tabIndex);
     Tab makeLoadingTab(int tabIndex) const;

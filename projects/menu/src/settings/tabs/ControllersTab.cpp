@@ -69,6 +69,25 @@ SettingsScreen::Tab settings::tabs::ControllersTab::build(SettingsScreen& screen
     }
 
     {
+        // Stock HOME Controllers page name — needed for Pro / 8BitDo 2.4 GHz dongles (#215).
+        SettingItem it;
+        it.label = i18n.tr(
+            "settings.controllers.usb_wired",
+            "Pro Controller Wired Communication");
+        it.description = i18n.tr(
+            "settings.controllers.usb_wired_desc",
+            "Allow Pro Controllers over USB or a 2.4 GHz dongle.");
+        it.type = ItemType::Toggle;
+        const bool val = readUsbFullKeyEnabled();
+        it.boolVal = val;
+        it.anim01 = val ? 1.f : 0.f;
+        it.onChange = [](SettingItem& self) {
+            writeUsbFullKeyEnabled(self.boolVal);
+        };
+        t.items.push_back(std::move(it));
+    }
+
+    {
         SettingItem it;
         it.label = i18n.tr("settings.controllers.remapping", "Change Button Mapping");
         it.buttonLabel = i18n.tr("button.open", "Open");

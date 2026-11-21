@@ -88,6 +88,10 @@ public:
     void endFrame();
     void waitIdle();
 
+    /// Present every `interval` vblanks (1 = 60 Hz, 2 = a steady 30 Hz for an
+    /// idle UI). Free when unchanged; kept across swapchain rebuilds.
+    void setSwapInterval(uint32_t interval);
+
     /// Rebuild the deko3d swapchain after a console sleep. The vi layer's
     /// buffer queue goes stale across sleep and PresentQueue::acquireImage()
     /// blocks forever; dropping and re-creating the swapchain re-establishes it

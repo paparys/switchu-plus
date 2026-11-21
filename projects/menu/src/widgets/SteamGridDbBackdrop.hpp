@@ -49,6 +49,9 @@ public:
     // alone keeps GPU textures alive for crossfade reuse.
     void releaseGpuArtwork();
     void setLayoutMode(AppLayoutMode mode) { m_layoutMode = mode; }
+    // Flip-Grip / Rot90/270: decode heroes onto a tall canvas.
+    void setPortraitBackdrop(bool portrait);
+    bool portraitBackdrop() const { return m_portraitBackdrop; }
     // True when a hero texture is on-screen at meaningful opacity.
     bool hasDisplayedHero() const;
     // True when the single-row hero has faded in far enough to hide the
@@ -72,6 +75,9 @@ public:
     // GPU bytes the uploaded hero/logo sets hold (both double-buffer slots).
     std::size_t gpuArtworkBytes() const;
     void showTitle(std::uint64_t titleId, bool forceReload = false);
+    // Folder override/fallback: hero from one id, logo from another (0 = none).
+    void showArtwork(std::uint64_t heroTitleId, std::uint64_t logoTitleId,
+                     bool forceReload = false);
 
 protected:
     void onUpdate(float dt) override;
@@ -107,11 +113,14 @@ private:
     struct DecodedArtwork {
         DecodedImage hero;
         DecodedImage logo;
-        std::uint64_t titleId = 0;
+        std::uint64_t titleId = 0; // hero source id
+        std::uint64_t logoTitleId = 0;
         std::uint64_t generation = 0;
         long decodeMilliseconds = 0;
         bool scrimBaked = false;
         float heroLuminance = -1.f;
+        bool portrait = false;
+        bool logoOnly = false; // keep on-screen hero; replace logo only
     };
 
     struct DecodeState {
@@ -132,7 +141,8 @@ private:
                                     const std::atomic<bool>* cancel = nullptr,
                                     bool useCache = true);
     static float sampleLuminance(const DecodedImage& image);
-    static nxui::Rect fillRect(const nxui::Texture& texture, const nxui::Rect& area);
+    static nxui::Rect fillRect(const nxui::Texture& texture, const nxui::Rect& area,
+                               float focusX = 0.5f, float focusY = 0.5f);
     static nxui::Rect containRect(const nxui::Texture& texture, const nxui::Rect& area);
     bool useFullHeroOpacity() const;
     void drawSet(nxui::Renderer& renderer, const ArtworkSet& set, float alpha,
@@ -145,6 +155,12 @@ private:
     void applyPendingSettingsRework();
     void beginCrossfade(int nextSet, std::uint64_t titleId);
     bool hasGpuArtwork(std::uint64_t titleId) const;
+    bool hasGpuArtwork(std::uint64_t titleId, bool portrait) const;
+    bool hasDecodedArtwork(std::uint64_t titleId, bool portrait) const;
+    // Try to apply the new orientation from warm GPU/CPU caches. Returns true
+    // when the visible hero already matches (or is uploading) so the caller
+    // does not need a forced showTitle reload.
+    bool tryApplyOrientationCaches(std::uint64_t titleId);
 
     nxui::GpuDevice& m_gpu;
     nxui::Renderer& m_renderer;
@@ -189,11 +205,18 @@ private:
     int m_nextCanvasH = 720;
     bool m_nextUseCache = true;
     AppLayoutMode m_layoutMode = AppLayoutMode::Grid;
+    bool m_portraitBackdrop = false;
     // Band the logo is centred in while single-row mode is active. The app
     // raises it above the folder title bubble when a folder is open.
     nxui::Rect m_logoArea{370.f, 149.f, 540.f, 150.f};
     bool m_showLogo = true;
     bool m_showPreviousDuringCrossfade = false;
+    // After Flip-Grip / canvas aspect change: keep the last hero on screen
+    // until the new-size decode uploads (avoids a theme-background hole).
+    bool m_holdDisplayedHero = false;
+    int m_heroW = 640;
+    int m_heroH = 360;
+    int m_heroBlur = 0;
     nxui::AnimatedFloat m_fade{1.f};
     nxui::AnimatedFloat m_artworkOpacity{1.f};
     // One prefetched neighbour at 1280x720 (~3.5 MiB) instead of two at

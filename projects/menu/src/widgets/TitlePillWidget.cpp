@@ -50,6 +50,15 @@ void TitlePillWidget::onRender(nxui::Renderer& ren) {
     nxui::GlassWidget::onRender(ren);
 }
 
+void TitlePillWidget::relayoutForCanvas() {
+    if (!m_layoutInitialized || m_sourceText.empty() || !isVisible())
+        return;
+    const std::string text = m_sourceText;
+    m_sourceText.clear();
+    m_layoutInitialized = false;
+    setText(text, m_canvasWidth);
+}
+
 void TitlePillWidget::setText(const std::string& text, float screenWidth) {
     // Suppressed: nothing on screen, but keep the latest title so turning the
     // name back on does not wait for the next focus change.

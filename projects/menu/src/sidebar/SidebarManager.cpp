@@ -55,6 +55,19 @@ std::string joinPath(const std::string& base, const std::string& name) {
 } // namespace
 
 
+void SidebarManager::setCanvasSize(float width, float height) {
+    const float nextW = width > 0.f ? width : 1280.f;
+    const float nextH = height > 0.f ? height : 720.f;
+    const bool sizeChanged = std::abs(nextW - m_canvasW) > 0.5f
+        || std::abs(nextH - m_canvasH) > 0.5f;
+    m_canvasW = nextW;
+    m_canvasH = nextH;
+    // Re-place for a real canvas change. Snap — orientation flips already
+    // teleport the rest of HOME; gliding sidebars here reads as a fly-in.
+    if (sizeChanged && (!m_leftButtons.empty() || !m_rightButtons.empty()))
+        setDynamicLineLayout(m_dynamicLine, false);
+}
+
 void SidebarManager::build(nxui::GpuDevice& gpu, nxui::Renderer& ren,
                            const std::string& assetsBase,
                            const Actions& actions) {
@@ -247,7 +260,8 @@ void SidebarManager::updateButtonGlides(float dt) {
     }
 }
 
-void SidebarManager::setDynamicLineLayout(bool enabled) {
+void SidebarManager::setDynamicLineLayout(bool enabled, bool animate) {
+    m_dynamicLine = enabled;
     std::vector<AppletButton*> ordered;
     ordered.reserve(m_leftButtons.size() + m_rightButtons.size());
     for (auto& button : m_leftButtons) ordered.push_back(button.get());
@@ -278,14 +292,21 @@ void SidebarManager::setDynamicLineLayout(bool enabled) {
     const bool animate = m_layoutArranged;
     m_layoutArranged = true;
     const auto place = [&](AppletButton* button, const nxui::Rect& target, int order) {
-        if (!animate) {
+        if (!doAnimate) {
             button->setRect(target);
+            for (auto& glide : m_buttonGlides)
+                if (glide.button == button)
+                    glide.active = false;
             return;
         }
         glideButtonTo(button, target,
                       static_cast<float>(order) * kSidebarGlideStagger);
     };
 
+    // Landscape single-row: strip between profile and titles (classic).
+    // Portrait single-row: own row under the HUD — 3 left + 3 right groups
+    // (avoids colliding with clock / orientation / battery).
+    const bool portrait = m_canvasH > m_canvasW + 0.5f;
     if (enabled) {
         const float stripSize = kDynamicStripButtonSize * m_buttonScale;
         const float stripGap  = kDynamicStripGap * m_buttonScale;

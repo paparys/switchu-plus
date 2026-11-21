@@ -1,5 +1,6 @@
 #pragma once
 #include "core/AppLayoutMode.hpp"
+#include "core/HomeOrientation.hpp"
 #include <cstdint>
 #include <cmath>
 #include <unordered_map>
@@ -17,6 +18,9 @@ struct AppConfig {
     // when users add/remove/reorder files between boots.
     std::string musicTrackKey;
     float musicPositionSeconds = 0.f;
+    // Theme Shop → Sounds: resume mid-track after HOME / reboot when safe.
+    // Off always restarts from 0 (OGG/etc still cheap; MP3 hard-seeks skip).
+    bool  musicResumePosition = true;
     bool  musicShuffle = false;
     int   musicRepeatMode = 1; // MusicRepeatMode::All
     std::vector<std::string> musicPlaylistOrder;
@@ -310,6 +314,10 @@ struct AppConfig {
     // 1 = Lock only (stay awake)
     // 2 = Lock then Sleep (handoff then sleep)
     int powerButtonAction = 0;
+    // Sign-in on Lock: 0 Off, 1 PIN, 2 Password, 3 Pattern, 4 Combo.
+    int lockAuthMode = 0;
+    // Require current Sign-in secret before changing Sign-in settings.
+    bool lockAuthGuardSettings = true;
     // Lock clock face id (see LockClockFonts.hpp). Empty / "theme" = theme regular.
     std::string lockScreenClockFont;
     // Lock enter/exit motion: 0 = Curtain, 1 = Dissolve, 2 = Zoom, 3 = Wipe.

@@ -58,6 +58,13 @@ public:
         // Remote preview for catalog packs that are not installed yet.
         std::string coverUrl;
         std::string description;
+        // Unix seconds for Newest sort (catalog stamps or local mtime).
+        std::int64_t sortStamp = 0;
+    };
+
+    enum class CatalogSortMode : int {
+        Newest = 0,
+        NameAsc = 1,
     };
 
     ThemeShopScreen();
@@ -79,6 +86,10 @@ public:
     }
     void onLockScreenZoomDirChange(IntCb cb) { m_lockScreenZoomDirCb = std::move(cb); }
     void onLockScreenWipeDirChange(IntCb cb) { m_lockScreenWipeDirCb = std::move(cb); }
+    void onLockAuthModeChange(IntCb cb) { m_lockAuthModeCb = std::move(cb); }
+    void onLockAuthGuardChange(BoolCb cb) { m_lockAuthGuardCb = std::move(cb); }
+    void onLockAuthSetup(IntCb cb) { m_lockAuthSetupCb = std::move(cb); } // mode to enroll
+    void onLockAuthDisable(VoidCb cb) { m_lockAuthDisableCb = std::move(cb); }
     void onThemeLockClockFontOverrideChange(BoolCb cb) {
         m_themeLockClockFontOverrideCb = std::move(cb);
     }
@@ -88,6 +99,7 @@ public:
     void onThemeMusicOverrideChange(BoolCb cb) { m_themeMusicOverrideCb = std::move(cb); }
     void onThemeMusicAddToPlaylistChange(BoolCb cb) { m_themeMusicAddToPlaylistCb = std::move(cb); }
     void onThemeMusicPlayOnApplyChange(BoolCb cb) { m_themeMusicPlayOnApplyCb = std::move(cb); }
+    void onMusicResumePositionChange(BoolCb cb) { m_musicResumePositionCb = std::move(cb); }
     struct IconPackTintState {
         bool enabled = false;
         bool flatten = false;
@@ -120,6 +132,9 @@ public:
     void onNetConnectRequest(VoidCb cb)  { m_netConnectCb = std::move(cb); }
     void onSearchRequest(StringCb cb) { m_searchRequestCb = std::move(cb); }
     void setSearchQuery(std::string query);
+    void clearSearchQuery();
+    CatalogSortMode catalogSortMode() const { return m_catalogSortMode; }
+    void cycleCatalogSortMode();
 
     void setMusicState(bool enabled, float musicVol, float sfxVol) {
         m_musicEnabled = enabled;
@@ -163,6 +178,11 @@ public:
     void setLockScreenWipeDirState(int dir) {
         m_lockScreenWipeDir = std::clamp(dir, 0, 3);
     }
+    void setLockAuthModeState(int mode) {
+        m_lockAuthMode = std::clamp(mode, 0, 4);
+    }
+    void setLockAuthGuardState(bool enabled) { m_lockAuthGuardSettings = enabled; }
+    void setLockAuthEnabledState(bool enabled) { m_lockAuthEnabled = enabled; }
     void setThemeLockClockFontOverrideState(bool enabled) {
         m_themeLockClockFontOverride = enabled;
     }
@@ -172,6 +192,7 @@ public:
     void setThemeMusicOverrideState(bool enabled) { m_themeMusicOverride = enabled; }
     void setThemeMusicAddToPlaylistState(bool enabled) { m_themeMusicAddToPlaylist = enabled; }
     void setThemeMusicPlayOnApplyState(bool enabled) { m_themeMusicPlayOnApply = enabled; }
+    void setMusicResumePositionState(bool enabled) { m_musicResumePosition = enabled; }
     void setIconPackTintState(const std::unordered_map<std::string, IconPackTintState>& tints) {
         m_iconPackTints = tints;
     }
@@ -216,6 +237,11 @@ public:
     bool showsShelfBranch() const;
     ShelfMode activeShelfMode() const;
     void setActiveShelfMode(ShelfMode mode);
+    // Themes / Theme Shop / Icons / Icon Shop as always-visible rail slots.
+    void focusRailSlot(int tabIndex, bool shopBranch);
+    // Linear focus order including inset shop rows, then Sounds/Interface/Lock.
+    int currentRailFocusIndex() const;
+    bool stepRailFocus(int delta);
 
     void setThemeShopState(const std::vector<ThemeShopEntry>& entries,
                            const std::string& activeId);
@@ -255,11 +281,21 @@ protected:
     bool handleCustomNavRight() override;
     bool handleCustomTouch(nxui::Input& input, const nxui::Rect& panel, const nxui::Rect& tabs, const nxui::Rect& content) override;
     float tabBranchExtraHeight(int tabIndex) const override;
+    float topTabRailBranchStripHeight() const override;
     void drawTabBranch(nxui::Renderer& ren, int tabIndex, const nxui::Rect& branchRect, float opacity) override;
     bool tabBranchConsumesFocus() const override;
+    bool tabBranchHitTest(float x, float y, int& outTabIndex) const override;
     bool tabFocusCursorRect(nxui::Rect& outRect) const override;
     void onTabRailParentActivated(int tabIndex) override;
     bool onTabRailBranchActivated(int parentTabIndex) override;
+    int topRailSlotCount() const override;
+    TabGlyph topRailSlotGlyph(int slot) const override;
+    std::string topRailSlotTitle(int slot) const override;
+    int topRailFocusIndex() const override;
+    void activateTopRailSlot(int slot) override;
+    int shelfGridCols() const;
+    int shelfVisibleRows() const;
+    int shelfEntriesPerPage() const;
     void currentAccessibilityParts(std::string& context,
                                    std::string& position,
                                    std::string& summary,
@@ -306,6 +342,8 @@ private:
     enum class ThemeTouchTarget {
         None,
         Search,
+        Sort,
+        ClearSearch,
         Refresh,
         PagePrev,
         PageNext,
@@ -469,11 +507,16 @@ private:
     IntCb m_lockScreenTransitionCb;
     IntCb m_lockScreenZoomDirCb;
     IntCb m_lockScreenWipeDirCb;
+    IntCb m_lockAuthModeCb;
+    BoolCb m_lockAuthGuardCb;
+    IntCb m_lockAuthSetupCb;
+    VoidCb m_lockAuthDisableCb;
     BoolCb m_themeLockClockFontOverrideCb;
     BoolCb m_themeIconPackOverrideCb;
     BoolCb m_themeMusicOverrideCb;
     BoolCb m_themeMusicAddToPlaylistCb;
     BoolCb m_themeMusicPlayOnApplyCb;
+    BoolCb m_musicResumePositionCb;
     IconPackTintCb m_iconPackTintCb;
     VoidCb m_autoThemeOpenCb;
     IntCb m_cursorMotionModeCb;
@@ -515,11 +558,15 @@ private:
     int m_lockScreenTransition = 0;
     int m_lockScreenZoomDir = 0;
     int m_lockScreenWipeDir = 1;
+    int m_lockAuthMode = 0;
+    bool m_lockAuthGuardSettings = true;
+    bool m_lockAuthEnabled = false;
     bool m_themeLockClockFontOverride = true;
     bool m_themeIconPackOverride = true;
     bool m_themeMusicOverride = true;
     bool m_themeMusicAddToPlaylist = true;
     bool m_themeMusicPlayOnApply = true;
+    bool m_musicResumePosition = true;
     bool m_themeMatchAccentValid = false;
     float m_themeMatchAccentH = 0.f;
     float m_themeMatchAccentS = 0.55f;
@@ -536,6 +583,7 @@ private:
     int m_cursorMotionMode = 0;
     int m_pageTransitionMode = 0;
     std::string m_searchQuery;
+    CatalogSortMode m_catalogSortMode = CatalogSortMode::Newest;
     std::vector<ThemeShopEntry> m_allThemeShopEntries;
     std::vector<ThemeShopEntry> m_themeShopEntries;
     std::string m_themeShopSelectedId;
@@ -587,7 +635,8 @@ private:
     ShelfMode m_iconsShelfMode = ShelfMode::Installed;
     bool m_shopBranchFocused = false;
     nxui::Rect m_shopBranchRect{};
-    nxui::AnimatedFloat m_shopBranchReveal{0.f};
+    nxui::Rect m_themeShopBranchRect{};
+    nxui::Rect m_iconShopBranchRect{};
     int m_lastCustomTabIndex = -1;
     std::string m_lastPreviewPrimeKey;
     ThemeTouchTarget m_themeTouchTarget = ThemeTouchTarget::None;

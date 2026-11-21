@@ -1725,7 +1725,8 @@ void IconGrid::renderDynamicLine(nxui::Renderer& ren) {
     // the full screen height so their tops (and rounded corners) are not sheared.
     nxui::Rect clip = m_rect;
     clip.y = 0.f;
-    clip.height = 720.f;
+    const float layoutH = m_rect.height > m_rect.width + 0.5f ? 1280.f : 720.f;
+    clip.height = std::max(m_rect.bottom(), layoutH);
     ren.pushClipRect(clip);
 
     // The focused index is a linear scan over every icon. Reading it inside the
@@ -1879,7 +1880,7 @@ void IconGrid::renderLayoutMorph(nxui::Renderer& ren) {
 
     nxui::Rect clip = m_rect;
     clip.y = 0.f;
-    clip.height = 720.f;
+    clip.height = std::max(m_rect.bottom(), 720.f);
     ren.pushClipRect(clip);
     for (const auto& c : candidates) {
         auto& icon = m_allIcons[c.index];

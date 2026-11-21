@@ -1,5 +1,7 @@
 #include "ThemePackageInstaller.hpp"
+#include "../core/ThemePreset.hpp"
 
+#include "InstallStamp.hpp"
 #include "ThemeHttp.hpp"
 
 #include "core/DebugLog.hpp"
@@ -671,7 +673,7 @@ ThemePackageInstaller::listRemoteFolder(const std::string& catalogUrl,
 
 std::string ThemePackageInstaller::destinationRootFor(const std::string& themeId, Mode mode) {
     (void)mode;
-    return "sdmc:/config/SwitchU/themes/" + themeId;
+    return std::string(kShopThemesDir) + "/" + themeId;
 }
 
 ThemePackageInstaller::Result ThemePackageInstaller::run(const std::string& catalogUrl,
@@ -738,6 +740,8 @@ ThemePackageInstaller::Result ThemePackageInstaller::run(const std::string& cata
                        : i18n.tr("themeshop.transfer.finalize_install", "Finalizing installation..."),
                    1.f);
     }
+
+    (void)themeshop::writeInstallStamp(result.destinationPath);
 
     result.success = true;
     auto& i18n = nxui::I18n::instance();

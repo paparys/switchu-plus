@@ -33,6 +33,15 @@ inline constexpr bool isLandscapeWideGameTile(WidgetSize size) {
     return isLandscapeWideGameTile(size.columns, size.rows);
 }
 
+/// 2×3 (and legacy 1×2) — tall Poster faces via dedicated game-artwork GPU art.
+inline constexpr bool isTallPosterGameTile(int columns, int rows) {
+    return (columns == 2 && rows == 3) || (columns == 1 && rows == 2);
+}
+
+inline constexpr bool isTallPosterGameTile(WidgetSize size) {
+    return isTallPosterGameTile(size.columns, size.rows);
+}
+
 struct Widget {
     std::uint32_t id = 0;
     WidgetType type = WidgetType::Clock;
@@ -69,6 +78,20 @@ const char* fallbackName(WidgetType type);
 bool parseType(const std::string& value, WidgetType& type);
 std::vector<WidgetSize> supportedSizes(WidgetType type, AppLayoutMode layout);
 WidgetSize validatedSize(WidgetType type, WidgetSize requested, AppLayoutMode layout);
+
+/// Preferred game/folder tile sizes in demotion order (largest → 1×1).
+/// Starts at `preferred` (legacy 3×2 normalized to 2×2), then steps down the
+/// ladder so a 4×2 can become 2×2 / 2×1 before 1×1. Never writes storage.
+std::vector<WidgetSize> gameTileDemotionChain(WidgetSize preferred);
+
+/// Largest size in the demotion chain that fits inside gridCols×gridRows.
+WidgetSize demoteGameTileToFit(WidgetSize preferred, int gridColumns, int gridRows);
+
+/// Largest supported widget size that fits the grid, preferring `requested`
+/// when it already fits (validated first). Session-only — does not persist.
+WidgetSize demoteWidgetTileToFit(WidgetType type, WidgetSize requested,
+                                 AppLayoutMode layout,
+                                 int gridColumns, int gridRows);
 
 class WidgetStore final {
 public:

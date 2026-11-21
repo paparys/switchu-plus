@@ -13,7 +13,7 @@ namespace LeaveFrameCache {
 namespace {
 
 constexpr std::uint32_t kMagic = 0x4C555753u; // 'SWUL' LE
-constexpr std::uint32_t kVersion = 1;
+constexpr std::uint32_t kVersion = 3; // + layoutFingerprint (rearrange / sort)
 constexpr int kMaxSide = 1280;
 constexpr std::size_t kMaxPixels = static_cast<std::size_t>(kMaxSide) * static_cast<std::size_t>(kMaxSide);
 
@@ -26,10 +26,13 @@ struct Header {
     std::uint32_t page = 0;
     std::uint32_t openFolderId = 0;
     std::uint64_t focusTitleId = 0;
+    std::uint32_t appLayoutMode = 0;
+    std::uint32_t homeOrientation = 0;
+    std::uint64_t layoutFingerprint = 0;
 };
 #pragma pack(pop)
 
-static_assert(sizeof(Header) == 32, "LeaveFrameCache header size");
+static_assert(sizeof(Header) == 48, "LeaveFrameCache header size");
 
 bool readHeader(std::ifstream& in, Header& header) {
     in.read(reinterpret_cast<char*>(&header), sizeof(header));
@@ -82,26 +85,27 @@ void boxBlurPass(const std::uint8_t* src, std::uint8_t* dst,
 
 } // namespace
 
-void frostRgbaInPlace(std::uint8_t* rgba, int width, int height) {
+void frostRgbaInPlace(std::uint8_t* rgba, int width, int height, int radius) {
     if (!rgba || width <= 0 || height <= 0)
         return;
+    const int r = std::max(1, radius);
     const std::size_t bytes = static_cast<std::size_t>(width)
                             * static_cast<std::size_t>(height) * 4u;
     std::vector<std::uint8_t> tmp(bytes);
-    // Two separable passes (r=2) ≈ gentle frost at 640×360 without smear.
-    boxBlurPass(rgba, tmp.data(), width, height, 2, true);
-    boxBlurPass(tmp.data(), rgba, width, height, 2, false);
-    boxBlurPass(rgba, tmp.data(), width, height, 2, true);
-    boxBlurPass(tmp.data(), rgba, width, height, 2, false);
+    // Two separable passes ≈ gentle frost without smear.
+    boxBlurPass(rgba, tmp.data(), width, height, r, true);
+    boxBlurPass(tmp.data(), rgba, width, height, r, false);
+    boxBlurPass(rgba, tmp.data(), width, height, r, true);
+    boxBlurPass(tmp.data(), rgba, width, height, r, false);
 
-    // Chromatic fringe (±2px at half-res ≈ ±4px on screen): R left, B right.
-    constexpr int kChromaPx = 2;
+    // Chromatic fringe scales with radius (≈ screen-space at half or full res).
+    const int chromaPx = std::max(1, r);
     std::memcpy(tmp.data(), rgba, bytes);
     for (int y = 0; y < height; ++y) {
         for (int x = 0; x < width; ++x) {
             const std::size_t i = (static_cast<std::size_t>(y) * width + x) * 4u;
-            const int xl = std::max(0, x - kChromaPx);
-            const int xr = std::min(width - 1, x + kChromaPx);
+            const int xl = std::max(0, x - chromaPx);
+            const int xr = std::min(width - 1, x + chromaPx);
             const std::size_t il = (static_cast<std::size_t>(y) * width + xl) * 4u;
             const std::size_t ir = (static_cast<std::size_t>(y) * width + xr) * 4u;
             rgba[i]     = tmp[il];
@@ -111,9 +115,9 @@ void frostRgbaInPlace(std::uint8_t* rgba, int width, int height) {
     }
 }
 
-bool save(const LeaveFrameSession& session,
-          const std::uint8_t* rgba, int width, int height) {
-    if (!rgba || width <= 0 || height <= 0 || width > kMaxSide || height > kMaxSide)
+bool saveToPath(const char* path, const LeaveFrameSession& session,
+                const std::uint8_t* rgba, int width, int height, bool frost) {
+    if (!path || !rgba || width <= 0 || height <= 0 || width > kMaxSide || height > kMaxSide)
         return false;
 
     std::error_code ec;
@@ -127,25 +131,29 @@ bool save(const LeaveFrameSession& session,
     header.page = session.page < 0 ? 0u : static_cast<std::uint32_t>(session.page);
     header.openFolderId = session.openFolderId;
     header.focusTitleId = session.focusTitleId;
+    header.appLayoutMode = session.appLayoutMode;
+    header.homeOrientation = session.homeOrientation;
+    header.layoutFingerprint = session.layoutFingerprint;
 
     const std::size_t bytes = static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4u;
-    std::vector<std::uint8_t> frosted(rgba, rgba + bytes);
-    frostRgbaInPlace(frosted.data(), width, height);
-    const std::string tmpPath = std::string(kPath) + ".tmp";
+    std::vector<std::uint8_t> pixels(rgba, rgba + bytes);
+    if (frost)
+        frostRgbaInPlace(pixels.data(), width, height);
+    const std::string tmpPath = std::string(path) + ".tmp";
 
     {
         std::ofstream out(tmpPath, std::ios::binary | std::ios::trunc);
         if (!out)
             return false;
         out.write(reinterpret_cast<const char*>(&header), sizeof(header));
-        out.write(reinterpret_cast<const char*>(frosted.data()),
+        out.write(reinterpret_cast<const char*>(pixels.data()),
                   static_cast<std::streamsize>(bytes));
         if (!out)
             return false;
     }
 
-    std::filesystem::remove(kPath, ec);
-    std::filesystem::rename(tmpPath, kPath, ec);
+    std::filesystem::remove(path, ec);
+    std::filesystem::rename(tmpPath, path, ec);
     if (ec) {
         std::filesystem::remove(tmpPath, ec);
         return false;
@@ -153,11 +161,18 @@ bool save(const LeaveFrameSession& session,
     return true;
 }
 
-bool load(LeaveFrameSession& session, LeaveFrameImage& image) {
+bool save(const LeaveFrameSession& session,
+          const std::uint8_t* rgba, int width, int height) {
+    return saveToPath(kPath, session, rgba, width, height);
+}
+
+bool loadFromPath(const char* path, LeaveFrameSession& session, LeaveFrameImage& image) {
     session = {};
     image = {};
+    if (!path)
+        return false;
 
-    std::ifstream in(kPath, std::ios::binary);
+    std::ifstream in(path, std::ios::binary);
     if (!in)
         return false;
 
@@ -180,7 +195,14 @@ bool load(LeaveFrameSession& session, LeaveFrameImage& image) {
     session.page = static_cast<int>(header.page);
     session.openFolderId = header.openFolderId;
     session.focusTitleId = header.focusTitleId;
+    session.appLayoutMode = header.appLayoutMode;
+    session.homeOrientation = header.homeOrientation;
+    session.layoutFingerprint = header.layoutFingerprint;
     return image.valid();
+}
+
+bool load(LeaveFrameSession& session, LeaveFrameImage& image) {
+    return loadFromPath(kPath, session, image);
 }
 
 bool loadSessionOnly(LeaveFrameSession& session) {
@@ -197,6 +219,9 @@ bool loadSessionOnly(LeaveFrameSession& session) {
     session.page = static_cast<int>(header.page);
     session.openFolderId = header.openFolderId;
     session.focusTitleId = header.focusTitleId;
+    session.appLayoutMode = header.appLayoutMode;
+    session.homeOrientation = header.homeOrientation;
+    session.layoutFingerprint = header.layoutFingerprint;
     return true;
 }
 

@@ -25,7 +25,6 @@ static constexpr int kSettingsBlurIter = 1;
 
 namespace {
 
-static constexpr float kTabRailInset = 14.f;
 static constexpr float kTabCardGap = 10.f;
 static constexpr float kContentCardInsetX = 8.f;
 static constexpr float kContentCardInsetY = 8.f;
@@ -38,6 +37,212 @@ std::string wrapHeightCacheKey(nxui::Font* font, const std::string& label, float
          + "\n" + std::to_string(font ? font->revision() : 0)
          + "\n" + std::to_string((int)std::lround(labelWidth * 4.f))
          + "\n" + label;
+}
+
+static void drawTabGlyph(nxui::Renderer& ren,
+                         TabbedOverlayScreen::TabGlyph glyph,
+                         nxui::Vec2 c,
+                         const nxui::Color& color,
+                         float scale) {
+    using Glyph = TabbedOverlayScreen::TabGlyph;
+    const float s = scale;
+    const float t = 1.7f * s;
+    switch (glyph) {
+    case Glyph::System: {
+        ren.drawCircle(c, 7.2f * s, color.withAlpha(color.a * 0.18f));
+        ren.drawCircle(c, 3.2f * s, color);
+        for (int i = 0; i < 6; ++i) {
+            const float a = (float)i * (3.14159265f / 3.f);
+            const nxui::Vec2 a0 = {c.x + std::cos(a) * 5.2f * s, c.y + std::sin(a) * 5.2f * s};
+            const nxui::Vec2 a1 = {c.x + std::cos(a) * 9.0f * s, c.y + std::sin(a) * 9.0f * s};
+            ren.drawLine(a0, a1, color, t);
+        }
+        break;
+    }
+    case Glyph::Accessibility: {
+        ren.drawCircle({c.x, c.y - 6.0f * s}, 2.4f * s, color);
+        ren.drawLine({c.x, c.y - 3.2f * s}, {c.x, c.y + 2.5f * s}, color, t);
+        ren.drawLine({c.x - 5.5f * s, c.y - 0.5f * s}, {c.x + 5.5f * s, c.y - 0.5f * s}, color, t);
+        ren.drawLine({c.x, c.y + 2.5f * s}, {c.x - 4.0f * s, c.y + 8.5f * s}, color, t);
+        ren.drawLine({c.x, c.y + 2.5f * s}, {c.x + 4.0f * s, c.y + 8.5f * s}, color, t);
+        break;
+    }
+    case Glyph::Storage: {
+        ren.drawRoundedRect({c.x - 8.5f * s, c.y - 7.5f * s, 17.f * s, 5.2f * s}, color, 1.6f * s);
+        ren.drawRoundedRect({c.x - 8.5f * s, c.y - 1.6f * s, 17.f * s, 5.2f * s},
+                            color.withAlpha(color.a * 0.78f), 1.6f * s);
+        ren.drawRoundedRect({c.x - 8.5f * s, c.y + 4.3f * s, 17.f * s, 5.2f * s},
+                            color.withAlpha(color.a * 0.55f), 1.6f * s);
+        break;
+    }
+    case Glyph::Audio: {
+        ren.drawRoundedRect({c.x - 8.0f * s, c.y - 2.8f * s, 4.8f * s, 5.6f * s}, color, 1.2f * s);
+        ren.drawTriangle({c.x - 3.4f * s, c.y - 6.2f * s},
+                         {c.x + 2.8f * s, c.y},
+                         {c.x - 3.4f * s, c.y + 6.2f * s}, color);
+        for (float r : {5.5f * s, 8.5f * s}) {
+            ren.drawLine({c.x + 3.5f * s, c.y - r * 0.55f},
+                         {c.x + 3.5f * s + r * 0.35f, c.y - r}, color, t);
+            ren.drawLine({c.x + 3.5f * s, c.y + r * 0.55f},
+                         {c.x + 3.5f * s + r * 0.35f, c.y + r}, color, t);
+        }
+        break;
+    }
+    case Glyph::Display: {
+        ren.drawRoundedRect({c.x - 9.0f * s, c.y - 6.5f * s, 18.f * s, 12.5f * s},
+                            color.withAlpha(color.a * 0.22f), 2.2f * s);
+        ren.drawRoundedRectOutline({c.x - 9.0f * s, c.y - 6.5f * s, 18.f * s, 12.5f * s},
+                                   color, 2.2f * s, t);
+        ren.drawLine({c.x - 3.5f * s, c.y + 8.0f * s}, {c.x + 3.5f * s, c.y + 8.0f * s}, color, t);
+        ren.drawLine({c.x, c.y + 6.0f * s}, {c.x, c.y + 8.0f * s}, color, t);
+        break;
+    }
+    case Glyph::Internet: {
+        ren.drawCircle(c, 1.6f * s, color);
+        for (float r : {5.0f * s, 8.5f * s}) {
+            constexpr int steps = 7;
+            nxui::Vec2 prev;
+            for (int i = 0; i <= steps; ++i) {
+                const float deg = 225.f + (90.f * (float)i / (float)steps);
+                const float rad = deg * (3.14159265f / 180.f);
+                const nxui::Vec2 pt = {c.x + r * std::cos(rad), c.y + r * std::sin(rad)};
+                if (i > 0) ren.drawLine(prev, pt, color, t);
+                prev = pt;
+            }
+        }
+        break;
+    }
+    case Glyph::SteamGridDb: {
+        const float cell = 5.2f * s;
+        const float gap = 1.6f * s;
+        for (int row = 0; row < 2; ++row) {
+            for (int col = 0; col < 2; ++col) {
+                ren.drawRoundedRect({
+                    c.x - cell - gap * 0.5f + (float)col * (cell + gap),
+                    c.y - cell - gap * 0.5f + (float)row * (cell + gap),
+                    cell, cell
+                }, color, 1.2f * s);
+            }
+        }
+        break;
+    }
+    case Glyph::Controllers: {
+        const nxui::Rect body = {c.x - 10.f * s, c.y - 5.5f * s, 20.f * s, 11.f * s};
+        ren.drawRoundedRect(body, color.withAlpha(color.a * 0.18f), 4.5f * s);
+        ren.drawRoundedRectOutline(body, color, 4.5f * s, t);
+        ren.drawCircle({c.x - 4.2f * s, c.y}, 1.7f * s, color);
+        ren.drawCircle({c.x + 3.6f * s, c.y - 1.8f * s}, 1.2f * s, color);
+        ren.drawCircle({c.x + 5.6f * s, c.y}, 1.2f * s, color);
+        ren.drawCircle({c.x + 3.6f * s, c.y + 1.8f * s}, 1.2f * s, color);
+        break;
+    }
+    case Glyph::Bluetooth: {
+        ren.drawLine({c.x, c.y - 8.5f * s}, {c.x, c.y + 8.5f * s}, color, t);
+        ren.drawLine({c.x, c.y - 8.5f * s}, {c.x + 5.5f * s, c.y - 3.5f * s}, color, t);
+        ren.drawLine({c.x + 5.5f * s, c.y - 3.5f * s}, {c.x - 5.0f * s, c.y + 3.0f * s}, color, t);
+        ren.drawLine({c.x - 5.0f * s, c.y - 3.0f * s}, {c.x + 5.5f * s, c.y + 3.5f * s}, color, t);
+        ren.drawLine({c.x + 5.5f * s, c.y + 3.5f * s}, {c.x, c.y + 8.5f * s}, color, t);
+        break;
+    }
+    case Glyph::Sleep: {
+        const int R = (int)std::round(7.0f * s);
+        const float r = 5.8f * s;
+        const float dx = 2.4f * s;
+        for (int yOff = -R; yOff <= R; ++yOff) {
+            const float valOut = (float)(R * R - yOff * yOff);
+            if (valOut < 0.f) continue;
+            const float xOutL = -std::sqrt(valOut);
+            const float xOutR = std::sqrt(valOut);
+            const float valIn = r * r - (float)(yOff * yOff);
+            const float xInL = (valIn >= 0.f) ? (dx - std::sqrt(valIn)) : xOutR;
+            const float x1 = c.x + xOutL;
+            const float x2 = c.x + std::min(xOutR, xInL);
+            if (x2 > x1)
+                ren.drawLine({x1, c.y + (float)yOff}, {x2, c.y + (float)yOff}, color, 1.f);
+        }
+        break;
+    }
+    case Glyph::About: {
+        ren.drawCircle(c, 9.0f * s, color.withAlpha(color.a * 0.16f));
+        ren.drawRoundedRectOutline({c.x - 9.0f * s, c.y - 9.0f * s, 18.f * s, 18.f * s},
+                                   color, 9.0f * s, t);
+        ren.drawCircle({c.x, c.y - 4.2f * s}, 1.5f * s, color);
+        ren.drawRoundedRect({c.x - 1.2f * s, c.y - 0.8f * s, 2.4f * s, 7.2f * s}, color, 1.1f * s);
+        break;
+    }
+    case Glyph::Themes: {
+        ren.drawCircle({c.x - 3.2f * s, c.y - 1.5f * s}, 5.2f * s, color.withAlpha(color.a * 0.55f));
+        ren.drawCircle({c.x + 3.2f * s, c.y - 1.5f * s}, 5.2f * s, color.withAlpha(color.a * 0.75f));
+        ren.drawCircle({c.x, c.y + 3.2f * s}, 5.2f * s, color);
+        break;
+    }
+    case Glyph::ThemeShop: {
+        ren.drawRoundedRect({c.x - 7.5f * s, c.y - 2.0f * s, 15.f * s, 9.5f * s},
+                            color.withAlpha(color.a * 0.22f), 2.0f * s);
+        ren.drawRoundedRectOutline({c.x - 7.5f * s, c.y - 2.0f * s, 15.f * s, 9.5f * s},
+                                   color, 2.0f * s, t);
+        ren.drawLine({c.x - 4.5f * s, c.y - 2.0f * s}, {c.x - 2.5f * s, c.y - 7.0f * s}, color, t);
+        ren.drawLine({c.x + 4.5f * s, c.y - 2.0f * s}, {c.x + 2.5f * s, c.y - 7.0f * s}, color, t);
+        ren.drawLine({c.x - 2.5f * s, c.y - 7.0f * s}, {c.x + 2.5f * s, c.y - 7.0f * s}, color, t);
+        break;
+    }
+    case Glyph::ThemeIcons: {
+        const float cell = 4.6f * s;
+        const float gap = 1.5f * s;
+        for (int row = 0; row < 2; ++row) {
+            for (int col = 0; col < 2; ++col) {
+                ren.drawRoundedRect({
+                    c.x - cell - gap * 0.5f + (float)col * (cell + gap),
+                    c.y - cell - gap * 0.5f + (float)row * (cell + gap),
+                    cell, cell
+                }, color, 1.1f * s);
+            }
+        }
+        break;
+    }
+    case Glyph::IconShop: {
+        ren.drawRoundedRect({c.x - 7.5f * s, c.y - 1.2f * s, 15.f * s, 8.8f * s},
+                            color.withAlpha(color.a * 0.20f), 2.0f * s);
+        ren.drawRoundedRectOutline({c.x - 7.5f * s, c.y - 1.2f * s, 15.f * s, 8.8f * s},
+                                   color, 2.0f * s, t);
+        ren.drawRoundedRect({c.x - 3.2f * s, c.y - 7.8f * s, 6.4f * s, 6.4f * s}, color, 1.2f * s);
+        break;
+    }
+    case Glyph::Sounds: {
+        ren.drawRoundedRect({c.x - 8.0f * s, c.y - 2.8f * s, 4.8f * s, 5.6f * s}, color, 1.2f * s);
+        ren.drawTriangle({c.x - 3.4f * s, c.y - 6.2f * s},
+                         {c.x + 2.8f * s, c.y},
+                         {c.x - 3.4f * s, c.y + 6.2f * s}, color);
+        for (float r : {5.5f * s, 8.5f * s}) {
+            ren.drawLine({c.x + 3.5f * s, c.y - r * 0.55f},
+                         {c.x + 3.5f * s + r * 0.35f, c.y - r}, color, t);
+            ren.drawLine({c.x + 3.5f * s, c.y + r * 0.55f},
+                         {c.x + 3.5f * s + r * 0.35f, c.y + r}, color, t);
+        }
+        break;
+    }
+    case Glyph::Interface: {
+        ren.drawRoundedRect({c.x - 8.5f * s, c.y - 6.5f * s, 17.f * s, 3.2f * s}, color, 1.4f * s);
+        ren.drawRoundedRect({c.x - 8.5f * s, c.y - 1.6f * s, 11.f * s, 3.2f * s},
+                            color.withAlpha(color.a * 0.75f), 1.4f * s);
+        ren.drawRoundedRect({c.x - 8.5f * s, c.y + 3.3f * s, 14.f * s, 3.2f * s},
+                            color.withAlpha(color.a * 0.55f), 1.4f * s);
+        break;
+    }
+    case Glyph::LockScreen: {
+        ren.drawRoundedRect({c.x - 6.5f * s, c.y - 1.0f * s, 13.f * s, 9.5f * s},
+                            color.withAlpha(color.a * 0.22f), 2.0f * s);
+        ren.drawRoundedRectOutline({c.x - 6.5f * s, c.y - 1.0f * s, 13.f * s, 9.5f * s},
+                                   color, 2.0f * s, t);
+        ren.drawRoundedRectOutline({c.x - 3.5f * s, c.y - 7.5f * s, 7.f * s, 7.f * s},
+                                   color, 3.5f * s, t);
+        ren.drawCircle({c.x, c.y + 3.2f * s}, 1.4f * s, color);
+        break;
+    }
+    case Glyph::None:
+    default:
+        break;
+    }
 }
 
 class SettingsTabWidget final : public nxui::GlassBox {
@@ -54,6 +259,10 @@ public:
         addChild(m_label);
     }
 
+    void setTopRail(bool topRail) { m_topRail = topRail; }
+    void setIconOnly(bool iconOnly) { m_iconOnly = iconOnly; }
+    void setGlyph(TabbedOverlayScreen::TabGlyph glyph) { m_glyph = glyph; }
+
     void sync(const std::string& text,
               nxui::Font* font,
               const nxui::Theme* theme,
@@ -66,6 +275,9 @@ public:
         m_focused = focused;
         m_accentWidth = accentWidth;
         m_accentColor = theme ? theme->cursorNormal : nxui::Color::white();
+        m_iconColor = theme
+            ? (selected ? theme->textPrimary : theme->textSecondary)
+            : nxui::Color::white();
 
         if (font != m_cachedFont) {
             m_cachedFont = font;
@@ -144,6 +356,15 @@ protected:
     void onRender(nxui::Renderer& ren) override {
         nxui::GlassBox::onRender(ren);
 
+        nxui::Rect r = rect();
+        if (m_iconOnly && m_glyph != TabbedOverlayScreen::TabGlyph::None && opacity() > 0.01f) {
+            const float iconScale = std::clamp(std::min(r.width, r.height) / 42.f, 0.72f, 1.05f);
+            drawTabGlyph(ren, m_glyph,
+                         {r.x + r.width * 0.5f, r.y + r.height * 0.48f},
+                         m_iconColor.withAlpha(m_iconColor.a * opacity()),
+                         iconScale);
+        }
+
         if (!m_selected || opacity() <= 0.01f)
             return;
 
@@ -160,8 +381,12 @@ private:
     std::shared_ptr<nxui::Label> m_label;
     bool m_selected = false;
     bool m_focused = false;
+    bool m_topRail = false;
+    bool m_iconOnly = false;
+    TabbedOverlayScreen::TabGlyph m_glyph = TabbedOverlayScreen::TabGlyph::None;
     float m_accentWidth = 3.f;
     nxui::Color m_accentColor = nxui::Color::white();
+    nxui::Color m_iconColor = nxui::Color::white();
     nxui::Font* m_cachedFont = nullptr;
     std::string m_cachedText;
     float m_cachedTextScale = -1.f;
@@ -301,6 +526,7 @@ TabbedOverlayScreen::TabbedOverlayScreen(ScreenMode mode, bool fullscreen)
     m_tabReveal.setImmediate(1.f);
     m_dropdownAnim.setImmediate(0.f);
     m_trackToastAnim.setImmediate(0.f);
+    m_backgroundPeek.setImmediate(0.f);
     m_trackToastHold = 0.f;
     m_trackToastFading = false;
     m_toastQueue.clear();
@@ -452,6 +678,75 @@ void TabbedOverlayScreen::hide() {
     clearActions();
 }
 
+TabbedOverlayScreen::DropdownGeom TabbedOverlayScreen::layoutDropdown(const nxui::Rect& cr) const {
+    DropdownGeom geom;
+    if (m_tabIndex < 0 || m_tabIndex >= (int)m_tabs.size() || m_dropdownRawIdx < 0)
+        return geom;
+
+    auto& items = m_tabs[m_tabIndex].items;
+    if (m_dropdownRawIdx >= (int)items.size())
+        return geom;
+
+    auto& item = items[m_dropdownRawIdx];
+    if (item.type != ItemType::Selector || item.options.empty())
+        return geom;
+
+    constexpr float kContentTopPad = 16.f;
+    constexpr float kGap = 6.f;
+    constexpr float kListPad = 16.f;
+    constexpr float kEdgePad = 4.f;
+    constexpr int kMaxVisible = 6;
+
+    float rowY = cr.y + kContentTopPad - m_scrollY;
+    for (int i = 0; i < m_dropdownRawIdx; ++i)
+        rowY += itemHeight(items[i], cr.width);
+    float rowH = itemHeight(item, cr.width);
+
+    geom.ctrlX = cr.x + cr.width * 0.40f;
+    geom.ctrlW = cr.width * 0.60f;
+    geom.optH = 46.f;
+
+    int total = (int)item.options.size();
+    float topLimit = cr.y + kEdgePad;
+    float bottomLimit = cr.bottom() - kEdgePad;
+    float spaceBelow = bottomLimit - (rowY + rowH + kGap);
+    float spaceAbove = (rowY - kGap) - topLimit;
+    float avail = std::max(0.f, bottomLimit - topLimit);
+
+    auto heightFor = [&](int vis) {
+        return (float)vis * geom.optH + kListPad;
+    };
+
+    int visible = std::min(total, kMaxVisible);
+    float fitSpace = std::max(spaceBelow, spaceAbove);
+    while (visible > 1 && heightFor(visible) > fitSpace + 0.5f)
+        --visible;
+    if (heightFor(visible) > avail + 0.5f)
+        visible = std::max(1, (int)std::floor((avail - kListPad) / geom.optH));
+    visible = std::clamp(visible, 1, std::min(total, kMaxVisible));
+
+    geom.visible = visible;
+    geom.listH = heightFor(visible);
+
+    bool placeBelow = spaceBelow >= geom.listH || spaceBelow >= spaceAbove;
+    geom.dy = placeBelow ? (rowY + rowH + kGap) : (rowY - geom.listH - kGap);
+    if (geom.dy + geom.listH > bottomLimit)
+        geom.dy = bottomLimit - geom.listH;
+    if (geom.dy < topLimit)
+        geom.dy = topLimit;
+
+    geom.valid = true;
+    return geom;
+}
+
+int TabbedOverlayScreen::dropdownVisibleCount(int optionCount) const {
+    if (!m_dropdownOpen && !m_dropdownClosing)
+        return std::min(optionCount, 6);
+    if (m_dropdownVisible > 0)
+        return std::min(optionCount, m_dropdownVisible);
+    return std::min(optionCount, 6);
+}
+
 void TabbedOverlayScreen::openDropdown(int rawIdx) {
     if (m_tabIndex < 0 || m_tabIndex >= (int)m_tabs.size())
         return;
@@ -468,7 +763,10 @@ void TabbedOverlayScreen::openDropdown(int rawIdx) {
     m_dropdownClosing = false;
     m_dropdownRawIdx = rawIdx;
     m_dropdownHover = std::clamp(item.intVal, 0, std::max(0, (int)item.options.size() - 1));
-    int visible = std::min((int)item.options.size(), 6);
+
+    DropdownGeom geom = layoutDropdown(contentRect());
+    int visible = geom.valid ? geom.visible : std::min((int)item.options.size(), 6);
+    m_dropdownVisible = visible;
     m_dropdownVisualStart = (item.options.size() > (size_t)visible)
         ? (float)std::clamp(m_dropdownHover - visible / 2, 0, (int)item.options.size() - visible)
         : 0.f;
@@ -558,8 +856,8 @@ void TabbedOverlayScreen::rebuildTabBar() {
         tabBox->setTag(m_tabs[i].name);
         tabBox->setRect({tabX, tabY, tabW, tabH});
         m_tabBar->addChild(tabBox);
-        tabY += tabH + kTabCardGap + tabBranchExtraHeight(i);
     }
+    layoutTabChildren(tr);
 }
 
 void TabbedOverlayScreen::rebuildContentItems() {
@@ -644,9 +942,11 @@ void TabbedOverlayScreen::onRender(nxui::Renderer& ren) {
     if (m_tabBar) m_tabBar->setRect(tabsRect(p));
     if (m_tabContent) m_tabContent->setRect(contentRect(p));
 
-    drawBackground(ren, p, opacity * 0.72f);
+    const float peek = backgroundPeekAmount();
+    const float chrome = 1.f - peek;
+    drawBackground(ren, p, opacity * 0.72f * chrome);
 
-    if (opacity > 0.01f) {
+    if (opacity > 0.01f && chrome > 0.01f) {
         const nxui::Color panel = m_theme ? m_theme->panelBase : m_base;
         const nxui::Color border = m_theme
             ? m_theme->panelBorder
@@ -688,10 +988,14 @@ void TabbedOverlayScreen::onContentRender(nxui::Renderer& ren) {
     float opacity = visibilityProgress();
     nxui::Rect p = panelRect(scale());
     float textOp = m_showing ? opacity : opacity * opacity;
+    const float peek = backgroundPeekAmount();
+    const float chrome = 1.f - peek;
+    // Tabs stay faintly readable so you can still see which page you are on.
+    const float tabOp = textOp * (0.18f + 0.82f * chrome);
 
     ren.pushClipRect(p);
-    drawOverlayHeader(ren, p, textOp);
-    drawTabs(ren, p, textOp);
+    drawOverlayHeader(ren, p, textOp * chrome);
+    drawTabs(ren, p, tabOp);
     drawContent(ren, p, textOp);
     drawOverlayFooter(ren, p, textOp);
     drawDropdown(ren, p, textOp);
@@ -752,6 +1056,7 @@ void TabbedOverlayScreen::drawTabs(nxui::Renderer& ren, const nxui::Rect& panel,
     if (!m_font || !m_theme || !m_tabBar) return;
     nxui::Rect tr = tabsRect(panel);
     auto* tabPanel = static_cast<nxui::GlassBox*>(m_tabBar.get());
+    const bool topRail = useTopTabRail();
 
     tabPanel->setRect(tr);
     tabPanel->setOpacity(opacity);
@@ -766,8 +1071,6 @@ void TabbedOverlayScreen::drawTabs(nxui::Renderer& ren, const nxui::Rect& panel,
 
     auto& tabChildren = m_tabBar->children();
     float reveal = std::clamp(m_tabReveal.value(), 0.f, 1.f);
-    float tabY = tr.y + kTabRailInset - m_tabScrollY;
-    float tabW = std::max(0.f, tr.width - kTabRailInset * 2.f);
     float tabH = kTabRowHeight - kTabCardGap;
     float rowOpacity = opacity * reveal;
     float rowYOffset = (1.f - reveal) * 6.f;
@@ -870,6 +1173,55 @@ void TabbedOverlayScreen::drawTabs(nxui::Renderer& ren, const nxui::Rect& panel,
         drawTabBranch(ren, branchDraw.index, branchDraw.rect, rowOpacity);
     ren.popClipRect();
 
+    if (topRail) {
+        // Icon-only Settings / Theme Shop: active tab name as a centered glass chip.
+        if (useIconOnlyTopTabs() && m_font && opacity > 0.01f) {
+            const float titleH = selectedTabTitleHeight();
+            const std::string title = selectedOverlayTabTitle();
+            if (title.empty()) {
+                // Still draw tabs above; only the pill is skipped.
+            } else {
+            const float scale = 0.88f;
+            const nxui::Vec2 ts = m_font->measure(title);
+            const float tw = ts.x * scale;
+            const float th = std::max(18.f, ts.y * scale);
+            constexpr float kPillPadX = 28.f;
+            constexpr float kPillH = 44.f;
+            const float pillW = std::clamp(tw + kPillPadX * 2.f, 120.f,
+                                           std::max(120.f, tr.width));
+            const float pillX = tr.x + (tr.width - pillW) * 0.5f;
+            const float pillY = tr.bottom() + std::max(6.f, (titleH - kPillH) * 0.42f);
+            const nxui::Rect pill = {pillX, pillY, pillW, kPillH};
+
+            ren.drawRoundedRect(pill,
+                                m_theme->panelBase.withAlpha(0.94f * opacity), 18.f);
+            ren.drawRoundedRectOutline(
+                pill,
+                m_theme->cursorNormal.withAlpha(0.52f * opacity),
+                18.f, 1.2f);
+            ren.drawRoundedRectOutline(
+                pill.shrunk(1.f),
+                m_theme->panelHighlight.withAlpha(0.22f * opacity),
+                17.f, 1.f);
+
+            // Same top-left drawText convention as nxui::Label (not baseline).
+            constexpr float kUnderlineReserve = 7.f;
+            const float textBandH = std::max(th, pill.height - kUnderlineReserve);
+            const float tx = pill.x + (pill.width - tw) * 0.5f;
+            const float ty = pill.y + (textBandH - th) * 0.5f;
+            ren.drawText(title, {tx, ty}, m_font,
+                         m_theme->textPrimary.withAlpha(0.96f * opacity), scale);
+
+            const float underlineW = std::max(28.f, pillW * 0.42f);
+            ren.drawRoundedRect(
+                {pill.x + (pill.width - underlineW) * 0.5f, pill.bottom() - 6.f,
+                 underlineW, 3.f},
+                m_theme->cursorNormal.withAlpha(0.90f * opacity), 1.5f);
+            }
+        }
+        return;
+    }
+
     const float totalHeight = tabRailContentHeight();
     const float maxScroll = std::max(0.f, totalHeight - tr.height);
     if (maxScroll > 0.f) {
@@ -887,6 +1239,8 @@ void TabbedOverlayScreen::drawContent(nxui::Renderer& ren, const nxui::Rect& pan
     if (!m_tabContent) return;
 
     nxui::Rect cr = contentRect(panel);
+    const float peek = backgroundPeekAmount();
+    const float chrome = 1.f - peek;
     auto* contentPanel = static_cast<nxui::GlassBox*>(m_tabContent.get());
     contentPanel->setRect(cr);
     contentPanel->setOpacity(opacity);
@@ -961,7 +1315,9 @@ void TabbedOverlayScreen::drawContent(nxui::Renderer& ren, const nxui::Rect& pan
         ++visibleRank;
 
         itemRect.y += (1.f - rowEase) * 18.f * (float)m_tabSwitchDir;
-        const float rowOpacity = reveal * rowEase;
+        float rowOpacity = reveal * rowEase;
+        if (!selected)
+            rowOpacity *= chrome;
 
         itemChildren[i]->setRect(itemRect);
         itemChildren[i]->setOpacity(rowOpacity);
@@ -1021,8 +1377,8 @@ void TabbedOverlayScreen::drawContent(nxui::Renderer& ren, const nxui::Rect& pan
         float thumbY = trackY + (trackAreaH - trackH) * std::clamp(m_scrollY / maxScroll, 0.f, 1.f);
         nxui::Rect rail = {trackX, trackY, 3.f, trackAreaH};
         nxui::Rect thumb = {trackX - 0.5f, thumbY, 4.f, trackH};
-        ren.drawRoundedRect(rail, m_theme->panelBorder.withAlpha(0.16f * opacity), 1.5f);
-        ren.drawRoundedRect(thumb, m_theme->cursorNormal.withAlpha(0.46f * opacity), 2.f);
+        ren.drawRoundedRect(rail, m_theme->panelBorder.withAlpha(0.16f * opacity * chrome), 1.5f);
+        ren.drawRoundedRect(thumb, m_theme->cursorNormal.withAlpha(0.46f * opacity * chrome), 2.f);
     }
 
 }
@@ -1049,19 +1405,19 @@ void TabbedOverlayScreen::drawDropdown(nxui::Renderer& ren, const nxui::Rect& pa
     float ctrlW = cr.width * 0.60f;
 
     int total = (int)item.options.size();
-    int visible = std::min(total, 6);
-    float optH = 46.f;
-    float listH = visible * optH + 16.f;
+    int visible = geom.visible;
+    float optH = geom.optH;
+    float listH = geom.listH;
+    float ctrlX = geom.ctrlX;
+    float ctrlW = geom.ctrlW;
+    float dy = geom.dy;
+    m_dropdownVisible = visible;
 
     float visualStart = 0.f;
     if (total > visible)
         visualStart = std::clamp(m_dropdownVisualStart, 0.f, (float)(total - visible));
     int start = std::clamp((int)std::floor(visualStart), 0, std::max(0, total - visible));
     float rowOffset = (float)start - visualStart;
-
-    float dy = y + rowH + 6.f;
-    if (dy + listH > cr.bottom() - 4.f)
-        dy = y - listH - 6.f;
 
     float scale = 0.965f + 0.035f * open;
     float w = ctrlW * scale;

@@ -407,6 +407,45 @@ void Renderer::endFrame() {
     flush();
 }
 
+void Renderer::setLayoutOrientation(DisplayOrientation orientation,
+                                    float logicalW, float logicalH) {
+    m_layoutOrientation = orientation;
+    const bool portrait = orientation == DisplayOrientation::Rot90
+        || orientation == DisplayOrientation::Rot270;
+    if (portrait) {
+        m_layoutW = logicalW > 0.f ? logicalW : static_cast<float>(m_gpu.height());
+        m_layoutH = logicalH > 0.f ? logicalH : static_cast<float>(m_gpu.width());
+    } else {
+        m_layoutW = 0.f;
+        m_layoutH = 0.f;
+    }
+}
+
+Rect Renderer::layoutClipToFramebuffer(const Rect& logical) const {
+    const float fbW = static_cast<float>(m_gpu.width());
+    const float fbH = static_cast<float>(m_gpu.height());
+    auto map = [&](float lx, float ly) -> Vec2 {
+        switch (m_layoutOrientation) {
+            case DisplayOrientation::Rot90:  return {ly, fbH - lx};
+            case DisplayOrientation::Rot270: return {fbW - ly, lx};
+            case DisplayOrientation::Rot180: return {fbW - lx, fbH - ly};
+            case DisplayOrientation::Landscape0:
+            default: return {lx, ly};
+        }
+    };
+    if (m_layoutOrientation == DisplayOrientation::Landscape0)
+        return logical;
+    const Vec2 c0 = map(logical.x, logical.y);
+    const Vec2 c1 = map(logical.x + logical.width, logical.y);
+    const Vec2 c2 = map(logical.x, logical.y + logical.height);
+    const Vec2 c3 = map(logical.x + logical.width, logical.y + logical.height);
+    const float minX = std::min(std::min(c0.x, c1.x), std::min(c2.x, c3.x));
+    const float maxX = std::max(std::max(c0.x, c1.x), std::max(c2.x, c3.x));
+    const float minY = std::min(std::min(c0.y, c1.y), std::min(c2.y, c3.y));
+    const float maxY = std::max(std::max(c0.y, c1.y), std::max(c2.y, c3.y));
+    return {minX, minY, maxX - minX, maxY - minY};
+}
+
 void Renderer::updateProjection() {
     int slot = m_gpu.slot();
     auto* ubo = static_cast<uint8_t*>(m_gpu.vsUboCpuAddr(slot));
@@ -747,14 +786,62 @@ void Renderer::drawOffscreen(int target, const Rect& dest, const Color& tint) {
     useShader(ShaderProgram::Basic);
 }
 
+void Renderer::drawOffscreenFramebufferCover(int target, const Color& tint, float scale) {
+    if (target < 0 || target >= GpuDevice::NUM_OFFSCREEN) return;
+    useShader(ShaderProgram::Backdrop);
+    bindTexture(m_offDescSlot[target]);
+    const float fbW = static_cast<float>(m_gpu.width());
+    const float fbH = static_cast<float>(m_gpu.height());
+    const float s = scale > 0.01f ? scale : 1.f;
+    auto fbToLogical = [&](float fx, float fy) -> Vec2 {
+        switch (m_layoutOrientation) {
+            case DisplayOrientation::Rot90:  return {fbH - fy, fx};
+            case DisplayOrientation::Rot270: return {fy, fbW - fx};
+            case DisplayOrientation::Rot180: return {fbW - fx, fbH - fy};
+            case DisplayOrientation::Landscape0:
+            default: return {fx, fy};
+        }
+    };
+    const Vec2 fbCorners[4] = {
+        {0.f, 0.f}, {fbW, 0.f}, {fbW, fbH}, {0.f, fbH},
+    };
+    const float uvs[4][2] = {{0.f, 0.f}, {1.f, 0.f}, {1.f, 1.f}, {0.f, 1.f}};
+    Vec2 logical[4];
+    Vec2 center{0.f, 0.f};
+    for (int i = 0; i < 4; ++i) {
+        logical[i] = fbToLogical(fbCorners[i].x, fbCorners[i].y);
+        center.x += logical[i].x * 0.25f;
+        center.y += logical[i].y * 0.25f;
+    }
+    if (std::fabs(s - 1.f) > 0.0001f) {
+        for (auto& p : logical) {
+            p.x = center.x + (p.x - center.x) * s;
+            p.y = center.y + (p.y - center.y) * s;
+        }
+    }
+    addVertex(logical[0].x, logical[0].y, uvs[0][0], uvs[0][1], tint);
+    addVertex(logical[1].x, logical[1].y, uvs[1][0], uvs[1][1], tint);
+    addVertex(logical[2].x, logical[2].y, uvs[2][0], uvs[2][1], tint);
+    addVertex(logical[0].x, logical[0].y, uvs[0][0], uvs[0][1], tint);
+    addVertex(logical[2].x, logical[2].y, uvs[2][0], uvs[2][1], tint);
+    addVertex(logical[3].x, logical[3].y, uvs[3][0], uvs[3][1], tint);
+    flush();
+    useShader(ShaderProgram::Basic);
+}
+
 void Renderer::drawOffscreenRounded(int target, const Rect& dest, float radius, const Color& tint) {
     if (target < 0 || target >= GpuDevice::NUM_OFFSCREEN) return;
     useShader(ShaderProgram::Backdrop);
     bindTexture(m_offDescSlot[target]);
-    const Rect uv{dest.x / static_cast<float>(m_gpu.width()),
-                  dest.y / static_cast<float>(m_gpu.height()),
-                  dest.width / static_cast<float>(m_gpu.width()),
-                  dest.height / static_cast<float>(m_gpu.height())};
+    // Offscreen captures are FB-sized. In portrait, `dest` is logical — map to
+    // the FB AABB before building UVs so we never sample v>1 (that glitched the
+    // QS cover-FS frosted card / playlist on Flip-Grip).
+    const float fbW = static_cast<float>(m_gpu.width());
+    const float fbH = static_cast<float>(m_gpu.height());
+    const Rect fbDest = (m_layoutOrientation == DisplayOrientation::Landscape0)
+        ? dest : layoutClipToFramebuffer(dest);
+    const Rect uv{fbDest.x / fbW, fbDest.y / fbH,
+                  fbDest.width / fbW, fbDest.height / fbH};
     if (radius > 0.f) {
         drawRoundedMasked(dest,
                           std::min(radius, std::min(dest.width, dest.height) * 0.5f),
@@ -1045,6 +1132,48 @@ void Renderer::drawTexture(const Texture* tex, const Rect& dest, const Color& ti
     addQuad(dest.x, dest.y, dest.right(), dest.bottom(), 0, 0, 1, 1, tint);
 }
 
+void Renderer::drawTextureFramebufferCover(const Texture* tex, const Color& tint, float scale) {
+    if (!tex) return;
+    const float fbW = static_cast<float>(m_gpu.width());
+    const float fbH = static_cast<float>(m_gpu.height());
+    const float s = scale > 0.01f ? scale : 1.f;
+    auto fbToLogical = [&](float fx, float fy) -> Vec2 {
+        switch (m_layoutOrientation) {
+            case DisplayOrientation::Rot90:  return {fbH - fy, fx};
+            case DisplayOrientation::Rot270: return {fy, fbW - fx};
+            case DisplayOrientation::Rot180: return {fbW - fx, fbH - fy};
+            case DisplayOrientation::Landscape0:
+            default: return {fx, fy};
+        }
+    };
+    // FB corners (TL, TR, BR, BL) with matching UVs.
+    const Vec2 fbCorners[4] = {
+        {0.f, 0.f}, {fbW, 0.f}, {fbW, fbH}, {0.f, fbH},
+    };
+    const float uvs[4][2] = {{0.f, 0.f}, {1.f, 0.f}, {1.f, 1.f}, {0.f, 1.f}};
+    Vec2 logical[4];
+    Vec2 center{0.f, 0.f};
+    for (int i = 0; i < 4; ++i) {
+        logical[i] = fbToLogical(fbCorners[i].x, fbCorners[i].y);
+        center.x += logical[i].x * 0.25f;
+        center.y += logical[i].y * 0.25f;
+    }
+    if (std::fabs(s - 1.f) > 0.0001f) {
+        for (auto& p : logical) {
+            p.x = center.x + (p.x - center.x) * s;
+            p.y = center.y + (p.y - center.y) * s;
+        }
+    }
+    bindTexture(tex->descriptorSlot());
+    // Two triangles: TL-TR-BR, TL-BR-BL
+    addVertex(logical[0].x, logical[0].y, uvs[0][0], uvs[0][1], tint);
+    addVertex(logical[1].x, logical[1].y, uvs[1][0], uvs[1][1], tint);
+    addVertex(logical[2].x, logical[2].y, uvs[2][0], uvs[2][1], tint);
+    addVertex(logical[0].x, logical[0].y, uvs[0][0], uvs[0][1], tint);
+    addVertex(logical[2].x, logical[2].y, uvs[2][0], uvs[2][1], tint);
+    addVertex(logical[3].x, logical[3].y, uvs[3][0], uvs[3][1], tint);
+}
+
 void Renderer::drawTextureSub(const Texture* tex, const Rect& src, const Rect& dest, const Color& tint) {
     if (!tex) return;
     if (fullyClipped(dest)) return;
@@ -1118,6 +1247,7 @@ bool Renderer::fullyClipped(const Rect& r) const {
 
 void Renderer::pushClipRect(const Rect& r) {
     flush();
+    // Stack stays in layout (logical) space; GPU scissor uses FB AABB.
     Rect clip = r;
     if (!m_clipStack.empty()) {
         auto& prev = m_clipStack.back();

@@ -315,6 +315,13 @@ void GpuDevice::waitIdle() {
     if (m_queue) m_queue.waitIdle();
 }
 
+void GpuDevice::setSwapInterval(uint32_t interval) {
+    if (interval == 0 || interval == m_swapInterval || !m_swapchain)
+        return;
+    m_swapchain.setSwapInterval(interval);
+    m_swapInterval = interval;
+}
+
 void GpuDevice::recreateSwapchain() {
 #ifdef NXUI_BACKEND_DEKO3D
     if (!m_dev || !m_queue)
@@ -375,6 +382,7 @@ void GpuDevice::remountDisplayForCaptureMitm() {
     }
 
     m_slot = -1;
+    m_swapInterval = 1;
     logGpu("[GpuDevice] display remounted for FT capture mitm (valid=%d newLayer=0x%llx layerRc=0x%x)",
            (bool)m_swapchain, (unsigned long long)newLayer, layerRc);
 #else
