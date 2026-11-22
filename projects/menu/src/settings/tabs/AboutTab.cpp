@@ -25,7 +25,40 @@ SettingsScreen::Tab settings::tabs::AboutTab::build(SettingsScreen& /* screen */
         SettingItem it;
         it.label = i18n.tr("settings.about.version", "Version");
         it.type  = ItemType::Info;
-        it.infoText = "SwitchU " SWITCHU_VERSION;
+        it.infoText = "SwitchU Plus " SWITCHU_VERSION;
+        t.items.push_back(std::move(it));
+    }
+
+    // Fork identity and the orientation caveat are shown here so a build on the
+    // SD card is self-describing: users can tell which fork they run without
+    // digging through the release page.
+    {
+        SettingItem it;
+        it.label = i18n.tr("settings.about.fork_build", "Build");
+        it.type  = ItemType::Info;
+        it.infoText = i18n.tr("settings.about.fork_build_value",
+                              "SwitchU Plus (switchu-plus)");
+        t.items.push_back(std::move(it));
+    }
+
+    {
+        SettingItem it;
+        it.label = i18n.tr(
+            "settings.about.fork_warning",
+            "Portrait (Flip-Grip) is the tested orientation. Landscape and other "
+            "orientations may look broken.");
+        it.type  = ItemType::Info;
+        it.infoText = "";
+        it.wrapLabel = true;
+        t.items.push_back(std::move(it));
+    }
+
+    {
+        SettingItem it;
+        it.label = i18n.tr("settings.about.fork_source", "Fork source");
+        it.type  = ItemType::Info;
+        it.infoText = i18n.tr("settings.about.fork_source_value",
+                              "github.com/paparys/switchu-plus");
         t.items.push_back(std::move(it));
     }
 

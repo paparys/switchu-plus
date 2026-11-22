@@ -51,6 +51,22 @@ bool homeChordHasCompanions(const nxui::Input& input, nxui::Button self) {
 // Face / shoulder modifiers used by Ultrahand-style chords. Excludes D-pad so
 // diagonals and solo browsing stay responsive; HOME spatial D-pad is gated when
 // any of these are held.
+// A-specific guard: A itself and R (Atmosphere title override) never count as
+// chord partners, so a plain A press always reads as "open the focused tile".
+bool homeActivateChordHeld(const nxui::Input& input) {
+    static constexpr nxui::Button kChordButtons[] = {
+        nxui::Button::B, nxui::Button::X, nxui::Button::Y,
+        nxui::Button::Plus, nxui::Button::Minus,
+        nxui::Button::L, nxui::Button::ZL, nxui::Button::ZR,
+        nxui::Button::LStick, nxui::Button::RStick,
+    };
+    for (nxui::Button b : kChordButtons) {
+        if (input.isHeld(b) || input.isDown(b))
+            return true;
+    }
+    return false;
+}
+
 bool homeChordHasOverlayModifiers(const nxui::Input& input) {
     static constexpr nxui::Button kModifiers[] = {
         nxui::Button::A, nxui::Button::B, nxui::Button::X, nxui::Button::Y,
@@ -1854,8 +1870,18 @@ void WiiUMenuApp::tryActivateFocusedHomeIcon() {
         m_editPlacementConsumedA = false;
         return;
     }
-    if (m_editMode || m_navigator.route() != switchu::navigation::Route::Home ||
-        focusRoot() != &rootBox())
+    if (m_editMode || m_navigator.route() != switchu::navigation::Route::Home)
+        return;
+    // Gate on the overlays that actually own A. focusRoot() also returns null
+    // for a pending leave capture, a folder zoom or the launch animation, so
+    // using it here turned that bookkeeping into a dead A button.
+    const bool modalActive = hasActiveLeaveCaptureOverlay()
+        || (m_lockAuthOverlay && m_lockAuthOverlay->isActive())
+        || (m_heroCustomize && m_heroCustomize->isActive())
+        || (m_autoThemeScreen && m_autoThemeScreen->isActive())
+        || (m_launchAnim && m_launchAnim->isPlaying())
+        || m_folderCaptureRequested || m_folderClosing;
+    if (modalActive)
         return;
     auto* cur = focusManager().current();
     if (!cur || cur->tag() != "glossy_icon")
@@ -2309,15 +2335,23 @@ void WiiUMenuApp::wireGlobalActions() {
             m_editPlacementConsumedA = false;
             return;
         }
-        if (m_editMode || m_navigator.route() != switchu::navigation::Route::Home ||
-            focusRoot() != &rootBox())
+        if (m_editMode || m_navigator.route() != switchu::navigation::Route::Home)
             return;
         auto* cur = focusManager().current();
         if (cur && cur->tag() == "glossy_icon") {
-            armHomeChordShortcut(HomeChordShortcut::Activate);
+            // Open the tile on the press itself. Arming the HOME chord and
+            // waiting for a clean short release made A a no-op whenever the
+            // chord bookkeeping (focus root / leave capture) was busy.
+            if (homeActivateChordHeld(app().input())) {
+                DebugLog::log("[activate] A held back by a HOME chord");
+                cancelHomeChordShortcuts();
+                return;
+            }
+            cancelHomeChordShortcuts();
+            tryActivateFocusedHomeIcon();
             return;
         }
-        if (cur)
+        if (cur && focusRoot() == &rootBox())
             cur->activate();
     });
 #ifdef SWITCHU_DEBUG_UI

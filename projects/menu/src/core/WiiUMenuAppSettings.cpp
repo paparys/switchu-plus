@@ -1308,6 +1308,7 @@ void WiiUMenuApp::createSettings() {
     });
     m_settings->onHeroBackdropBlurChange([this](int pct) {
         m_config.heroBackdropBlur = std::clamp(pct, 0, 100);
+        m_config.steamGridDbHeroBlur = m_config.heroBackdropBlur / 10;
         m_config.save();
         applyHeroBackdropBlur();
         showFocusedSteamGridDbArtwork(true);
@@ -1349,7 +1350,12 @@ void WiiUMenuApp::createSettings() {
         showFocusedSteamGridDbArtwork(true);
     });
     m_settings->onSteamGridDbHeroBlurChange([this](int amount) {
-        m_config.steamGridDbHeroBlur = std::clamp(amount, 0, 10);
+        amount = std::clamp(amount, 0, 10);
+        m_config.steamGridDbHeroBlur = amount;
+        // One backdrop, one blur: the Backgrounds slider stores the same effect
+        // as a percentage, so the two controls stay in agreement instead of
+        // fighting over the widget.
+        m_config.heroBackdropBlur = amount * 10;
         m_config.save();
         applySteamGridDbHeroPresentation();
         if (m_steamGridDbBackdrop) {
@@ -2626,8 +2632,13 @@ void WiiUMenuApp::applySteamGridDbHeroPresentation() {
         std::swap(w, h);
     m_steamGridDbBackdrop->setPortraitBackdrop(portrait);
     m_steamGridDbBackdrop->setHeroCanvas(w, h);
+    // "Background blur" (Backgrounds tab) owns this backdrop. This presentation
+    // pass runs on boot, every rotate and every return from a game, so reading
+    // the separate SteamGridDB slider here reset the user's blur to that value
+    // (usually 0) each time; the setting then only looked alive until the next
+    // re-presentation.
     m_steamGridDbBackdrop->setBlur(
-        static_cast<float>(std::clamp(m_config.steamGridDbHeroBlur, 0, 100)) / 100.f);
+        static_cast<float>(std::clamp(m_config.heroBackdropBlur, 0, 100)) / 100.f);
 }
 
 bool WiiUMenuApp::steamGridDbArtworkAllowedHere() const {
@@ -4672,10 +4683,10 @@ void WiiUMenuApp::applyStyleSettings() {
     if (m_background)
         m_background->setTreatment(m_config.wallpaperBlurPx,
                                    m_config.wallpaperSaturationPct,
+                                   m_config.backdropTintPct,
                                    m_config.wallpaperSharpnessPct,
                                    m_config.wallpaperVibrancePct,
                                    m_config.wallpaperNoisePct,
-                                   m_config.backdropTintPct,
                                    m_theme.backgroundAccent);
     configureDynamicLineNavigation();
 }
@@ -5690,6 +5701,17 @@ void WiiUMenuApp::applyTheme() {
     m_background->setShapeColor(m_theme.shapeColor);
     m_background->setDrift(m_config.backgroundDrift, m_config.backgroundDriftSpeed);
     m_background->setShapesEnabled(m_config.backgroundShapes);
+    // The wallpaper look is a user setting, not a theme property. Re-apply it
+    // whenever the scene is recoloured or the background is rebuilt, otherwise
+    // blur drops back to zero after a restart or a return from a game until the
+    // Style sliders are touched again.
+    m_background->setTreatment(m_config.wallpaperBlurPx,
+                               m_config.wallpaperSaturationPct,
+                               m_config.backdropTintPct,
+                               m_config.wallpaperSharpnessPct,
+                               m_config.wallpaperVibrancePct,
+                               m_config.wallpaperNoisePct,
+                               m_theme.backgroundAccent);
     DebugLog::log("[theme-apply] widget recolor background done");
 
     for (auto& icon : m_grid->allIcons()) {

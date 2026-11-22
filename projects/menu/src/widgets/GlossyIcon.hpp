@@ -276,6 +276,8 @@ private:
     bool        m_titleOverlay = false;
     bool        m_innerHairline = false;
     float       m_suspendPulse = 0.f;
+    // Drives the animated highlight gradient on the tile's border/rim.
+    float       m_gradientTime = 0.f;
     // Seconds spent without artwork; drives the short loading shimmer.
     float       m_skeletonT = 0.f;
     int         m_consoleBatteryPercent = 0;
@@ -346,6 +348,15 @@ private:
     int m_widgetRows = 1;
     std::string m_widgetPrimary;
     std::string m_widgetSecondary;
+    // Clock widget labels only change at minute boundaries; formatting them
+    // through localtime/strftime on every rendered frame was pure repetition.
+    std::string m_clockPrimary;
+    std::string m_clockSecondary;
+    std::int64_t m_clockMinute = -1;
+    // Canvas size captured from the last render: culling used to walk the whole
+    // widget tree for every tile, every frame.
+    float m_viewW = 1280.f;
+    float m_viewH = 720.f;
     std::string m_widgetHeader;
     std::string m_widgetAssetPath;
     bool m_widgetAssetLoadAttempted = false;

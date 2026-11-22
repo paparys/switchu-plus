@@ -74,6 +74,14 @@ public:
         Sounds,
         Interface,
         LockScreen,
+        // Settings-only slots. Each Settings tab gets its own mark, so no two
+        // slots in the portrait rail look the same.
+        Image,
+        Carousel,
+        Treatment,
+        Palette,
+        Shortcut,
+        EyeOff,
     };
 
     virtual void show();
@@ -329,6 +337,8 @@ protected:
     // through m_tabScrollY when the row is wider than the panel.
     nxui::Rect topRailSlotRect(int slot) const;
     int topRailSlotAt(float x, float y) const;
+    float topRailSlotSize() const;
+    float topRailSlotGap() const;
     float topRailTotalWidth() const;
     void drawTopTabRail(nxui::Renderer& ren, const nxui::Rect& panel, float opacity);
     float tabRailContentHeight() const;

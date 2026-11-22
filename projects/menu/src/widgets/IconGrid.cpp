@@ -1818,15 +1818,21 @@ void IconGrid::renderDynamicLine(nxui::Renderer& ren) {
     m_lineLowDetailAll = motionSpeed >=
         (m_lineLowDetailAll ? kLowDetailExit : kLowDetailEnter);
     const bool fastScroll = m_lineFastDetail;
-    const bool lowDetailAll = m_lineLowDetailAll;
+    (void)m_lineLowDetailAll;
     for (const auto& c : candidates) {
         auto& icon = m_allIcons[c.index];
         const nxui::Rect savedRect = icon->rect();
         const float savedOp = icon->opacity();
-        const bool scrollLowDetail = fastScroll
-            && (lowDetailAll || c.index != focusedIndex);
-        if (scrollLowDetail)
+        // Aggressive motion tier: while the row is moving fast every tile drops
+        // to artwork over one flat quad, the focused tile included. At speed the
+        // captions, glass face and stepped overlays are unreadable anyway, and
+        // keeping them on the focused tile cost the most fill rate of any single
+        // tile on screen.
+        const bool scrollLowDetail = fastScroll;
+        if (scrollLowDetail) {
             icon->setScrollLowDetail(true);
+            icon->setSlideFlatFace(true);
+        }
         // onUpdate/ensureLineFrame already wrote these exact rects. Avoid two
         // redundant widget writes per visible tile on every scroll frame; only
         // move the rect if a caller left this tile on a different layout.
@@ -1840,8 +1846,10 @@ void IconGrid::renderDynamicLine(nxui::Renderer& ren) {
         icon->setOpacity(savedOp * c.a);
         icon->render(ren);
 
-        if (scrollLowDetail)
+        if (scrollLowDetail) {
+            icon->setSlideFlatFace(false);
             icon->setScrollLowDetail(false);
+        }
         if (rectMoved)
             icon->setRect(savedRect);
         icon->setOpacity(savedOp);
@@ -1946,13 +1954,20 @@ void IconGrid::render(nxui::Renderer& ren) {
         const int end = std::min(start + iconsPerPage(),
                                  static_cast<int>(m_allIcons.size()));
         for (int i = start; i < end; ++i) {
-            if (m_allIcons[static_cast<std::size_t>(i)])
-                m_allIcons[static_cast<std::size_t>(i)]->setScrollLowDetail(true);
+            if (auto& pageIcon = m_allIcons[static_cast<std::size_t>(i)]) {
+                pageIcon->setScrollLowDetail(true);
+                // Both pages draw flat while sliding: the incoming page was still
+                // paying for a full glass face per tile on top of the outgoing
+                // page's pass.
+                pageIcon->setSlideFlatFace(true);
+            }
         }
         for (auto& c : m_children) c->render(ren);
         for (int i = start; i < end; ++i) {
-            if (m_allIcons[static_cast<std::size_t>(i)])
-                m_allIcons[static_cast<std::size_t>(i)]->setScrollLowDetail(false);
+            if (auto& pageIcon = m_allIcons[static_cast<std::size_t>(i)]) {
+                pageIcon->setSlideFlatFace(false);
+                pageIcon->setScrollLowDetail(false);
+            }
         }
         if (m_bumping) {
             // Positive bump shifts the page right and exposes the left margin;

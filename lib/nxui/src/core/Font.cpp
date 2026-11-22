@@ -3,6 +3,7 @@
 #include <nxui/core/GpuDevice.hpp>
 #include <SDL2/SDL.h>
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -308,7 +309,15 @@ Texture* Font::getOrRender(GpuDevice& gpu, Renderer& ren, const std::string& tex
                            float scale) {
     const int pixelSize = std::max(1, static_cast<int>(std::lround(
         m_ptSize * textRasterBucket(scale))));
-    const std::string key = text + '\x1f' + std::to_string(pixelSize);
+    // drawText runs for every label every frame, so building
+    // text + '\x1f' + std::to_string() allocated a fresh key string per call.
+    // Reuse one scratch buffer (capacity kept between calls) instead.
+    m_keyScratch.assign(text);
+    m_keyScratch.push_back('\x1f');
+    char sizeBuf[12];
+    const auto sizeConv = std::to_chars(sizeBuf, sizeBuf + sizeof(sizeBuf), pixelSize);
+    m_keyScratch.append(sizeBuf, sizeConv.ptr);
+    const std::string& key = m_keyScratch;
 
     // Cache hit: promote to the front.
     auto it = m_lruMap.find(key);

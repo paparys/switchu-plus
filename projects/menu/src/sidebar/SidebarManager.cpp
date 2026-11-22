@@ -24,7 +24,8 @@ constexpr float kDynamicStripGap = 10.f;
 constexpr float kDynamicStripY = 17.f;
 // Flip-Grip keeps the single row under the top HUD (90 px) instead of merging
 // it with the capsules; HomeLayoutMetrics reserves the same band for the grid.
-constexpr float kPortraitStripY = 98.f;
+// 94 keeps a 4 px gap under the clock rather than a loose 8 px one.
+constexpr float kPortraitStripY = 94.f;
 // The top strip sits a touch lower so the glyphs read centred against the
 // profile / clock capsules instead of hugging the screen edge.
 constexpr float kDynamicStripDownBias = 4.f;
@@ -348,15 +349,13 @@ void SidebarManager::setDynamicLineLayout(bool enabled, bool animate) {
             };
             float span = rowSpan();
             if (span > available) {
-                // Tighten the gap first, then the buttons, so a couple of pinned
-                // sockets can never push the row past the screen edge.
-                stripGap = std::max(4.f, stripGap
-                    - (span - available) / std::max(1.f, slotCount - 1.f));
-                span = rowSpan();
-            }
-            if (span > available) {
-                stripSize = std::max(30.f,
-                    (available - (slotCount - 1.f) * stripGap) / slotCount);
+                // Scale the whole row down together. Squeezing only the gap (and
+                // then only the buttons) made the icons hug each other and the
+                // plate read as a lumpy strip; a single proportional fit keeps
+                // every icon the same size and every gap the same width.
+                const float fit = available / span;
+                stripSize = std::max(40.f, stripSize * fit);
+                stripGap = std::max(6.f, stripGap * fit);
                 span = rowSpan();
             }
             float x = (m_canvasW - span) * 0.5f + m_stripNudgeX;
@@ -409,7 +408,11 @@ void SidebarManager::setDynamicLineLayout(bool enabled, bool animate) {
             const float bandTop = std::min(m_anchorProfile.y, m_anchorBattery.y);
             const float bandH = std::max(m_anchorProfile.height,
                                          m_anchorBattery.height);
-            stripY = std::clamp(stripY, bandTop,
+            // Centre the row on the capsule band so the glyphs sit on the same
+            // line as the profile tile, clock and battery instead of hanging
+            // low in the band.
+            float centred = bandTop + (bandH - stripSize) * 0.5f + m_stripNudgeY;
+            stripY = std::clamp(centred, bandTop,
                                 std::max(bandTop, bandTop + bandH - stripSize));
         }
         // The search shortcut is a normal icon in the strip. It owns the first
@@ -1419,6 +1422,11 @@ void SidebarManager::syncStripPlateGeometry() {
     };
     for (const auto& btn : m_leftButtons)  if (btn) grow(btn->rect());
     for (const auto& btn : m_rightButtons) if (btn) grow(btn->rect());
+    // Pinned titles share the strip row with the applets (portrait lays all of
+    // them out in one row), so leaving them out left the plate ending short of
+    // the last shortcut.
+    for (const auto& btn : m_pinButtons)
+        if (btn && btn->isVisible()) grow(btn->rect());
     // The search field is part of the bar: the plate grows around it instead
     // of leaving it as a loose capsule floating under the shortcuts.
     if (m_searchBar && m_searchBar->isVisible())
@@ -1431,11 +1439,23 @@ void SidebarManager::syncStripPlateGeometry() {
 
     // One bar across both groups: the gap between the two clusters is part of
     // the plate, which is what makes it read as a single strip.
-    const float pad = kStripPlatePad * m_buttonScale;
-    span.x -= pad;
-    span.y -= pad;
-    span.width  += pad * 2.f;
-    span.height += pad * 2.f;
+    const bool portrait = m_canvasH > m_canvasW + 0.5f;
+    if (portrait) {
+        // Portrait keeps the strip on its own 56 px band between the HUD and
+        // the grid. The landscape padding/merge/flush rules stretch the plate
+        // into both of those neighbours, which reads as a slab over them.
+        // Equal padding on every side, so the row sits dead centre in its bar.
+        const float padX = 5.f;
+        span.x -= padX;
+        span.width += padX * 2.f;
+        span = { span.x, span.y - padX, span.width, span.height + padX * 2.f };
+    } else {
+        const float pad = kStripPlatePad * m_buttonScale;
+        span.x -= pad;
+        span.y -= pad;
+        span.width  += pad * 2.f;
+        span.height += pad * 2.f;
+    }
 
     // Top strip: run the plate into the profile and battery capsules. It spans
     // centre to centre and renders behind them, so its ends disappear under
@@ -1443,7 +1463,7 @@ void SidebarManager::syncStripPlateGeometry() {
     // Merged at whichever edge the strip sits on: when the shortcuts move to
     // the bottom the profile and battery travel with them, so the capsules are
     // still the ends of this band.
-    const bool merged = m_anchorValid;
+    const bool merged = m_anchorValid && !portrait;
     if (merged) {
         // Outer edge to outer edge at one capsule height. The height comes
         // from the capsules, not the shortcut row, so nudging the row can no
@@ -1472,8 +1492,13 @@ void SidebarManager::syncStripPlateGeometry() {
     // Bar height is chrome, not a button property: grow the plate by equal
     // amounts above and below the row. Because span is centred on the buttons,
     // they stay exactly on the bar's centre line without being scaled or moved.
-    span.y -= kStripBarGrowY * 0.5f;
-    span.height += kStripBarGrowY;
+    // Only a free-standing bar needs extra height. Merged with the capsules the
+    // band already sets the bar's height; growing it further pushed the plate's
+    // edges past the profile tile and the clock instead of reading as one row.
+    if (!portrait && !m_anchorValid) {
+        span.y -= kStripBarGrowY * 0.5f;
+        span.height += kStripBarGrowY;
+    }
 
     nxui::Color base = m_btnBase;
     nxui::Color rim = m_btnBorder;
@@ -1506,7 +1531,7 @@ void SidebarManager::syncStripPlateGeometry() {
     // the tile radius so it still matches the icons.
     const float plateRadius = std::min(m_chromeRadius, span.height * 0.5f);
     nxui::Rect plateRect = span;
-    if (m_stripFlushTop) {
+    if (m_stripFlushTop && !portrait) {
         if (m_stripEdge == 0) {
             // Push the rounded top corners above the screen so the visible top
             // edge is a straight cut at y=0. The bottom keeps its curve.

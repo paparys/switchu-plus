@@ -1,17 +1,17 @@
 <div align="center">
-    <h1>SwitchU</h1>
-    <p>A Wii U-style custom HOME menu replacement for Nintendo Switch</p>
+    <h1>SwitchU Plus</h1>
+    <p>A Wii U-style custom HOME menu replacement for Nintendo Switch — portrait-first fork</p>
 </div>
 
 <p align="center">
-  <a rel="LICENSE" href="https://github.com/paparys/SwitchU/blob/master/LICENSE">
+  <a rel="LICENSE" href="https://github.com/paparys/switchu-plus/blob/master/LICENSE">
     <img src="https://img.shields.io/static/v1?label=license&message=GPLV3&labelColor=111111&color=0057da&style=for-the-badge" alt="License">
   </a>
-  <a rel="VERSION" href="https://github.com/paparys/SwitchU/releases">
-    <img src="https://img.shields.io/static/v1?label=version&message=1.4.0--fork.1&labelColor=111111&color=06f&style=for-the-badge" alt="Version">
+  <a rel="VERSION" href="https://github.com/paparys/switchu-plus/releases">
+    <img src="https://img.shields.io/static/v1?label=version&message=1.4.2--plus.1&labelColor=111111&color=06f&style=for-the-badge" alt="Version">
   </a>
-  <a rel="BUILD" href="https://github.com/paparys/SwitchU/actions">
-      <img src="https://img.shields.io/github/actions/workflow/status/paparys/SwitchU/switch.yml?branch=switchu-ui-fork&labelColor=111111&color=06f&style=for-the-badge" alt="Build">
+  <a rel="BUILD" href="https://github.com/paparys/switchu-plus/actions">
+      <img src="https://img.shields.io/github/actions/workflow/status/paparys/switchu-plus/switch.yml?branch=master&labelColor=111111&color=06f&style=for-the-badge" alt="Build">
   </a>
 </p>
 
@@ -23,13 +23,20 @@ HOME customization tools, and can be enabled or disabled at boot with the
 included manager.
 
 > **Fork notice:** This is an independently maintained fork of
-> [SwitchU by PoloNX](https://github.com/PoloNX/SwitchU), based on upstream
-> v1.4.0. It has not been merged with upstream v1.4.1. Fork work lives on the
-> `switchu-ui-fork` branch and is released as `1.4.0-fork.1`. The original
-> project, design and code remain credited to PoloNX and the upstream
-> contributors. Fork-specific changes are maintained by
-> [@paparys](https://github.com/paparys) under the same GPLv3 license. This is
-> not an official upstream release.
+> [SwitchU by PoloNX](https://github.com/PoloNX/SwitchU), published as
+> **SwitchU Plus** in [`paparys/switchu-plus`](https://github.com/paparys/switchu-plus)
+> and based on upstream v1.4.2. Fork work lives on the `master` branch and is
+> released as `1.4.2-plus.1`. The original project, design and code remain
+> credited to PoloNX and the upstream contributors. Fork-specific changes are
+> maintained by [@paparys](https://github.com/paparys) under the same GPLv3
+> license. This is not an official upstream release.
+
+> **⚠ Orientation warning:** this build is tuned for the **Flip-Grip portrait**
+> layout (console rotated 90°, or a vertical monitor). Portrait is the only
+> orientation that is tested. **Landscape and every other orientation may look
+> broken** — rails, chrome, overlays and tiles can be misaligned, overlapping or
+> clipped. Nothing in landscape is guaranteed to be usable, so treat those
+> orientations as experimental.
 
 > **Custom firmware required.** SwitchU runs as an Atmosphère HOME-menu
 > override. Read the install steps before copying anything to your SD card, and
@@ -41,6 +48,7 @@ included manager.
 - [First boot](#first-boot)
 - [Using SwitchU](#using-switchu)
 - [Fork changes](#fork-changes)
+- [Changelog](CHANGELOG.md)
 - [Features](#features)
 - [Settings reference](#settings-reference)
 - [SwitchU Manager](#switchu-manager)
@@ -79,8 +87,8 @@ included manager.
 
 1. **Back up your SD card.** At minimum, keep a copy of the folders you are
    about to merge into.
-2. Download `SwitchU.zip` from the
-   [latest release](https://github.com/paparys/SwitchU/releases/latest).
+2. Download `SwitchU-sd.zip` from the
+   [latest release](https://github.com/paparys/switchu-plus/releases/latest).
 3. Extract the archive. A normal release contains:
    ```text
    atmosphere/
@@ -155,8 +163,30 @@ card.
 
 ## Fork changes
 
-This fork is based on upstream SwitchU v1.4.0 and has not been merged with
-upstream v1.4.1. Compared with that base:
+This fork is now **SwitchU Plus** and is based on upstream SwitchU v1.4.2.
+Full release notes for every build live in [CHANGELOG.md](CHANGELOG.md).
+
+**This update (`1.4.2-plus.1`)**
+
+- **Portrait (Flip-Grip) is coherent again** after the v1.4.2 merge: fixed
+  rail slots that scroll horizontally instead of shrinking, distinct glyphs on
+  every Settings tab, a centred shortcut strip, and a settings canvas that
+  re-lays out Home and overlays when the orientation changes.
+- **Audio is back**: HOME music plays again, navigation and launch sounds vary
+  in pitch, and no SDL_mixer work runs on worker threads.
+- **Highlight**: gradient highlights now draw on tile borders as well as focus
+  rings and the selection cursor, with corner-aware tessellation so a settled
+  ring has round corners instead of facets.
+- **Scrolling**: while the carousel or a page slide is fast, every tile drops to
+  artwork over one flat quad with square texture quads and flat borders, then
+  restores full detail the moment the row settles. Gradient rings lose half
+  their vertices everywhere.
+- **A launches games immediately** from HOME, including from an open folder.
+- The **wallpaper** and **hero blur** sliders drive one shared blur setting, so
+  they can no longer disagree.
+- Wallpaper blur is applied again whenever the theme is reapplied.
+
+Compared with the v1.4.0 base it started from:
 
 **Added**
 
@@ -493,7 +523,7 @@ while an update is in progress.
 ### Clone
 
 ```bash
-git clone --recursive https://github.com/paparys/SwitchU
+git clone --recursive https://github.com/paparys/switchu-plus
 cd SwitchU
 ```
 

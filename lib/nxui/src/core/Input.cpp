@@ -109,55 +109,6 @@ size_t readNpadState(HidNpadIdType id, uint32_t style, HidNpadCommonState& state
     return 0;
 }
 
-// Flip-Grip: D-pad and stick-direction bits follow the same unrotation as the
-// analog axes and touches in update(). Leaving them in panel space made the
-// same physical press move the focus sideways once the canvas was rotated.
-uint64_t rotateDirectionBits(uint64_t held, DisplayOrientation orientation) {
-    if (orientation == DisplayOrientation::Landscape0)
-        return held;
-    struct DirectionSet { uint64_t up, down, left, right; };
-    constexpr DirectionSet kSets[] = {
-        {HidNpadButton_Up, HidNpadButton_Down,
-         HidNpadButton_Left, HidNpadButton_Right},
-        {HidNpadButton_StickLUp, HidNpadButton_StickLDown,
-         HidNpadButton_StickLLeft, HidNpadButton_StickLRight},
-        {HidNpadButton_StickRUp, HidNpadButton_StickRDown,
-         HidNpadButton_StickRLeft, HidNpadButton_StickRRight},
-    };
-    uint64_t rotated = 0;
-    uint64_t directionBits = 0;
-    auto move = [&](uint64_t from, uint64_t to) {
-        if (held & from)
-            rotated |= to;
-        directionBits |= from;
-    };
-    for (const auto& set : kSets) {
-        switch (orientation) {
-            case DisplayOrientation::Rot90:
-                move(set.up, set.right);
-                move(set.right, set.down);
-                move(set.down, set.left);
-                move(set.left, set.up);
-                break;
-            case DisplayOrientation::Rot270:
-                move(set.up, set.left);
-                move(set.left, set.down);
-                move(set.down, set.right);
-                move(set.right, set.up);
-                break;
-            case DisplayOrientation::Rot180:
-                move(set.up, set.down);
-                move(set.down, set.up);
-                move(set.left, set.right);
-                move(set.right, set.left);
-                break;
-            case DisplayOrientation::Landscape0:
-            default:
-                break;
-        }
-    }
-    return rotated | (held & ~directionBits);
-}
 } // namespace
 
 void Input::initialize() {
@@ -235,7 +186,6 @@ void Input::update() {
         takeMoving(ls, state.analog_stick_l);
         takeMoving(rs, state.analog_stick_r);
     }
-    held = rotateDirectionBits(held, m_displayOrientation);
     m_kDown = held & ~m_kHeld;
     m_kUp   = m_kHeld & ~held;
     m_kHeld = held;
@@ -245,19 +195,18 @@ void Input::update() {
     m_rx = rs.x / 32767.f;
     m_ry = rs.y / 32767.f;
 
-    // Flip-Grip: sticks are expressed in logical-canvas axes too. These are the
-    // exact inverse of the renderer projection (and of the touch unrotation
-    // below); one negated axis on any case turned the stick into a mirror, so
-    // pushing toward the top of the rotated UI moved the focus the wrong way.
+    // Flip-Grip: portrait/180 sticks stay in the mapping the fork shipped -
+    // buttons are not remapped at all, and the stick is turned with the UI
+    // instead of being transposed (a transpose mirrors the axes).
     if (m_displayOrientation != DisplayOrientation::Landscape0) {
         const float slx = m_lx, sly = m_ly, srx = m_rx, sry = m_ry;
         switch (m_displayOrientation) {
             case DisplayOrientation::Rot90:
-                m_lx = sly; m_ly = slx; m_rx = sry; m_ry = srx; break;
+                m_lx = -sly; m_ly = slx; m_rx = -sry; m_ry = srx; break;
             case DisplayOrientation::Rot180:
-                m_lx = -slx; m_ly = sly; m_rx = -srx; m_ry = sry; break;
+                m_lx = -slx; m_ly = -sly; m_rx = -srx; m_ry = -sry; break;
             case DisplayOrientation::Rot270:
-                m_lx = -sly; m_ly = -slx; m_rx = -sry; m_ry = -srx; break;
+                m_lx = sly; m_ly = -slx; m_rx = sry; m_ry = -srx; break;
             case DisplayOrientation::Landscape0:
             default:
                 break;

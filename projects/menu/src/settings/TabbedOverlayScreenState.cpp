@@ -7,6 +7,11 @@ namespace {
 
 // Gap between rail cards (matches TabbedOverlayScreen.cpp's rail metrics).
 constexpr float kCardGap = 10.f;
+// Portrait top rail: one square slot per tab at a legible size. The row scrolls
+// once it is wider than the strip instead of shrinking the slots (19 Settings
+// tabs at a squeezed ~30 px read as an empty strip).
+constexpr float kTopRailSlotPitch = 44.f;
+constexpr float kTopRailSlotGap = 10.f;
 
 float easeOutCubic(float t) {
     float f = 1.f - t;
@@ -384,26 +389,44 @@ float TabbedOverlayScreen::contentTotalHeight() const {
 // full width. Landscape keeps m_tabScrollY as the vertical rail offset; in the
 // strip it is the horizontal offset of that row.
 
+// A 720-wide canvas cannot hold 19 Settings tabs at a readable size, so the row
+// keeps a fixed pitch and scrolls horizontally (m_tabScrollY is its offset).
+// Every tab therefore stays the same, fully drawn size and the focused slot is
+// scrolled into view; nothing is ever squeezed to an unreadable sliver.
+float TabbedOverlayScreen::topRailSlotGap() const {
+    return kTopRailSlotGap;
+}
+
+float TabbedOverlayScreen::topRailSlotSize() const {
+    const nxui::Rect tr = tabsRect();
+    const float available = std::max(1.f, tr.width - kTabRailInset * 2.f);
+    return std::min(kTopRailSlotPitch, available);
+}
+
 float TabbedOverlayScreen::topRailTotalWidth() const {
     const int n = std::max(1, topRailSlotCount());
-    constexpr float gap = 10.f;
-    const float size = kTabRowHeight - kCardGap;
+    const float size = topRailSlotSize();
+    const float gap = topRailSlotGap();
     return (float)n * size + (float)(n - 1) * gap + kTabRailInset * 2.f;
 }
 
 nxui::Rect TabbedOverlayScreen::topRailSlotRect(int slot) const {
     const nxui::Rect tr = tabsRect();
     const int n = std::max(1, topRailSlotCount());
-    constexpr float gap = 10.f;
-    const float size = kTabRowHeight - kCardGap;
-    const float rowW = std::max(0.f, topRailTotalWidth() - kTabRailInset * 2.f);
+    const float gap = topRailSlotGap();
+    const float size = topRailSlotSize();
+    const float rowW = std::max(0.f, (float)n * size + (float)(n - 1) * gap);
     float x0 = tr.x + kTabRailInset;
     if (rowW <= tr.width)
         x0 = tr.x + (tr.width - rowW) * 0.5f;
     else
         x0 -= m_tabScrollY;
     const int i = std::clamp(slot, 0, n - 1);
-    return { x0 + (float)i * (size + gap), tr.y + kTabRailInset, size, size };
+    // Centre the slots in their row band; a strip with a branch row (Theme
+    // Shop) keeps its children on the parent row.
+    const float rowH = useIconOnlyTopTabs() ? 52.f : kTabRowHeight;
+    const float ty = tr.y + kTabRailInset + std::max(0.f, (rowH - size) * 0.5f);
+    return { x0 + (float)i * (size + gap), ty, size, size };
 }
 
 int TabbedOverlayScreen::topRailSlotAt(float x, float y) const {
@@ -446,6 +469,13 @@ void TabbedOverlayScreen::setCanvasSize(float width, float height) {
         return;
     m_canvasW = width;
     m_canvasH = height;
+    // Row widgets and row heights are measured for the canvas they were built
+    // on. A rotate changes the page width by half, so reusing a landscape cache
+    // on the portrait canvas kept landscape-width rows (clipped text, rows past
+    // the edge) and a landscape scroll range (the last items unreachable).
+    m_cachedTabContentWidgets.clear();
+    m_cachedItemHeights.clear();
+    invalidateBackdropCache();
     // Rail offsets are axis-specific; a canvas change invalidates both.
     m_tabScrollY = 0.f;
     m_tabScrollTarget = 0.f;
@@ -468,6 +498,11 @@ void TabbedOverlayScreen::applyCanvasChrome() {
                   std::max(0.f, m_canvasH - margin * 2.f) });
         setCornerRadius(kPanelRadius);
     }
+    // One line per canvas change: the panel, rail and page rects all follow
+    // these numbers, so a wrong orientation report is diagnosable from the log.
+    DebugLog::log("[settings-layout] canvas=%.0fx%.0f panel=%.0f,%.0f,%.0fx%.0f rail=%d",
+                  m_canvasW, m_canvasH, rect().x, rect().y, rect().width,
+                  rect().height, useTopTabRail() ? 1 : 0);
     if (!m_active)
         return;
     rebuildTabBar();

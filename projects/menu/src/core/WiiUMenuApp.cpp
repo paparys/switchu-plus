@@ -10883,7 +10883,10 @@ void WiiUMenuApp::onUpdateAwake(float dt) {
                 m_config.musicTrackIndex = idx;
                 m_config.musicPositionSeconds = 0.f;
                 m_config.musicTrackKey = m_audio.currentTrackKey();
-                persistMusicPlaybackState(true);
+                // Leave musicEnabled alone: this frame only armed the start,
+                // and isPlaying() here is still false, which used to persist
+                // "music off" and keep HOME silent on every later boot.
+                persistMusicPlaybackState(false);
             }
         }
     }
@@ -13252,6 +13255,7 @@ void WiiUMenuApp::reflowHomeShell() {
     const float canvasW = portrait ? lw : 1280.f;
     const float canvasH = portrait ? lh : 720.f;
     if (m_contextMenu) m_contextMenu->setCanvasSize(canvasW, canvasH);
+    if (m_userSelect) m_userSelect->setCanvasSize(canvasW, canvasH);
     if (m_progressDialog) m_progressDialog->setCanvasSize(canvasW, canvasH);
     if (m_lockScreen) m_lockScreen->setCanvasSize(canvasW, canvasH);
     if (m_lockAuthOverlay) m_lockAuthOverlay->setCanvasSize(canvasW, canvasH);

@@ -134,7 +134,6 @@ inline void drawGradientRing(nxui::Renderer& ren, const nxui::Rect& rect,
         thicknessPx <= 0.f)
         return;
 
-    constexpr int kSegments = 192;
     const float pulse = 0.94f + 0.06f * std::sin(time * 2.4f);
     const float thickness = std::clamp(
         thicknessPx * pulse, 1.f,
@@ -142,19 +141,85 @@ inline void drawGradientRing(nxui::Renderer& ren, const nxui::Rect& rect,
     const float rad = std::clamp(radius, 0.f, std::min(rect.width, rect.height) * 0.5f);
     const float phase = std::fmod(time * 0.32f, 1.f);
 
-    std::array<nxui::Vec2, kSegments + 1> points {};
-    std::array<nxui::Vec2, kSegments + 1> normals {};
-    for (int i = 0; i <= kSegments; ++i) {
-        const float t = static_cast<float>(i) / static_cast<float>(kSegments);
-        points[(std::size_t)i] = roundedRectPoint(rect, rad, t);
-        normals[(std::size_t)i] = roundedRectNormal(rect, rad, t);
+    // Corner-aware tessellation. Uniform arc-length sampling spent only about
+    // four of the old 96 points on a 24 px corner, so a settled ring showed a
+    // chopped facet at every corner. Each corner now gets a budget from its own
+    // sagitta (well under a pixel), each straight run is subdivided just enough
+    // for the two-colour sweep, and t is the fraction of the already-walked
+    // perimeter so the gradient stays continuous across every joint.
+    struct RingPoint { nxui::Vec2 pos; nxui::Vec2 normal; float t; };
+    constexpr int kMaxRingPoints = 448;
+    std::array<RingPoint, kMaxRingPoints> points {};
+    int pointCount = 0;
+    const float w = rect.width;
+    const float h = rect.height;
+    const float topLen = std::max(0.f, w - rad * 2.f);
+    const float sideLen = std::max(0.f, h - rad * 2.f);
+    const int nCorner = std::clamp(
+        static_cast<int>(std::ceil(2.2f * std::sqrt(std::max(rad, 0.0001f)))), 6, 48);
+    const int nTop = std::clamp(static_cast<int>(std::ceil(topLen / 22.f)), 2, 40);
+    const int nSide = std::clamp(static_cast<int>(std::ceil(sideLen / 22.f)), 2, 40);
+    const auto push = [&](const nxui::Vec2& p, const nxui::Vec2& n) {
+        if (pointCount < kMaxRingPoints) {
+            points[(std::size_t)pointCount].pos = p;
+            points[(std::size_t)pointCount].normal = n;
+            ++pointCount;
+        }
+    };
+    const auto arc = [&](float cx, float cy, float a0, float a1, int n) {
+        for (int i = 0; i < n; ++i) {
+            const float ang = a0 + (a1 - a0) *
+                (static_cast<float>(i) / static_cast<float>(n));
+            const nxui::Vec2 nrm {std::cos(ang), std::sin(ang)};
+            push({cx + nrm.x * rad, cy + nrm.y * rad}, nrm);
+        }
+    };
+    constexpr float kHalfPi = 1.57079632679f;
+    // Clockwise from the top-left joint: edge, corner, edge, corner, ...
+    for (int i = 0; i < nTop; ++i)
+        push({rect.x + rad + topLen * (static_cast<float>(i) / static_cast<float>(nTop)),
+              rect.y}, {0.f, -1.f});
+    arc(rect.x + w - rad, rect.y + rad, -kHalfPi, 0.f, nCorner);
+    for (int i = 0; i < nSide; ++i)
+        push({rect.right(),
+              rect.y + rad + sideLen * (static_cast<float>(i) / static_cast<float>(nSide))},
+             {1.f, 0.f});
+    arc(rect.x + w - rad, rect.y + h - rad, 0.f, kHalfPi, nCorner);
+    for (int i = 0; i < nTop; ++i)
+        push({rect.right() - rad - topLen * (static_cast<float>(i) / static_cast<float>(nTop)),
+              rect.bottom()}, {0.f, 1.f});
+    arc(rect.x + rad, rect.y + h - rad, kHalfPi, 2.f * kHalfPi, nCorner);
+    for (int i = 0; i < nSide; ++i)
+        push({rect.x,
+              rect.bottom() - rad - sideLen * (static_cast<float>(i) / static_cast<float>(nSide))},
+             {-1.f, 0.f});
+    arc(rect.x + rad, rect.y + rad, 2.f * kHalfPi, 3.f * kHalfPi, nCorner);
+    if (pointCount < 8)
+        return;
+    const auto segLength = [&](int i) {
+        const nxui::Vec2& p0 = points[(std::size_t)i].pos;
+        const nxui::Vec2& p1 = points[(std::size_t)((i + 1) % pointCount)].pos;
+        const float dx = p1.x - p0.x;
+        const float dy = p1.y - p0.y;
+        return std::sqrt(dx * dx + dy * dy);
+    };
+    float perimeter = 0.f;
+    for (int i = 0; i < pointCount; ++i)
+        perimeter += segLength(i);
+    if (perimeter <= 0.001f)
+        return;
+    float walked = 0.f;
+    for (int i = 0; i < pointCount; ++i) {
+        points[(std::size_t)i].t = walked / perimeter;
+        walked += segLength(i);
     }
 
     const auto vertex = [&](int i, float offset) {
-        return points[(std::size_t)i] + normals[(std::size_t)i] * offset;
+        const RingPoint& p = points[(std::size_t)i];
+        return p.pos + p.normal * offset;
     };
     const auto color = [&](int i, float vertexAlpha) {
-        const float t = static_cast<float>(i) / static_cast<float>(kSegments) + phase;
+        const float t = points[(std::size_t)i].t + phase;
         const float wave = 0.5f - 0.5f * std::cos(t * 6.28318530718f);
         return nxui::Color {
             a.r + (b.r - a.r) * wave,
@@ -168,14 +233,15 @@ inline void drawGradientRing(nxui::Renderer& ren, const nxui::Rect& rect,
     // corners. One-pixel alpha feathers on both sides keep the silhouette soft.
     const auto ribbon = [&](float outerOffset, float innerOffset,
                             float outerAlpha, float innerAlpha) {
-        for (int i = 0; i < kSegments; ++i) {
+        for (int i = 0; i < pointCount; ++i) {
+            const int next = (i + 1) % pointCount;
             const nxui::Vec2 v00 = vertex(i, outerOffset);
-            const nxui::Vec2 v10 = vertex(i + 1, outerOffset);
-            const nxui::Vec2 v11 = vertex(i + 1, innerOffset);
+            const nxui::Vec2 v10 = vertex(next, outerOffset);
+            const nxui::Vec2 v11 = vertex(next, innerOffset);
             const nxui::Vec2 v01 = vertex(i, innerOffset);
             const nxui::Color c00 = color(i, outerAlpha);
-            const nxui::Color c10 = color(i + 1, outerAlpha);
-            const nxui::Color c11 = color(i + 1, innerAlpha);
+            const nxui::Color c10 = color(next, outerAlpha);
+            const nxui::Color c11 = color(next, innerAlpha);
             const nxui::Color c01 = color(i, innerAlpha);
             drawGradientTriangle(ren, v00, v10, v11, c00, c10, c11);
             drawGradientTriangle(ren, v00, v11, v01, c00, c11, c01);

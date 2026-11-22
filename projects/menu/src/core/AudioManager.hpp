@@ -6,7 +6,6 @@
 #include <mutex>
 #include <atomic>
 #include <cstdint>
-#include <thread>
 
 enum class Sfx {
     Navigate,
@@ -156,8 +155,6 @@ private:
     /// Resume-only sanitizer: drops unreliable / deep MP3 hard-seeks that can
     /// freeze SDL_mixer on Switch, while keeping shallow mid-track resume.
     float sanitizeResumeSeekUnlocked(float positionSeconds) const;
-    void finishSeekWorkerIfReady();
-    void joinSeekWorker();
     bool currentTrackFileExistsUnlocked() const;
     bool currentTrackIsMp3Unlocked() const;
     static std::string cleanedFilenameTitle(const std::string& filename);
@@ -180,9 +177,6 @@ private:
     int   m_deferredSeekWarmupFrames = 0;
     bool  m_restoreFadeIn = false;
     bool  m_resumePositionEnabled = true;
-    std::thread m_seekWorker;
-    std::atomic<bool> m_seekWorkerDone{false};
-    bool  m_seekWorkerActive = false;
     std::atomic<bool> m_playing{false};
     bool  m_paused = false;
     bool  m_shuffle = false;
@@ -190,12 +184,23 @@ private:
     bool  m_initialized = false;
     bool  m_suppressFinishedHook = false;
 
+    /// True for clips that repeat with focus movement, so they are detuned a
+    /// little on each play instead of sounding like one looped sample.
+    static bool sfxVariesPitch(int key);
+    /// Pitch variants for a registered clip, rendered on first use.
+    Mix_Chunk* selectPitchVariantUnlocked(int key);
+    static Mix_Chunk* renderPitchVariant(const Mix_Chunk& src, float pitch,
+                                         float lowPassHz);
+    void freeSfxVariantsUnlocked();
+
     std::mutex m_sfxMutex;
     // Registered path per clip; the PCM is decoded on first play (Mix_LoadWAV)
     // rather than at startup, then trimmed once idle.
     std::unordered_map<int, std::string> m_sfxPaths;
     std::unordered_map<std::string, std::string> m_namedSfxPaths;
     std::unordered_map<int, Mix_Chunk*> m_sfx;
+    std::unordered_map<int, std::vector<Mix_Chunk*>> m_sfxVariants;
+    std::unordered_map<int, int> m_sfxLastVariant;
     std::unordered_map<std::string, Mix_Chunk*> m_namedSfx;
     std::unordered_map<std::string, float> m_namedSfxVolumeScales;
     std::unordered_map<int, float> m_sfxLastUse;

@@ -1,13 +1,13 @@
 #include "AudioManager.hpp"
 #include <SDL2/SDL.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <random>
 #include <system_error>
-#include <thread>
 
 namespace {
 
@@ -15,6 +15,54 @@ namespace {
 // mpg123). Shallow resume seeks (~30–90s) are usually fine; multi-minute jumps
 // are not. Expensive seeks still run off the UI thread when possible.
 constexpr float kMaxSafeMp3ResumeSeekSeconds = 90.f;
+
+constexpr float kSfxSampleRate = 44100.f;
+
+// Detune ladder for clips that fire on every focus move. The navigation clip is
+// only ~14 ms long, so a couple of percent of detune is inaudible on it: each
+// play has to move nearer a whole tone (here up to ±2 semitones) before the ear
+// hears anything but the same click. Tone also wobbles per variant, which on a
+// short transient is what actually reads as "not the same sample again".
+struct SfxPitchProfile {
+    float minPitch;
+    float maxPitch;
+    float step;
+    float lowPassHz;       // 0 = leave the clip's tone alone
+    float lowPassSpread;   // ±fraction of lowPassHz across the variants
+};
+
+const SfxPitchProfile* sfxPitchProfile(int key) {
+    // Navigation: 0.88–1.12 (13 steps) with a 1.4–3.0 kHz roll-off that moves
+    // between variants, so the blip is both duller than stock and never twice
+    // the same shade.
+    static const SfxPitchProfile kNavigate{0.88f, 1.12f, 0.02f, 2200.f, 0.35f};
+    // Launch: audible but restrained, and left bright.
+    static const SfxPitchProfile kLaunch{0.95f, 1.05f, 0.02f, 0.f, 0.f};
+    if (key == static_cast<int>(Sfx::Navigate))
+        return &kNavigate;
+    if (key == static_cast<int>(Sfx::LaunchGame))
+        return &kLaunch;
+    return nullptr;
+}
+
+// The mixer opens 16-bit stereo, so every chunk the loader hands us is too.
+constexpr int kSfxFrameBytes = 2 /*channels*/ * 2 /*bytes per sample*/;
+
+std::mt19937& sfxRng() {
+    static std::mt19937 rng{std::random_device{}()};
+    return rng;
+}
+
+// Mix_QuickLoad_RAW wraps caller-owned PCM (allocated == 0), so the wrapper and
+// its buffer are released together here instead of by Mix_FreeChunk alone.
+void freePitchVariant(Mix_Chunk* chunk) {
+    if (!chunk)
+        return;
+    Uint8* raw = chunk->abuf;
+    Mix_FreeChunk(chunk);
+    if (raw)
+        SDL_free(raw);
+}
 
 std::string decodeId3Text(const char* data, int size) {
     if (!data || size <= 0)
@@ -231,7 +279,6 @@ void AudioManager::shutdown() {
 
     Mix_HookMusicFinished(nullptr);
     s_instance.store(nullptr);
-    joinSeekWorker();
     Mix_HaltMusic();
     Mix_HaltChannel(-1);
     Mix_CloseAudio();
@@ -245,6 +292,7 @@ void AudioManager::shutdown() {
     m_shuffleOrder.clear();
     for (auto& [id, chunk] : m_sfx) Mix_FreeChunk(chunk);
     m_sfx.clear();
+    freeSfxVariantsUnlocked();
     for (auto& [id, chunk] : m_namedSfx) Mix_FreeChunk(chunk);
     m_namedSfx.clear();
     m_namedSfxVolumeScales.clear();
@@ -681,6 +729,12 @@ void AudioManager::playCurrentInternal(bool fromStart) {
     m_suppressFinishedHook = false;
     m_playing.store(true);
     m_paused = false;
+    // A restore whose seek never landed used to leave the fade parked at zero,
+    // so every later play() came out silent for the rest of the session.
+    if (m_deferredSeekSeconds < 0.f) {
+        m_musicFade = 1.f;
+        m_restoreFadeIn = false;
+    }
     applyMusicVolume();
 }
 
@@ -813,7 +867,6 @@ void AudioManager::setRepeatMode(MusicRepeatMode mode) {
 void AudioManager::update(float dt) {
     // Apply resume seeks off the splash/GPU burst, after Mix_PlayMusic has
     // actually started (see updateDeferredSeek warm-up).
-    finishSeekWorkerIfReady();
     updateDeferredSeek();
 
     if (m_restoreFadeIn && dt > 0.f) {
@@ -941,31 +994,8 @@ void AudioManager::restorePlaybackState(int trackIndex,
     }
 }
 
-void AudioManager::joinSeekWorker() {
-    if (m_seekWorker.joinable())
-        m_seekWorker.join();
-    m_seekWorkerActive = false;
-    m_seekWorkerDone.store(false);
-}
-
-void AudioManager::finishSeekWorkerIfReady() {
-    if (!m_seekWorkerActive)
-        return;
-    if (!m_seekWorkerDone.load(std::memory_order_acquire))
-        return;
-    joinSeekWorker();
-    std::lock_guard<std::mutex> lk(m_trackMutex);
-    m_musicFade = 1.f;
-    m_restoreFadeIn = false;
-    applyMusicVolume();
-}
-
 void AudioManager::updateDeferredSeek() {
-    if (m_seekWorkerActive)
-        return;
-
     float seekTo = -1.f;
-    bool offUiThread = false;
     {
         std::lock_guard<std::mutex> lk(m_trackMutex);
         if (m_deferredSeekSeconds < 0.f || !m_playing.load())
@@ -974,8 +1004,16 @@ void AudioManager::updateDeferredSeek() {
             --m_deferredSeekWarmupFrames;
             return;
         }
-        if (!Mix_PlayingMusic())
+        if (!Mix_PlayingMusic()) {
+            // Playback never took. Never leave the music at zero gain while we
+            // wait for it: unmute, and let the seek ride a later start.
+            if (m_musicFade < 0.999f) {
+                m_musicFade = 1.f;
+                m_restoreFadeIn = false;
+                applyMusicVolume();
+            }
             return;
+        }
         seekTo = sanitizeResumeSeekUnlocked(m_deferredSeekSeconds);
         m_deferredSeekSeconds = -1.f;
         m_positionSeconds = seekTo;
@@ -985,25 +1023,11 @@ void AudioManager::updateDeferredSeek() {
             applyMusicVolume();
             return;
         }
-        // MP3 hard-seek decodes from file start — keep that work off the
-        // HOME frame so the menu stays interactive while the jump lands.
-        offUiThread = currentTrackIsMp3Unlocked();
-        if (offUiThread) {
-            m_musicFade = 0.f;
-            applyMusicVolume();
-        }
     }
 
-    if (offUiThread) {
-        m_seekWorkerDone.store(false, std::memory_order_release);
-        m_seekWorkerActive = true;
-        m_seekWorker = std::thread([this, seekTo]() {
-            Mix_SetMusicPosition(static_cast<double>(seekTo));
-            m_seekWorkerDone.store(true, std::memory_order_release);
-        });
-        return;
-    }
-
+    // Seek on the mixer's own thread. SDL_mixer/mpg123 is not thread-safe:
+    // calling Mix_SetMusicPosition from a worker raced the audio callback and
+    // left the fade parked at zero, i.e. a silent menu.
     Mix_SetMusicPosition(static_cast<double>(seekTo));
     {
         std::lock_guard<std::mutex> lk(m_trackMutex);
@@ -1183,6 +1207,117 @@ bool AudioManager::currentTrackFileExistsUnlocked() const {
         m_trackInfos[static_cast<size_t>(m_current)].path, ec);
 }
 
+bool AudioManager::sfxVariesPitch(int key) {
+    // Focus blips and the launch cue are the repeats people notice; every other
+    // cue keeps its exact pitch.
+    return sfxPitchProfile(key) != nullptr;
+}
+
+Mix_Chunk* AudioManager::renderPitchVariant(const Mix_Chunk& src, float pitch,
+                                            float lowPassHz) {
+    if (!src.abuf || src.alen < static_cast<Uint32>(kSfxFrameBytes) || pitch <= 0.f)
+        return nullptr;
+    const int inFrames = static_cast<int>(src.alen) / kSfxFrameBytes;
+    if (inFrames < 2)
+        return nullptr;
+    const int outFrames = std::max(1, static_cast<int>(static_cast<float>(inFrames) / pitch));
+
+    auto* pcm = static_cast<Uint8*>(
+        SDL_malloc(static_cast<size_t>(outFrames) * kSfxFrameBytes));
+    if (!pcm)
+        return nullptr;
+
+    const auto* in = reinterpret_cast<const Sint16*>(src.abuf);
+    auto* dst = reinterpret_cast<Sint16*>(pcm);
+    // One-pole low-pass state, per channel (skipped when lowPassHz is 0).
+    const bool dull = lowPassHz > 0.f;
+    const float rc = dull ? 1.f / (2.f * 3.14159265f * lowPassHz) : 0.f;
+    const float dt = 1.f / kSfxSampleRate;
+    const float alpha = dull ? dt / (rc + dt) : 0.f;
+    float lp[2] = {0.f, 0.f};
+    for (int i = 0; i < outFrames; ++i) {
+        const float srcPos = static_cast<float>(i) * pitch;
+        const int i0 = std::min(static_cast<int>(srcPos), inFrames - 1);
+        const int i1 = std::min(i0 + 1, inFrames - 1);
+        const float frac = srcPos - static_cast<float>(i0);
+        for (int c = 0; c < 2; ++c) {
+            const float a = static_cast<float>(in[i0 * 2 + c]);
+            const float b = static_cast<float>(in[i1 * 2 + c]);
+            const float resampled = a + (b - a) * frac;
+            if (dull) {
+                lp[c] += alpha * (resampled - lp[c]);
+                dst[i * 2 + c] = static_cast<Sint16>(lp[c]);
+            } else {
+                dst[i * 2 + c] = static_cast<Sint16>(resampled);
+            }
+        }
+    }
+
+    Mix_Chunk* out = Mix_QuickLoad_RAW(
+        pcm, static_cast<Uint32>(outFrames * kSfxFrameBytes));
+    if (!out) {
+        SDL_free(pcm);
+        return nullptr;
+    }
+    out->volume = src.volume;
+    return out;
+}
+
+void AudioManager::freeSfxVariantsUnlocked() {
+    for (auto& [id, list] : m_sfxVariants) {
+        for (auto* chunk : list)
+            freePitchVariant(chunk);
+    }
+    m_sfxVariants.clear();
+    m_sfxLastVariant.clear();
+}
+
+Mix_Chunk* AudioManager::selectPitchVariantUnlocked(int key) {
+    auto baseIt = m_sfx.find(key);
+    if (baseIt == m_sfx.end() || !baseIt->second)
+        return nullptr;
+    Mix_Chunk* base = baseIt->second;
+    const SfxPitchProfile* profile = sfxPitchProfile(key);
+    if (!profile)
+        return base;
+
+    auto& variants = m_sfxVariants[key];
+    if (variants.empty()) {
+        const int steps = std::max(
+            2, static_cast<int>(std::lround(
+                   (profile->maxPitch - profile->minPitch) / profile->step)) + 1);
+        variants.reserve(static_cast<size_t>(steps));
+        for (int step = 0; step < steps; ++step) {
+            const float pitch = profile->minPitch + profile->step * static_cast<float>(step);
+            float cutoff = 0.f;
+            if (profile->lowPassHz > 0.f) {
+                // Deterministic scatter (not the play-time RNG) so each variant
+                // keeps its own tone for the whole session.
+                const float wobble = static_cast<float>((step * 37) % 11) / 10.f;
+                cutoff = profile->lowPassHz *
+                         (1.f + profile->lowPassSpread * (2.f * wobble - 1.f));
+            }
+            Mix_Chunk* variant = renderPitchVariant(*base, pitch, cutoff);
+            // A step that cannot be resampled is skipped; the rest still vary.
+            if (!variant)
+                continue;
+            Mix_VolumeChunk(variant, base->volume);
+            variants.push_back(variant);
+        }
+        if (variants.empty())
+            return base;
+    }
+
+    const int count = static_cast<int>(variants.size());
+    std::uniform_int_distribution<int> dist(0, count - 1);
+    int next = dist(sfxRng());
+    auto lastIt = m_sfxLastVariant.find(key);
+    if (lastIt != m_sfxLastVariant.end() && count > 1 && next == lastIt->second)
+        next = (next + 1) % count;
+    m_sfxLastVariant[key] = next;
+    return variants[static_cast<size_t>(next)];
+}
+
 void AudioManager::loadSfx(Sfx id, const std::string& path) {
     const int key = static_cast<int>(id);
     std::lock_guard<std::mutex> lk(m_sfxMutex);
@@ -1201,6 +1336,12 @@ void AudioManager::loadSfx(Sfx id, const std::string& path) {
             Mix_FreeChunk(it->second);
         m_sfx.erase(it);
     }
+    if (auto vit = m_sfxVariants.find(key); vit != m_sfxVariants.end()) {
+        for (auto* chunk : vit->second)
+            freePitchVariant(chunk);
+        m_sfxVariants.erase(vit);
+        m_sfxLastVariant.erase(key);
+    }
     m_sfxPaths[key] = path;
     m_sfxLastUse[key] = m_sfxClock;
 }
@@ -1212,6 +1353,7 @@ void AudioManager::clearSfx() {
         if (chunk) Mix_FreeChunk(chunk);
     }
     m_sfx.clear();
+    freeSfxVariantsUnlocked();
     for (auto& [id, chunk] : m_namedSfx) {
         if (chunk) Mix_FreeChunk(chunk);
     }
@@ -1244,7 +1386,12 @@ void AudioManager::playSfx(Sfx id) {
         it = m_sfx.find(key);
     }
     m_sfxLastUse[key] = m_sfxClock;
-    Mix_PlayChannel(-1, it->second, 0);
+    Mix_Chunk* chunk = it->second;
+    if (sfxVariesPitch(key)) {
+        if (Mix_Chunk* varied = selectPitchVariantUnlocked(key))
+            chunk = varied;
+    }
+    Mix_PlayChannel(-1, chunk, 0);
 }
 
 void AudioManager::loadNamedSfx(const std::string& id, const std::string& path, float volumeScale) {
@@ -1302,6 +1449,12 @@ void AudioManager::trimSfx(float idleSeconds) {
         if (m_sfxClock - last > idleSeconds) {
             if (it->second)
                 Mix_FreeChunk(it->second);
+            if (auto vit = m_sfxVariants.find(it->first); vit != m_sfxVariants.end()) {
+                for (auto* chunk : vit->second)
+                    freePitchVariant(chunk);
+                m_sfxVariants.erase(vit);
+                m_sfxLastVariant.erase(it->first);
+            }
             it = m_sfx.erase(it);
         } else {
             ++it;
@@ -1327,6 +1480,11 @@ void AudioManager::setSfxVolume(float vol) {
     for (auto& [id, chunk] : m_sfx) {
         if (chunk)
             Mix_VolumeChunk(chunk, (int)(vol * MIX_MAX_VOLUME));
+    }
+    for (auto& [id, list] : m_sfxVariants) {
+        for (auto* chunk : list)
+            if (chunk)
+                Mix_VolumeChunk(chunk, (int)(vol * MIX_MAX_VOLUME));
     }
     for (auto& [id, chunk] : m_namedSfx) {
         if (!chunk)

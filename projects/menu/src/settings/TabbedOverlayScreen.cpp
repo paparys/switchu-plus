@@ -239,6 +239,79 @@ static void drawTabGlyph(nxui::Renderer& ren,
         ren.drawCircle({c.x, c.y + 3.2f * s}, 1.4f * s, color);
         break;
     }
+    case Glyph::Image: {
+        // Picture frame: sun plus a hill line, for Icons & Wallpaper.
+        ren.drawRoundedRectOutline({c.x - 9.f * s, c.y - 7.f * s, 18.f * s, 14.f * s},
+                                   color, 2.2f * s, t);
+        ren.drawCircle({c.x - 4.2f * s, c.y - 2.8f * s}, 1.7f * s, color);
+        ren.drawLine({c.x - 6.0f * s, c.y + 5.2f * s},
+                     {c.x - 1.2f * s, c.y + 0.4f * s}, color, t);
+        ren.drawLine({c.x - 1.2f * s, c.y + 0.4f * s},
+                     {c.x + 2.0f * s, c.y + 3.4f * s}, color, t);
+        ren.drawLine({c.x + 2.0f * s, c.y + 3.4f * s},
+                     {c.x + 4.6f * s, c.y + 1.0f * s}, color, t);
+        ren.drawLine({c.x + 4.6f * s, c.y + 1.0f * s},
+                     {c.x + 7.2f * s, c.y + 3.8f * s}, color, t);
+        break;
+    }
+    case Glyph::Carousel: {
+        // Three fanned cards, the centre one taller.
+        const float w = 6.4f * s;
+        const float sideH = 9.0f * s;
+        const float midH = 13.0f * s;
+        ren.drawRoundedRect({c.x - 9.6f * s, c.y - sideH * 0.5f, w, sideH},
+                            color.withAlpha(color.a * 0.5f), 1.5f * s);
+        ren.drawRoundedRect({c.x + 3.2f * s, c.y - sideH * 0.5f, w, sideH},
+                            color.withAlpha(color.a * 0.5f), 1.5f * s);
+        ren.drawRoundedRect({c.x - w * 0.5f, c.y - midH * 0.5f, w, midH},
+                            color, 1.6f * s);
+        break;
+    }
+    case Glyph::Treatment: {
+        // Three sliders with knobs.
+        for (int i = 0; i < 3; ++i) {
+            const float y = c.y - 6.0f * s + (float)i * 6.0f * s;
+            ren.drawLine({c.x - 8.5f * s, y}, {c.x + 8.5f * s, y},
+                         color.withAlpha(color.a * 0.55f), 1.6f * s);
+            const float knobX = c.x + (i == 0 ? -3.8f : (i == 1 ? 3.0f : -0.8f)) * s;
+            ren.drawCircle({knobX, y}, 2.1f * s, color);
+        }
+        break;
+    }
+    case Glyph::Palette: {
+        // Paint palette with three wells.
+        ren.drawRoundedRectOutline({c.x - 9.f * s, c.y - 8.f * s, 18.f * s, 16.f * s},
+                                   color, 8.f * s, t);
+        ren.drawCircle({c.x - 4.6f * s, c.y - 3.0f * s}, 1.5f * s, color);
+        ren.drawCircle({c.x + 0.2f * s, c.y - 4.6f * s}, 1.5f * s, color);
+        ren.drawCircle({c.x + 4.6f * s, c.y - 2.4f * s}, 1.5f * s, color);
+        ren.drawCircle({c.x - 1.2f * s, c.y + 3.2f * s}, 1.9f * s,
+                       color.withAlpha(color.a * 0.7f));
+        break;
+    }
+    case Glyph::Shortcut: {
+        // Push pin: head, tapered body and needle.
+        ren.drawCircle({c.x, c.y - 5.4f * s}, 3.4f * s, color);
+        ren.drawTriangle({c.x - 4.8f * s, c.y - 3.2f * s},
+                         {c.x + 4.8f * s, c.y - 3.2f * s},
+                         {c.x, c.y + 1.6f * s},
+                         color.withAlpha(color.a * 0.45f));
+        ren.drawLine({c.x, c.y + 1.2f * s}, {c.x, c.y + 8.5f * s}, color, t);
+        break;
+    }
+    case Glyph::EyeOff: {
+        // Eye with a slash, for Hidden Games.
+        ren.drawLine({c.x - 8.5f * s, c.y}, {c.x - 4.0f * s, c.y - 4.2f * s}, color, t);
+        ren.drawLine({c.x - 4.0f * s, c.y - 4.2f * s}, {c.x + 4.0f * s, c.y - 4.2f * s}, color, t);
+        ren.drawLine({c.x + 4.0f * s, c.y - 4.2f * s}, {c.x + 8.5f * s, c.y}, color, t);
+        ren.drawLine({c.x + 8.5f * s, c.y}, {c.x + 4.0f * s, c.y + 4.2f * s}, color, t);
+        ren.drawLine({c.x + 4.0f * s, c.y + 4.2f * s}, {c.x - 4.0f * s, c.y + 4.2f * s}, color, t);
+        ren.drawLine({c.x - 4.0f * s, c.y + 4.2f * s}, {c.x - 8.5f * s, c.y}, color, t);
+        ren.drawCircle(c, 2.2f * s, color);
+        ren.drawLine({c.x - 8.0f * s, c.y + 7.6f * s},
+                     {c.x + 8.0f * s, c.y - 7.6f * s}, color, t);
+        break;
+    }
     case Glyph::None:
     default:
         break;
@@ -261,6 +334,9 @@ public:
 
     void setTopRail(bool topRail) { m_topRail = topRail; }
     void setIconOnly(bool iconOnly) { m_iconOnly = iconOnly; }
+    // A label-only slot keeps its text even when the rail asked for icons: the
+    // tab simply has no glyph to show.
+    void setLabelFallback(bool on) { m_labelFallback = on; }
     void setGlyph(TabbedOverlayScreen::TabGlyph glyph) { m_glyph = glyph; }
 
     void sync(const std::string& text,
@@ -318,6 +394,10 @@ public:
             m_cachedDisplay = std::move(shown);
             m_label->setText(m_cachedDisplay);
         }
+        // Portrait slots are glyph-only: a 44 px box leaves the label a zero
+        // width, and a label that still paints would spill over the strip and
+        // the page under it.
+        m_label->setVisible(!m_iconOnly || m_labelFallback);
         m_label->setOpacity(opacity());
         m_label->setRect({rect().x + 22.f, rect().y,
                           std::max(0.f, rect().width - 44.f), rect().height});
@@ -382,6 +462,7 @@ private:
     bool m_focused = false;
     bool m_topRail = false;
     bool m_iconOnly = false;
+    bool m_labelFallback = false;
     TabbedOverlayScreen::TabGlyph m_glyph = TabbedOverlayScreen::TabGlyph::None;
     float m_accentWidth = 3.f;
     nxui::Color m_accentColor = nxui::Color::white();
@@ -649,8 +730,10 @@ void TabbedOverlayScreen::show() {
     // cascade is reserved for tab switches.
     m_contentStaggerT = kContentStaggerDone;
     m_tabAccentW.setImmediate(3.f);
-    if (m_tabBar) rebuildTabBar();
-    if (m_tabContent) rebuildContentItems();
+    // The panel may have been resized while it was closed (a rotate on HOME),
+    // so derive the panel, tab rail and page from the live canvas here instead
+    // of trusting the geometry it was last hidden with.
+    applyCanvasChrome();
     invalidateBackdropCache();
 
     setVisible(true);
@@ -1113,6 +1196,22 @@ void TabbedOverlayScreen::drawTopTabRail(nxui::Renderer& ren, const nxui::Rect& 
     ren.drawRoundedRect({ tr.x + 6.f, tr.bottom() + 8.f,
                           std::max(0.f, tr.width - 12.f), 1.f },
                         m_theme->panelBorder.withAlpha(chrome::kRailDivider * opacity), 0.5f);
+
+    // More tabs than fit: the row scrolls, so show which way. Without a cue an
+    // edge slot reads as the last tab instead of the end of the visible run.
+    const float railScroll = std::max(0.f, topRailTotalWidth() - tr.width);
+    if (railScroll > 0.5f && opacity > 0.01f) {
+        const float cy = tr.y + kTabRailInset + 26.f;
+        const nxui::Color cue = m_theme->textSecondary.withAlpha(0.78f * opacity);
+        auto chevron = [&](float x, float dir) {
+            ren.drawTriangle({ x, cy - 7.f }, { x + dir * 6.f, cy },
+                             { x, cy + 7.f }, cue);
+        };
+        if (m_tabScrollY > 1.f)
+            chevron(tr.x + 3.f, 1.f);
+        if (m_tabScrollY < railScroll - 1.f)
+            chevron(tr.right() - 9.f, -1.f);
+    }
 
     if (useIconOnlyTopTabs() && opacity > 0.01f) {
         const float titleH = selectedTabTitleHeight();
@@ -1666,7 +1765,13 @@ void TabbedOverlayScreen::layoutTabChildren(const nxui::Rect& tr) {
         if (!tab)
             continue;
         tab->setTopRail(true);
-        tab->setIconOnly(iconOnly);
+        // A glyph-only slot draws nothing when the tab has no glyph, which is
+        // why portrait Settings showed an empty strip: fall back to the label
+        // for any tab that has no icon of its own.
+        const bool slotIconOnly = iconOnly
+            && topRailSlotGlyph(i) != TabbedOverlayScreen::TabGlyph::None;
+        tab->setIconOnly(slotIconOnly);
+        tab->setLabelFallback(!slotIconOnly);
         tab->setGlyph(topRailSlotGlyph(i));
         tab->setRect(topRailSlotRect(i));
     }

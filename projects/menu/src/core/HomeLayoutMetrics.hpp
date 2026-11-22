@@ -44,7 +44,7 @@ struct HomeLayoutMetrics {
     }
 
     // Portrait single-row applet strip (under HUD).
-    float portraitSingleRowStripY() const { return kTopHudH + 8.f; }
+    float portraitSingleRowStripY() const { return kTopHudH + 4.f; }
     float portraitSingleRowStripBottomY() const {
         return portraitSingleRowStripY() + 56.f;
     }
@@ -64,7 +64,7 @@ struct HomeLayoutMetrics {
     nxui::Rect gridBand(bool inFolder = false, bool singleRowStrip = false) const {
         float hardTop = inFolder ? 148.f : kTopHudH;
         if (singleRowStrip && !inFolder)
-            hardTop = kTopHudH + 8.f + 56.f + 10.f; // strip under HUD
+            hardTop = kTopHudH + 4.f + 56.f + 10.f; // strip under HUD
         const float hardBottom = pageIndicator().y;
         const float mid = logicalH() * 0.5f;
         const float half = std::min(mid - hardTop, hardBottom - mid);

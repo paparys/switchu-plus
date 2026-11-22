@@ -102,6 +102,8 @@ private:
     // of sizes covers every scale the UI uses; the base face stays for measure().
     std::unordered_map<int, TTF_Font*> m_sizeFonts;
     mutable std::unordered_map<std::string, Vec2> m_measureCache;
+    // Reused lookup key for the string-texture LRU, so a draw does not allocate.
+    std::string m_keyScratch;
     int       m_ptSize = 0;
     GpuDevice* m_gpu = nullptr;
     Renderer*  m_ren = nullptr;

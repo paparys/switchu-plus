@@ -710,20 +710,11 @@ void GlossyIcon::onContentUpdate(float dt) {
     // tile is fully arrived when it scrolls in; the shimmer, widget frames,
     // jiggle phase and shine sweep can wait until the rect is near the screen.
     const nxui::Rect& bounds = m_rect;
-    // Visible area comes from the widget tree's canvas, which is 720x1280 in
-    // Flip-Grip. The old 1280x720 constants treated every tile below y=720 as
-    // off-screen, so portrait tiles never refreshed their playtime or shimmer.
-    float viewW = 1280.f;
-    float viewH = 720.f;
-    for (const nxui::Widget* root = this; root; root = root->parent()) {
-        const nxui::Rect& r = root->rect();
-        if (r.width > 1.f && r.height > 1.f) {
-            viewW = r.width;
-            viewH = r.height;
-        }
-    }
-    const bool onScreen = bounds.right() > -64.f && bounds.x < viewW + 64.f
-                       && bounds.bottom() > -64.f && bounds.y < viewH + 64.f;
+    // Visible area is the live canvas (720x1280 in Flip-Grip), captured from
+    // the renderer in the previous frame. Walking the widget tree for every
+    // tile on every frame was the same answer read repeatedly.
+    const bool onScreen = bounds.right() > -64.f && bounds.x < m_viewW + 64.f
+                       && bounds.bottom() > -64.f && bounds.y < m_viewH + 64.f;
     if (!onScreen) {
         // A tile that leaves the screen may come back after a session ends;
         // re-read playtime on its next visible frame instead of trusting the
@@ -738,6 +729,9 @@ void GlossyIcon::onContentUpdate(float dt) {
     }
     if (!m_motionPaused)
         m_suspendPulse += dt * 2.8f;
+    // Only the gradient highlight animates; a solid accent costs nothing.
+    if (!m_motionPaused && switchu::ui::highlight::gradientEnabled())
+        m_gradientTime += dt;
     // Skeletons: while a tile has no artwork, run a brief shimmer so a cold
     // start reads as loading instead of as a row of blank cards. It stops on
     // its own, so a title that genuinely has no icon does not shimmer forever.
@@ -758,6 +752,9 @@ void GlossyIcon::onContentUpdate(float dt) {
 }
 
 void GlossyIcon::onRender(nxui::Renderer& ren) {
+    // One getter for every tile is cheaper than a tree walk in onContentUpdate.
+    m_viewW = ren.layoutWidth();
+    m_viewH = ren.layoutHeight();
     float externalScale = scale();
     float focusS = m_focusScale.value();
     float appear = m_animScale.value();
@@ -959,11 +956,26 @@ void GlossyIcon::onRender(nxui::Renderer& ren) {
         const float ringWidth = 2.f * ringPx / 3.f;
         const float focusAlpha =
             (0.08f + 0.04f * breathe) * focusGlow * a * glowScale;
+        const bool gradientGlow = switchu::ui::highlight::gradientEnabled();
         nxui::Color focusColor = nxui::Color(0.65f, 0.90f, 1.f, focusAlpha);
-        if (switchu::ui::highlight::gradientEnabled())
+        if (gradientGlow)
             focusColor = switchu::ui::highlight::colorAt(0.f, focusAlpha);
-        ren.drawRoundedRectOutline(r.expanded(spread * focusGlow), focusColor,
-                                   rad + spread, ringWidth);
+        const nxui::Rect glowRect = r.expanded(spread * focusGlow);
+        const float glowRadius = rad + spread * focusGlow;
+        ren.drawRoundedRectOutline(glowRect, focusColor, glowRadius, ringWidth);
+        if (gradientGlow && !m_scrollLowDetail) {
+            // The halo above is a single colour; the border itself has to follow
+            // the two-colour highlight, otherwise selecting the animated accent
+            // only ever showed the first colour around the tile. Skipped in the
+            // motion tier: a ring of gradient triangles on the focused tile is
+            // the most expensive thing on screen while the row is moving.
+            switchu::ui::highlight::drawGradientRing(
+                ren, r.expanded(2.f * s), rad + 2.f * s,
+                std::clamp(focusAlpha * 3.5f, 0.f, 1.f),
+                std::max(2.f, ringWidth * 1.4f),
+                switchu::ui::highlight::style().a,
+                switchu::ui::highlight::style().b, m_gradientTime);
+        }
     }
 
     if (m_isGameCard && !m_notLaunchable && s > 0.5f) {
@@ -1244,10 +1256,21 @@ void GlossyIcon::drawIconOverlays(nxui::Renderer& ren, const nxui::Rect& r,
     }
 
     if (wantsRim) {
-        ren.drawRoundedRectOutline(
-            r.shrunk(0.5f),
-            highlightColor().withAlpha(highlightColor().a * 0.65f * m_opacity),
-            std::max(0.f, radius - 0.5f), 1.f);
+        const float rimAlpha = highlightColor().a * 0.65f * m_opacity;
+        const nxui::Rect rimRect = r.shrunk(0.5f);
+        const float rimRadius = std::max(0.f, radius - 0.5f);
+        if (switchu::ui::highlight::gradientEnabled()) {
+            // Gradient highlight: the rim is the animated two-colour ribbon, not
+            // a flat outline in the first accent.
+            switchu::ui::highlight::drawGradientRing(
+                ren, rimRect, rimRadius,
+                std::clamp(rimAlpha * 1.6f, 0.f, 1.f), 1.8f,
+                switchu::ui::highlight::style().a,
+                switchu::ui::highlight::style().b, m_gradientTime);
+        } else {
+            ren.drawRoundedRectOutline(
+                rimRect, highlightColor().withAlpha(rimAlpha), rimRadius, 1.f);
+        }
     }
 }
 
@@ -1555,16 +1578,23 @@ void GlossyIcon::onContentRender(nxui::Renderer& ren) {
         std::string primary = m_widgetPrimary;
         std::string secondary = m_widgetSecondary;
         if (m_widgetType == switchu::widgets::WidgetType::Clock) {
-            std::time_t now = std::time(nullptr);
-            std::tm local{};
-            localtime_r(&now, &local);
-            char timeBuffer[16]{};
-            char dateBuffer[48]{};
-            std::strftime(timeBuffer, sizeof(timeBuffer), "%H:%M", &local);
-            std::strftime(dateBuffer, sizeof(dateBuffer), "%a %d %b", &local);
-            primary = timeBuffer;
+            const std::int64_t minute =
+                static_cast<std::int64_t>(std::time(nullptr)) / 60;
+            if (minute != m_clockMinute || m_clockPrimary.empty()) {
+                std::time_t now = std::time(nullptr);
+                std::tm local{};
+                localtime_r(&now, &local);
+                char timeBuffer[16]{};
+                char dateBuffer[48]{};
+                std::strftime(timeBuffer, sizeof(timeBuffer), "%H:%M", &local);
+                std::strftime(dateBuffer, sizeof(dateBuffer), "%a %d %b", &local);
+                m_clockPrimary = timeBuffer;
+                m_clockSecondary = dateBuffer;
+                m_clockMinute = minute;
+            }
+            primary = m_clockPrimary;
             // Wide grid clocks and tall single-row posters both get the date.
-            if (m_widgetColumns > 1 || m_posterFrame) secondary = dateBuffer;
+            if (m_widgetColumns > 1 || m_posterFrame) secondary = m_clockSecondary;
         }
 
         const nxui::Vec2 primaryMeasure = cachedFontMeasure(m_font, primary);
@@ -1784,12 +1814,23 @@ void GlossyIcon::onContentRender(nxui::Renderer& ren) {
         iconTint.g = 0.80f;
         iconTint.b = 0.80f;
     }
+    // Motion tier: a square texture quad instead of a rounded, tessellated one.
+    // At scroll speed the corner radius is not resolvable, and this drops the
+    // per-tile corner geometry to two triangles for the whole visible row.
+    const bool squareQuad = m_scrollLowDetail;
     if (m_artworkFullBleed) {
-        ren.drawTextureSubRounded(m_tex, centeredCoverSource(*m_tex, texRect),
-                                   texRect, rad, iconTint);
+        if (squareQuad)
+            ren.drawTextureSub(m_tex, centeredCoverSource(*m_tex, texRect),
+                               texRect, iconTint);
+        else
+            ren.drawTextureSubRounded(m_tex, centeredCoverSource(*m_tex, texRect),
+                                      texRect, rad, iconTint);
         drawIconOverlays(ren, texRect, rad);
     } else {
-        ren.drawTextureRounded(m_tex, texRect, rad - 3.f, iconTint);
+        if (squareQuad)
+            ren.drawTexture(m_tex, texRect, iconTint);
+        else
+            ren.drawTextureRounded(m_tex, texRect, rad - 3.f, iconTint);
         drawIconOverlays(ren, texRect, std::max(0.f, rad - 3.f));
     }
 }
