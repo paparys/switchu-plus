@@ -25,6 +25,8 @@ public:
     void setFont(nxui::Font* font) { m_font = font; }
     void setSmallFont(nxui::Font* font) { m_smallFont = font; }
     void setTheme(const nxui::Theme* theme) { m_theme = theme; }
+    // Logical canvas size (1280x720 landscape, 720x1280 Flip-Grip).
+    void setCanvasSize(float width, float height);
 
     void show(const std::string& currentPath);
     void hide();
@@ -41,6 +43,8 @@ protected:
     void onRender(nxui::Renderer& renderer) override;
 
 private:
+    float m_canvasW = 1280.f;
+    float m_canvasH = 720.f;
     struct Preview {
         std::vector<std::uint8_t> rgba;
         int width = 0;

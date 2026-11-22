@@ -892,7 +892,10 @@ nxui::Rect IconGrid::dynamicIconRect(int index, float* outScale,
     // Unfocused row sits in the lower half; a focused Poster rises to true
     // vertical centre so the title pill has equal air above/below.
     const float lineAvailH = std::max(0.f, m_rect.height - m_insetTop - m_insetBottom);
-    const float lineCenterY = m_rect.y + m_insetTop + lineAvailH * 0.66f;
+    // Hero layout pushes the row down to clear the logo band; with logos off
+    // the row centres instead.
+    const float lineCenterY = m_rect.y + m_insetTop
+        + lineAvailH * (m_lineVerticallyCentered ? 0.50f : 0.66f);
     const float offset = m_lineScrollOffset.value();
     // Carousel sizing is independent of grid density. Square icons stay square;
     // apps with a Poster and folders (when posters are enabled) use tall 2:3.
@@ -1725,8 +1728,9 @@ void IconGrid::renderDynamicLine(nxui::Renderer& ren) {
     // the full screen height so their tops (and rounded corners) are not sheared.
     nxui::Rect clip = m_rect;
     clip.y = 0.f;
-    const float layoutH = m_rect.height > m_rect.width + 0.5f ? 1280.f : 720.f;
-    clip.height = std::max(m_rect.bottom(), layoutH);
+    // The logical canvas is 720x1280 in Flip-Grip; using it (not the 1280x720
+    // framebuffer) keeps the clip over the whole tall row.
+    clip.height = std::max(m_rect.bottom(), ren.layoutHeight());
     ren.pushClipRect(clip);
 
     // The focused index is a linear scan over every icon. Reading it inside the
@@ -1754,6 +1758,8 @@ void IconGrid::renderDynamicLine(nxui::Renderer& ren) {
         && std::abs(m_lineRenderRect.height - m_rect.height) <= 0.0001f;
 
     if (!cacheValid) {
+    const float viewW = ren.layoutWidth();
+    const float viewH = ren.layoutHeight();
     candidates.clear();
     candidates.reserve(m_lineFrameScratch.size());
 
@@ -1769,8 +1775,8 @@ void IconGrid::renderDynamicLine(nxui::Renderer& ren) {
         // Alpha alone still admits far-away tiles when the fade is relaxed;
         // their rects are outside the screen, so they cannot leave a mark.
         constexpr float kCullMargin = 32.f;
-        if (tile.rect.right() < -kCullMargin || tile.rect.x > 1280.f + kCullMargin
-            || tile.rect.bottom() < -kCullMargin || tile.rect.y > 720.f + kCullMargin)
+        if (tile.rect.right() < -kCullMargin || tile.rect.x > viewW + kCullMargin
+            || tile.rect.bottom() < -kCullMargin || tile.rect.y > viewH + kCullMargin)
             continue;
         const float d = tile.rect.center().x - m_rect.center().x;
         candidates.push_back({i, tile.absD, d, tile.s, tile.a, tile.rect});
@@ -1880,7 +1886,7 @@ void IconGrid::renderLayoutMorph(nxui::Renderer& ren) {
 
     nxui::Rect clip = m_rect;
     clip.y = 0.f;
-    clip.height = std::max(m_rect.bottom(), 720.f);
+    clip.height = std::max(m_rect.bottom(), ren.layoutHeight());
     ren.pushClipRect(clip);
     for (const auto& c : candidates) {
         auto& icon = m_allIcons[c.index];
@@ -1894,8 +1900,9 @@ void IconGrid::renderLayoutMorph(nxui::Renderer& ren) {
         // The morph can start and end off-screen but cross it in between, so
         // cull on the blended frame rather than on either endpoint.
         constexpr float kCullMargin = 32.f;
-        if (blended.right() < -kCullMargin || blended.x > 1280.f + kCullMargin
-            || blended.bottom() < -kCullMargin || blended.y > 720.f + kCullMargin)
+        if (blended.right() < -kCullMargin || blended.x > ren.layoutWidth() + kCullMargin
+            || blended.bottom() < -kCullMargin
+            || blended.y > ren.layoutHeight() + kCullMargin)
             continue;
 
         const nxui::Rect savedRect = icon->rect();

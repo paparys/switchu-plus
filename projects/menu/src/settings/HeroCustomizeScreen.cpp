@@ -45,7 +45,6 @@ HeroCustomizeScreen::HeroCustomizeScreen(nxui::GpuDevice& gpu, nxui::Renderer& r
     setVisible(false);
     setFocusable(true);
     setFrameworkTouchEnabled(false);
-    setLiquidGlassEnabled(false);
     setBlurEnabled(false);
     setBaseColor({0.f, 0.f, 0.f, 0.f});
     setBorderColor({0.f, 0.f, 0.f, 0.f});

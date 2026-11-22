@@ -88,6 +88,11 @@ private:
         nxui::Texture hero;
         nxui::Texture logo;
         std::uint64_t titleId = 0;
+        // Logo source id; differs from titleId when a folder overrides one of
+        // the two images.
+        std::uint64_t logoTitleId = 0;
+        // Orientation this set was decoded for (true = tall portrait canvas).
+        bool portrait = false;
         // Canvas this set's hero was decoded at. A reduced one is upgraded to
         // the configured canvas once the selection stops moving.
         int canvasW = 0;
@@ -170,6 +175,7 @@ private:
     bool m_enabled = true;
     bool m_showHero = true;
     std::uint64_t m_requestedTitleId = 0;
+    std::uint64_t m_requestedLogoTitleId = 0;
     std::uint64_t m_requestGeneration = 0;
     std::uint64_t m_appliedGeneration = 0;
     float m_decodeDebounce = 0.f;
@@ -216,7 +222,6 @@ private:
     bool m_holdDisplayedHero = false;
     int m_heroW = 640;
     int m_heroH = 360;
-    int m_heroBlur = 0;
     nxui::AnimatedFloat m_fade{1.f};
     nxui::AnimatedFloat m_artworkOpacity{1.f};
     // One prefetched neighbour at 1280x720 (~3.5 MiB) instead of two at

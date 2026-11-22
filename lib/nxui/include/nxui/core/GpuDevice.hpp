@@ -241,6 +241,8 @@ private:
     dk::UniqueCmdBuf    m_cmdbuf[NUM_FB];
     dk::UniqueCmdBuf    m_uploadCmdbuf;
     dk::UniqueSwapchain m_swapchain;
+    // Present interval: 1 = every vsync, 2 = 30 Hz idle presents.
+    uint32_t m_swapInterval = 1;
 
     GpuPool m_fbPool;
     GpuPool m_cmdPool[NUM_FB];

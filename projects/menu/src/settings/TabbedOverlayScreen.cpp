@@ -368,7 +368,6 @@ protected:
         if (!m_selected || opacity() <= 0.01f)
             return;
 
-        nxui::Rect r = rect();
         float accentH = std::max(14.f, r.height * 0.34f);
         float accentY = r.y + (r.height - accentH) * 0.5f;
         float accentW = std::clamp(m_accentWidth, 2.f, std::max(2.f, r.width * 0.12f));
@@ -930,7 +929,7 @@ void TabbedOverlayScreen::onRender(nxui::Renderer& ren) {
         m_backdropCacheValid = true;
     }
     if (m_backdropCacheValid)
-        ren.drawOffscreen(2, {0.f, 0.f, 1280.f, 720.f});
+        ren.drawOffscreen(2, {0.f, 0.f, m_canvasW, m_canvasH});
 
     float opacity = visibilityProgress();
     nxui::Rect p = panelRect(scale());
@@ -1052,11 +1051,115 @@ void TabbedOverlayScreen::drawBackground(nxui::Renderer& ren, const nxui::Rect& 
     ren.drawRect(screen, scrim);
 }
 
+// Portrait: one row of square slots under the header plus the selected tab's
+// name in a pill. The page below takes the full panel width, so nothing is
+// squeezed into a 260 px column on a 720 px canvas.
+void TabbedOverlayScreen::drawTopTabRail(nxui::Renderer& ren, const nxui::Rect& panel,
+                                         float opacity) {
+    if (!m_font || !m_theme || !m_tabBar)
+        return;
+    const nxui::Rect tr = tabsRect(panel);
+    auto* tabPanel = static_cast<nxui::GlassBox*>(m_tabBar.get());
+    tabPanel->setRect(tr);
+    tabPanel->setOpacity(opacity);
+    tabPanel->setCornerRadius(chrome::kRadiusCard);
+    tabPanel->setBorderWidth(0.f);
+    tabPanel->setBaseColor(nxui::Color(0.f, 0.f, 0.f, 0.f));
+    tabPanel->setBorderColor(nxui::Color(0.f, 0.f, 0.f, 0.f));
+    tabPanel->setHighlightColor(nxui::Color(0.f, 0.f, 0.f, 0.f));
+    tabPanel->setPanelOpacity(1.f);
+
+    layoutTabChildren(tr);
+
+    const float reveal = std::clamp(m_tabReveal.value(), 0.f, 1.f);
+    const float rowOpacity = opacity * reveal;
+    const int slots = std::max(1, topRailSlotCount());
+    const int focusSlot = std::clamp(topRailFocusIndex(), 0, slots - 1);
+    auto& kids = m_tabBar->children();
+    const int count = std::min((int)kids.size(), slots);
+    int visibleRank = 0;
+    for (int i = 0; i < count; ++i) {
+        auto* tab = static_cast<SettingsTabWidget*>(kids[(size_t)i].get());
+        if (!tab)
+            continue;
+        const nxui::Rect slotRect = topRailSlotRect(i);
+        const bool onScreen = slotRect.right() >= tr.x - 4.f
+                           && slotRect.x <= tr.right() + 4.f;
+        tab->setVisible(onScreen);
+        if (!onScreen)
+            continue;
+        const float stagger = (float)std::min(visibleRank, 6) * 0.05f;
+        tab->setOpacity(opacity * std::clamp((reveal - stagger) / 0.55f, 0.f, 1.f));
+        ++visibleRank;
+        // Only the focused slot shows the keyboard ring; tapping a visible
+        // neighbour still activates it on release.
+        tab->sync(topRailSlotTitle(i), m_font, m_theme,
+                  i == focusSlot && m_focusArea != FocusArea::Content,
+                  m_focusArea == FocusArea::Tabs && i == focusSlot,
+                  m_uiTime, m_tabAccentW.value());
+    }
+
+    ren.pushClipRect(tr);
+    m_tabBar->render(ren);
+    ren.popClipRect();
+
+    if (count > 0 && focusSlot < count && m_focusArea == FocusArea::Tabs) {
+        nxui::Rect focusRect = kids[(size_t)focusSlot]->rect().expanded(2.f);
+        (void)tabFocusCursorRect(focusRect);
+        m_focusCursor.moveTo(focusRect, chrome::kRadiusRow, chrome::kDurFast);
+    }
+
+    // Hairline between the strip and the page.
+    ren.drawRoundedRect({ tr.x + 6.f, tr.bottom() + 8.f,
+                          std::max(0.f, tr.width - 12.f), 1.f },
+                        m_theme->panelBorder.withAlpha(chrome::kRailDivider * opacity), 0.5f);
+
+    if (useIconOnlyTopTabs() && opacity > 0.01f) {
+        const float titleH = selectedTabTitleHeight();
+        const std::string title = selectedOverlayTabTitle();
+        if (!title.empty()) {
+            const float scale = 0.88f;
+            const nxui::Vec2 ts = m_font->measure(title);
+            const float tw = ts.x * scale;
+            const float th = std::max(18.f, ts.y * scale);
+            constexpr float kPillPadX = 28.f;
+            constexpr float kPillH = 44.f;
+            const float pillW = std::clamp(tw + kPillPadX * 2.f, 120.f,
+                                           std::max(120.f, tr.width));
+            const float pillX = tr.x + (tr.width - pillW) * 0.5f;
+            const float pillY = tr.bottom() + std::max(6.f, (titleH - kPillH) * 0.42f);
+            const nxui::Rect pill = { pillX, pillY, pillW, kPillH };
+
+            ren.drawRoundedRect(pill, m_theme->panelBase.withAlpha(0.94f * opacity), 18.f);
+            ren.drawRoundedRectOutline(pill,
+                m_theme->cursorNormal.withAlpha(0.52f * opacity), 18.f, 1.2f);
+            ren.drawRoundedRectOutline(pill.shrunk(1.f),
+                m_theme->panelHighlight.withAlpha(0.22f * opacity), 17.f, 1.f);
+
+            constexpr float kUnderlineReserve = 7.f;
+            const float textBandH = std::max(th, pill.height - kUnderlineReserve);
+            const float tx = pill.x + (pill.width - tw) * 0.5f;
+            const float ty = pill.y + (textBandH - th) * 0.5f;
+            ren.drawText(title, { tx, ty }, m_font,
+                         m_theme->textPrimary.withAlpha(0.96f * opacity), scale);
+
+            const float underlineW = std::max(28.f, pillW * 0.42f);
+            ren.drawRoundedRect(
+                { pill.x + (pill.width - underlineW) * 0.5f, pill.bottom() - 6.f,
+                  underlineW, 3.f },
+                m_theme->cursorNormal.withAlpha(0.90f * opacity), 1.5f);
+        }
+    }
+}
+
 void TabbedOverlayScreen::drawTabs(nxui::Renderer& ren, const nxui::Rect& panel, float opacity) {
     if (!m_font || !m_theme || !m_tabBar) return;
+    if (useTopTabRail()) {
+        drawTopTabRail(ren, panel, opacity);
+        return;
+    }
     nxui::Rect tr = tabsRect(panel);
     auto* tabPanel = static_cast<nxui::GlassBox*>(m_tabBar.get());
-    const bool topRail = useTopTabRail();
 
     tabPanel->setRect(tr);
     tabPanel->setOpacity(opacity);
@@ -1074,6 +1177,10 @@ void TabbedOverlayScreen::drawTabs(nxui::Renderer& ren, const nxui::Rect& panel,
     float tabH = kTabRowHeight - kTabCardGap;
     float rowOpacity = opacity * reveal;
     float rowYOffset = (1.f - reveal) * 6.f;
+    float tabW = std::max(0.f, tr.width - kTabRailInset * 2.f);
+    // Whole-pixel offsets: a fractional row y re-rasterizes label text every
+    // frame, which reads as shimmer while the rail moves.
+    float tabY = tr.y + kTabRailInset - std::round(m_tabScrollY) - rowYOffset;
     struct BranchDraw {
         int index = -1;
         nxui::Rect rect;
@@ -1173,55 +1280,6 @@ void TabbedOverlayScreen::drawTabs(nxui::Renderer& ren, const nxui::Rect& panel,
         drawTabBranch(ren, branchDraw.index, branchDraw.rect, rowOpacity);
     ren.popClipRect();
 
-    if (topRail) {
-        // Icon-only Settings / Theme Shop: active tab name as a centered glass chip.
-        if (useIconOnlyTopTabs() && m_font && opacity > 0.01f) {
-            const float titleH = selectedTabTitleHeight();
-            const std::string title = selectedOverlayTabTitle();
-            if (title.empty()) {
-                // Still draw tabs above; only the pill is skipped.
-            } else {
-            const float scale = 0.88f;
-            const nxui::Vec2 ts = m_font->measure(title);
-            const float tw = ts.x * scale;
-            const float th = std::max(18.f, ts.y * scale);
-            constexpr float kPillPadX = 28.f;
-            constexpr float kPillH = 44.f;
-            const float pillW = std::clamp(tw + kPillPadX * 2.f, 120.f,
-                                           std::max(120.f, tr.width));
-            const float pillX = tr.x + (tr.width - pillW) * 0.5f;
-            const float pillY = tr.bottom() + std::max(6.f, (titleH - kPillH) * 0.42f);
-            const nxui::Rect pill = {pillX, pillY, pillW, kPillH};
-
-            ren.drawRoundedRect(pill,
-                                m_theme->panelBase.withAlpha(0.94f * opacity), 18.f);
-            ren.drawRoundedRectOutline(
-                pill,
-                m_theme->cursorNormal.withAlpha(0.52f * opacity),
-                18.f, 1.2f);
-            ren.drawRoundedRectOutline(
-                pill.shrunk(1.f),
-                m_theme->panelHighlight.withAlpha(0.22f * opacity),
-                17.f, 1.f);
-
-            // Same top-left drawText convention as nxui::Label (not baseline).
-            constexpr float kUnderlineReserve = 7.f;
-            const float textBandH = std::max(th, pill.height - kUnderlineReserve);
-            const float tx = pill.x + (pill.width - tw) * 0.5f;
-            const float ty = pill.y + (textBandH - th) * 0.5f;
-            ren.drawText(title, {tx, ty}, m_font,
-                         m_theme->textPrimary.withAlpha(0.96f * opacity), scale);
-
-            const float underlineW = std::max(28.f, pillW * 0.42f);
-            ren.drawRoundedRect(
-                {pill.x + (pill.width - underlineW) * 0.5f, pill.bottom() - 6.f,
-                 underlineW, 3.f},
-                m_theme->cursorNormal.withAlpha(0.90f * opacity), 1.5f);
-            }
-        }
-        return;
-    }
-
     const float totalHeight = tabRailContentHeight();
     const float maxScroll = std::max(0.f, totalHeight - tr.height);
     if (maxScroll > 0.f) {
@@ -1275,9 +1333,11 @@ void TabbedOverlayScreen::drawContent(nxui::Renderer& ren, const nxui::Rect& pan
     int focusedRawIdx = (m_focusArea == FocusArea::Content && focusableCount() > 0)
         ? rawIndexFromFocusable(m_contentIdx) : -1;
 
-    const float reveal = opacity * std::clamp(m_tabReveal.value(), 0.f, 1.f);
+    const     float reveal = opacity * std::clamp(m_tabReveal.value(), 0.f, 1.f);
 
-    float y = cr.y + ui::kSpace4 - m_scrollY;
+    // Whole-pixel row offsets: fractional positions re-rasterize every label
+    // each frame, which reads as shimmer while the list scrolls.
+    float y = cr.y + ui::kSpace4 - std::round(m_scrollY);
     float x = cr.x;
     int visibleRank = 0;
     int n = std::min((int)itemChildren.size(), (int)items.size());
@@ -1396,13 +1456,14 @@ void TabbedOverlayScreen::drawDropdown(nxui::Renderer& ren, const nxui::Rect& pa
 
     nxui::Rect cr = contentRect(panel);
 
-    float y = cr.y + ui::kSpace4 - m_scrollY;
+    float y = cr.y + ui::kSpace4 - std::round(m_scrollY);
     for (int i = 0; i < m_dropdownRawIdx; ++i)
         y += itemHeight(items[i], cr.width);
     float rowH = itemHeight(item, cr.width);
 
-    float ctrlX = cr.x + cr.width * 0.40f;
-    float ctrlW = cr.width * 0.60f;
+    const DropdownGeom geom = layoutDropdown(cr);
+    if (!geom.valid)
+        return;
 
     int total = (int)item.options.size();
     int visible = geom.visible;
@@ -1584,5 +1645,29 @@ void TabbedOverlayScreen::drawTrackChangedToast(nxui::Renderer& ren, const nxui:
         const float ty = firstY + lineH * static_cast<float>(line);
         ren.drawText(text, {tx, ty}, m_smallFont,
                      m_theme->textPrimary.withAlpha(t * opacity), kToastScale);
+    }
+}
+
+// Portrait strip placement lives here because SettingsTabWidget and the rail
+// card gap are file-local to this translation unit.
+void TabbedOverlayScreen::layoutTabChildren(const nxui::Rect& tr) {
+    if (!m_tabBar)
+        return;
+    if (!useTopTabRail()) {
+        // Vertical rail rows are positioned by rebuildTabBar(); nothing to do.
+        (void)tr;
+        return;
+    }
+    const bool iconOnly = useIconOnlyTopTabs();
+    auto& kids = m_tabBar->children();
+    const int count = std::min((int)kids.size(), std::max(1, topRailSlotCount()));
+    for (int i = 0; i < count; ++i) {
+        auto* tab = static_cast<SettingsTabWidget*>(kids[(size_t)i].get());
+        if (!tab)
+            continue;
+        tab->setTopRail(true);
+        tab->setIconOnly(iconOnly);
+        tab->setGlyph(topRailSlotGlyph(i));
+        tab->setRect(topRailSlotRect(i));
     }
 }

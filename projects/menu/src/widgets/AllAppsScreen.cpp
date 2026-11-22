@@ -117,11 +117,34 @@ void AllAppsScreen::applyIconTheme(GlossyIcon& icon) {
 }
 
 void AllAppsScreen::setGridShape(int columns, int rows) {
-    columns = std::clamp(columns, 3, 8);
-    rows = std::clamp(rows, 2, 5);
-    if (columns == m_cols && rows == m_rows)
+    m_configCols = std::clamp(columns, 3, 8);
+    m_configRows = std::clamp(rows, 2, 5);
+    applyGridShape();
+}
+
+void AllAppsScreen::setCanvasSize(float width, float height) {
+    const float w = width > 1.f ? width : kScreenW;
+    const float h = height > 1.f ? height : kScreenH;
+    if (std::abs(w - m_canvasW) < 0.5f && std::abs(h - m_canvasH) < 0.5f)
         return;
-    m_cols = columns;
+    m_canvasW = w;
+    m_canvasH = h;
+    setRect({0.f, 0.f, w, h});
+    applyGridShape();
+}
+
+void AllAppsScreen::applyGridShape() {
+    // The saved shape is tuned to 1280x720. A 720-wide portrait canvas needs
+    // fewer, larger columns and a taller wall, so derive the live grid here
+    // and keep the configured shape for landscape.
+    const bool portrait = m_canvasH > m_canvasW + 0.5f;
+    const int cols = portrait ? std::clamp(std::min(m_configCols, 4), 3, 4)
+                              : m_configCols;
+    const int rows = portrait ? std::clamp(m_configRows + 2, 2, 7)
+                              : m_configRows;
+    if (cols == m_cols && rows == m_rows)
+        return;
+    m_cols = cols;
     m_rows = rows;
     m_pageTextKey = -1;
     if (m_active) {
@@ -156,7 +179,7 @@ GlossyIcon* AllAppsScreen::focusedIcon() const {
 }
 
 nxui::Rect AllAppsScreen::gridArea() const {
-    const shell::PageFrame frame = shell::pageFrame();
+    const shell::PageFrame frame = shell::pageFrame(m_canvasW, m_canvasH);
     return {frame.content.x, frame.content.y,
             frame.content.width, frame.content.height};
 }
@@ -752,10 +775,10 @@ void AllAppsScreen::drawSortMenu(nxui::Renderer& ren, float alpha) {
     constexpr float headerH = 52.f;
     constexpr float pad = 12.f;
     const float panelH = headerH + rowH * 4.f + pad;
-    const nxui::Rect panel{kScreenW - kSidePad - panelW,
-                           kScreenH - kFooterH - kMetaH - panelH - 10.f,
+    const nxui::Rect panel{m_canvasW - kSidePad - panelW,
+                           m_canvasH - kFooterH - kMetaH - panelH - 10.f,
                            panelW, panelH};
-    ren.drawRect({0.f, 0.f, kScreenW, kScreenH},
+    ren.drawRect({0.f, 0.f, m_canvasW, m_canvasH},
                  nxui::Color{0.f, 0.f, 0.f, chrome::kScrimPage * alpha});
     ren.drawRoundedRect(panel.expanded(8.f),
                         nxui::Color{0.f, 0.f, 0.f, 0.10f * alpha},
@@ -830,7 +853,7 @@ void AllAppsScreen::drawBackgroundChrome(nxui::Renderer& ren, float alpha) {
     const nxui::Color backdrop = (m_theme
         ? m_theme->background
         : nxui::Color{0.04f, 0.05f, 0.08f, 1.f}).withAlpha(alpha);
-    ren.drawRect({0.f, 0.f, kScreenW, kScreenH}, backdrop);
+    ren.drawRect({0.f, 0.f, m_canvasW, m_canvasH}, backdrop);
 
     const nxui::Color accent = m_theme
         ? m_theme->backgroundAccent
@@ -838,7 +861,7 @@ void AllAppsScreen::drawBackgroundChrome(nxui::Renderer& ren, float alpha) {
     // Depth: a faint lift behind the wall and a soft floor under it. Both are
     // painted before the tiles, so they never tint the artwork.
     const nxui::Rect wall{kSidePad - 14.f, kHeaderH - 10.f,
-                          kScreenW - (kSidePad - 14.f) * 2.f,
+                          m_canvasW - (kSidePad - 14.f) * 2.f,
                           gridArea().height + 26.f};
     ren.drawRoundedRect(wall, nxui::Color(1.f, 1.f, 1.f, 0.024f * alpha),
                         chrome::kRadiusPanel + 8.f);
@@ -847,12 +870,12 @@ void AllAppsScreen::drawBackgroundChrome(nxui::Renderer& ren, float alpha) {
         (m_theme ? m_theme->panelBorder : nxui::Color(1.f, 1.f, 1.f, 0.2f))
             .withAlpha(0.06f * alpha),
         chrome::kRadiusPanel + 8.f, 1.f);
-    ren.drawGradientRect({0.f, 0.f, kScreenW, 170.f},
+    ren.drawGradientRect({0.f, 0.f, m_canvasW, 170.f},
                          nxui::Color(0.f, 0.f, 0.f, 0.26f * alpha),
                          nxui::Color(0.f, 0.f, 0.f, 0.f));
     // A very light brand wash keeps the header from reading as a flat black
     // band without competing with the artwork below it.
-    ren.drawGradientRect({0.f, 0.f, kScreenW, 190.f},
+    ren.drawGradientRect({0.f, 0.f, m_canvasW, 190.f},
                          accent.withAlpha(0.035f * alpha),
                          accent.withAlpha(0.f));
     ren.drawGradientRect({kSidePad, gridArea().y, gridArea().width,
@@ -864,7 +887,7 @@ void AllAppsScreen::drawBackgroundChrome(nxui::Renderer& ren, float alpha) {
                           gridArea().width, gridArea().height * 0.26f},
                          nxui::Color(0.f, 0.f, 0.f, 0.f),
                          nxui::Color(0.f, 0.f, 0.f, 0.12f * alpha));
-    ren.drawGradientRect({0.f, kScreenH - kFooterH - 10.f, kScreenW,
+    ren.drawGradientRect({0.f, m_canvasH - kFooterH - 10.f, m_canvasW,
                           kFooterH + 10.f},
                          nxui::Color(0.f, 0.f, 0.f, 0.f),
                          nxui::Color(0.f, 0.f, 0.f, 0.22f * alpha));
@@ -912,7 +935,7 @@ void AllAppsScreen::drawForegroundChrome(nxui::Renderer& ren, float alpha) {
         constexpr float kChipScale = chrome::kTypeSection;
         const nxui::Vec2 chipSize = m_smallFont->measure(chip);
         const float chipW = chipSize.x * kChipScale + 42.f;
-        const nxui::Rect chipRect{kScreenW - kSidePad - chipW, 22.f, chipW, 28.f};
+        const nxui::Rect chipRect{m_canvasW - kSidePad - chipW, 22.f, chipW, 28.f};
         ren.drawRoundedRect(chipRect, accent.withAlpha(0.12f * alpha),
                             chrome::kRadiusRow);
         ren.drawRoundedRectOutline(chipRect, accent.withAlpha(0.28f * alpha),
@@ -931,7 +954,7 @@ void AllAppsScreen::drawForegroundChrome(nxui::Renderer& ren, float alpha) {
 
     // Header rule and a short accent lead-in make the wall read as a deliberate
     // layer instead of tiles floating on the global background.
-    shell::drawHeaderRule(ren, shell::pageFrame().header,
+    shell::drawHeaderRule(ren, shell::pageFrame(m_canvasW, m_canvasH).header,
                           secondary, accent, alpha);
 
     if (!m_smallFont)
@@ -939,8 +962,8 @@ void AllAppsScreen::drawForegroundChrome(nxui::Renderer& ren, float alpha) {
 
     drawMetadata(ren, alpha);
 
-    const float footerY = kScreenH - kFooterH + 12.f;
-    ren.drawRect({kSidePad, footerY - 8.f, kScreenW - 2.f * kSidePad, 1.f},
+    const float footerY = m_canvasH - kFooterH + 12.f;
+    ren.drawRect({kSidePad, footerY - 8.f, m_canvasW - 2.f * kSidePad, 1.f},
                  secondary.withAlpha(0.06f * alpha));
     std::vector<chrome::Hint> hints;
     if (m_menuOpen) {
@@ -956,14 +979,14 @@ void AllAppsScreen::drawForegroundChrome(nxui::Renderer& ren, float alpha) {
         };
     }
     chrome::drawHints(ren, m_smallFont, hints, kSidePad, footerY, secondary,
-                      alpha, kScreenW - kSidePad * 2.f - 120.f);
+                      alpha, m_canvasW - kSidePad * 2.f - 120.f);
 
     const int pages = pageCount();
     if (pages > 1 && pages <= 8) {
         constexpr float slotW = 10.f;
         constexpr float gap = 8.f;
         const float total = pages * slotW + (pages - 1) * gap;
-        float dotX = (kScreenW - total) * 0.5f;
+        float dotX = (m_canvasW - total) * 0.5f;
         const float dotY = footerY + 10.f;
         for (int i = 0; i < pages; ++i) {
             const bool active = i == m_page;
@@ -985,7 +1008,7 @@ void AllAppsScreen::drawForegroundChrome(nxui::Renderer& ren, float alpha) {
     }
     constexpr float kPageScale = chrome::kTypeSection;
     const float pageW = m_smallFont->measure(m_pageText).x * kPageScale;
-    ren.drawText(m_pageText, {kScreenW - kSidePad - pageW, footerY + 4.f},
+    ren.drawText(m_pageText, {m_canvasW - kSidePad - pageW, footerY + 4.f},
                  m_smallFont, secondary, kPageScale);
 }
 
@@ -1002,9 +1025,9 @@ void AllAppsScreen::drawMetadata(nxui::Renderer& ren, float alpha) {
         : nxui::Color{0.8f, 0.82f, 0.9f, 0.82f * alpha};
     const nxui::Color accent = m_theme
         ? m_theme->cursorNormal.withAlpha(alpha) : nxui::Color::white().withAlpha(alpha);
-    const float metaY = kScreenH - kFooterH - kMetaH - 2.f;
+    const float metaY = m_canvasH - kFooterH - kMetaH - 2.f;
     const nxui::Rect metaPanel{kSidePad, gridArea().bottom() + 7.f,
-                               kScreenW - kSidePad * 2.f, kMetaH + 6.f};
+                               m_canvasW - kSidePad * 2.f, kMetaH + 6.f};
     ren.drawRoundedRect(metaPanel,
                         (m_theme ? m_theme->panelBase
                                  : nxui::Color{0.07f, 0.09f, 0.13f, 1.f})
@@ -1026,7 +1049,7 @@ void AllAppsScreen::drawMetadata(nxui::Renderer& ren, float alpha) {
     constexpr float kPlayScale = chrome::kTypeSection;
     const nxui::Vec2 playSize = m_smallFont->measure(played);
     const float playW = playSize.x * kPlayScale;
-    const float right = kScreenW - kSidePad - 14.f;
+    const float right = m_canvasW - kSidePad - 14.f;
     ren.drawText(played,
                  {right - playW,
                   metaY + (kMetaH - playSize.y * kPlayScale) * 0.5f},

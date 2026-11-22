@@ -54,6 +54,9 @@ public:
 
     void setApps(std::vector<AppItem> apps);
     void setGridShape(int columns, int rows);
+    // Logical canvas size (1280x720 landscape, 720x1280 Flip-Grip). The live
+    // grid shape is derived from it so the wall fits the rotated canvas.
+    void setCanvasSize(float width, float height);
     // Called on a worker thread to fetch a title's compressed icon. The host
     // supplies this so the grid can fall back past the SD control cache.
     using IconDataLoader = std::function<std::vector<std::uint8_t>(std::uint64_t)>;
@@ -98,6 +101,7 @@ public:
 private:
     int perPage() const;
     int pageCount() const;
+    void applyGridShape();
     void rebuildIcons();
     void buildPage();
     // Icons decode on worker threads; the render thread uploads a small budget
@@ -155,6 +159,11 @@ private:
     nxui::GpuDevice* m_gpu = nullptr;
     nxui::Renderer* m_ren = nullptr;
 
+    float m_canvasW = 1280.f;
+    float m_canvasH = 720.f;
+    // Shape chosen in Settings; the live m_cols/m_rows follow the canvas.
+    int m_configCols = 6;
+    int m_configRows = 3;
     int m_cols = 6;
     int m_rows = 3;
     int m_index = 0;

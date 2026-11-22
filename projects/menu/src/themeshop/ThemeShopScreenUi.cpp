@@ -3221,7 +3221,10 @@ void ThemeShopScreen::drawOverlayFooter(nxui::Renderer& ren, const nxui::Rect& p
 
 void ThemeShopScreen::drawCustomContent(nxui::Renderer& ren, const nxui::Rect&, const nxui::Rect& content, float opacity) {
     auto& i18n = nxui::I18n::instance();
-    GridLayout layout = makeGridLayout(content, showsCatalogRefresh());
+    const bool showClear = !m_searchQuery.empty();
+    GridLayout layout = makeGridLayout(content, showsCatalogRefresh(), showClear,
+                                       shelfGridCols(), shelfVisibleRows(),
+                                       useTopTabRail());
     float slideT = std::clamp(m_contentSlideAnim.value(), 0.f, 1.f);
     float slideOffset = (1.f - slideT) * 24.f * (float)m_tabSwitchDir;
     float contentOpacity = opacity * slideT;
@@ -3289,6 +3292,18 @@ void ThemeShopScreen::drawCustomContent(nxui::Renderer& ren, const nxui::Rect&, 
                              clearSelected ? 1.f : 0.72f,
                              0.90f);
     }
+    std::string counterText;
+    if (count > 0) {
+        const int selected = std::max(0, currentSelectedIndex()) + 1;
+        counterText = std::to_string(selected) + " / " + std::to_string(count);
+    } else if ((isCommunityTab() || isIconsShopMode())
+               && m_searchQuery.empty()
+               && !m_communityTransferState.hasFailed()
+               && (m_communityTransferState.isRunning() || m_communityRevision == 0)) {
+        counterText = i18n.tr("themeshop.community.counter_loading", "Loading");
+    } else {
+        counterText = "0 / 0";
+    }
     nxui::Vec2 countSize = measureTextCached(m_font, counterText);
     float countRight = layout.searchButton.x - 18.f;
     if (hasRefresh && layout.refreshButton.width > 0.f)
@@ -3351,6 +3366,9 @@ void ThemeShopScreen::drawCustomContent(nxui::Renderer& ren, const nxui::Rect&, 
     }
 
     if (hasRefresh) {
+        std::string refreshLabel = m_communityTransferState.isRunning()
+            ? i18n.tr("themeshop.community.refreshing", "Refreshing")
+            : i18n.tr("themeshop.community.refresh", "Refresh");
         bool refreshSelected = !m_detailOpen && m_focusArea == FocusArea::Content && m_contentFocusArea == ContentFocusArea::Header
             && m_headerButtonIndex == refreshHeaderIndex;
         drawActionButtonChip(ren,

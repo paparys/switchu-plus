@@ -127,6 +127,16 @@ public:
         m_lineFrameValid = false;
     }
     bool linePosterAspect() const { return m_linePosterAspect; }
+    // Single-row vertical placement: true centres the row, false leaves it in
+    // the lower half (Hero layout, where a logo band sits above the tiles).
+    void setLineVerticallyCentered(bool centered) {
+        if (m_lineVerticallyCentered == centered) return;
+        m_lineVerticallyCentered = centered;
+        m_lineLayoutCacheCount = -1;
+        m_lineRenderValid = false;
+        m_lineFrameValid = false;
+    }
+    bool lineVerticallyCentered() const { return m_lineVerticallyCentered; }
     void invalidateLineLayout() {
         m_lineLayoutCacheCount = -1;
         m_lineRenderValid = false;
@@ -369,6 +379,7 @@ private:
     nxui::Widget* m_lineUpTarget = nullptr;
     nxui::Widget* m_lineDownTarget = nullptr;
     bool m_linePosterAspect = false;
+    bool m_lineVerticallyCentered = false;
     float m_gridNudgeX = 0.f;
     float m_lineNudgeY = 0.f;
     float m_lineNudgeX = 0.f;

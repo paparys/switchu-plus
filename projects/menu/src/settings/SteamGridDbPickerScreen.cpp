@@ -548,7 +548,12 @@ int SteamGridDbPickerScreen::artworkCount() const {
 void SteamGridDbPickerScreen::onRender(nxui::Renderer& renderer) {
     if (!m_active || !m_theme) return;
     renderer.drawRect(rect(), nxui::Color(0.f, 0.f, 0.f, 0.62f));
-    const nxui::Rect panel{70.f, 38.f, 1140.f, 644.f};
+    // Landscape keeps the stock sheet; portrait uses the tall canvas so the
+    // grid and its controls never spill past the panel.
+    const nxui::Rect panel = isPortraitCanvas()
+        ? nxui::Rect{ 20.f, 40.f, std::max(200.f, m_canvasW - 40.f),
+                      std::max(200.f, m_canvasH - 80.f) }
+        : nxui::Rect{ 70.f, 38.f, 1140.f, 644.f };
     switchu::ui::chrome::drawPanelShadow(renderer, panel,
                                          switchu::ui::chrome::kRadiusPanel, 1.f);
     renderer.drawRoundedRect(panel,
@@ -560,6 +565,10 @@ void SteamGridDbPickerScreen::onRender(nxui::Renderer& renderer) {
 
     nxui::Font* titleFont = m_font ? m_font : m_smallFont;
     nxui::Font* bodyFont = m_smallFont ? m_smallFont : m_font;
+    const float textX = panel.x + 32.f;
+    const float titleY = panel.y + 24.f;
+    const float gridTop = contentTop();
+    const float footY = footerY();
     if (titleFont) {
         renderer.drawText("SteamGridDB - " + kindLabel(), {textX, titleY}, titleFont,
                           m_theme->textPrimary, isPortraitCanvas() ? 0.92f : 1.f);

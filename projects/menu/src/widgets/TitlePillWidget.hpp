@@ -22,8 +22,14 @@ public:
     void setSuppressed(bool s);
     bool suppressed() const { return m_suppressed; }
 
-    void setText(const std::string& text, float screenWidth = 1280.f);
-    void hideAnimated(float screenWidth = 1280.f);
+    // Logical canvas the pill centres on (720 portrait / 1280 landscape).
+    void setCanvasWidth(float width) { m_canvasWidth = width > 0.f ? width : 1280.f; }
+    float canvasWidth() const { return m_canvasWidth; }
+    // Re-fit the current title after the canvas width changes (orientation flip).
+    void relayoutForCanvas();
+
+    void setText(const std::string& text, float screenWidth = -1.f);
+    void hideAnimated(float screenWidth = -1.f);
     // Style lab controls. All three re-fit the current title immediately.
     void setTextScale(int pct);
     void setCornerStyle(int style);
@@ -44,6 +50,7 @@ private:
     nxui::Color       m_accentColor {1.f, 1.f, 1.f, 1.f};
     float             m_nudgeX = 0.f;
     float             m_screenWidth = 1280.f;
+    float             m_canvasWidth = 1280.f;
     nxui::AnimatedFloat m_animX{0.f};
     nxui::AnimatedFloat m_animW{0.f};
     nxui::AnimatedFloat m_textReveal{1.f};

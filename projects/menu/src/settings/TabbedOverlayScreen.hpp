@@ -325,6 +325,12 @@ protected:
         return topRailSlotTitle(topRailFocusIndex());
     }
     virtual void activateTopRailSlot(int slot);
+    // Portrait strip geometry: one row of square slots, scrolled horizontally
+    // through m_tabScrollY when the row is wider than the panel.
+    nxui::Rect topRailSlotRect(int slot) const;
+    int topRailSlotAt(float x, float y) const;
+    float topRailTotalWidth() const;
+    void drawTopTabRail(nxui::Renderer& ren, const nxui::Rect& panel, float opacity);
     float tabRailContentHeight() const;
     float tabGroupExtra(int tabIndex) const;
     void drawTabGroupHeader(nxui::Renderer&, const nxui::Rect&, int iconKind,
@@ -415,6 +421,8 @@ protected:
     static constexpr float kRowHeight     = 56.f;
     static constexpr float kSectionHeight = 44.f;
     static constexpr float kTabRowHeight  = 52.f;
+    // Inset around the tab rows inside the rail / portrait strip.
+    static constexpr float kTabRailInset  = 14.f;
     static constexpr float kTabGroupHeight = 32.f;
     static constexpr float kPanelRadius   = switchu::ui::chrome::kRadiusPanel;
     static constexpr float kInnerPad      = 30.f;

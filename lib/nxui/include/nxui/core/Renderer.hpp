@@ -320,9 +320,9 @@ private:
     int   m_panelGrainPct = 0;
     int   m_panelShadowPct = 0;
 
-    DisplayOrientation m_layoutOrientation = DisplayOrientation::Landscape0;
-    float m_layoutW = 0.f;
-    float m_layoutH = 0.f;
+    // Portrait/rotated projection: layoutToFramebuffer() maps a logical rect
+    // into the framebuffer; layoutClipToFramebuffer() is the axis-aligned
+    // bounding box used for scissor rects.
     Rect layoutClipToFramebuffer(const Rect& logical) const;
 
     static inline std::string s_shaderBasePath = "romfs:/shaders/";

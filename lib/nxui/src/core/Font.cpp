@@ -70,12 +70,28 @@ TTF_Font* openMemoryFace(const void* data, std::size_t size, int ptSize) {
 
 Font::~Font() {
     clearAtlases();
+    clearFallbacks();
     for (auto& entry : m_sizeFonts) {
         if (entry.second && entry.second != m_font)
             TTF_CloseFont(entry.second);
     }
     m_sizeFonts.clear();
     if (m_font) TTF_CloseFont(m_font);
+}
+
+void Font::clearFallbacks() {
+    for (TTF_Font* face : m_fallbacks) {
+        if (face)
+            TTF_CloseFont(face);
+    }
+    m_fallbacks.clear();
+}
+
+void Font::closePrimary() {
+    if (m_font) {
+        TTF_CloseFont(m_font);
+        m_font = nullptr;
+    }
 }
 
 bool Font::load(GpuDevice& gpu, Renderer& ren,

@@ -6,6 +6,7 @@
 #include "bluetooth/BluetoothManager.hpp"
 #include "smi_commands.hpp"
 #include "services/ClockService.hpp"
+#include "services/SystemTime.hpp"
 #include "themeshop/ThemeHttp.hpp"
 #include "ui/ChromeTokens.hpp"
 #include "ui/ScreenShell.hpp"
@@ -375,10 +376,10 @@ SettingsScreen::Tab SettingsScreen::makeLoadingTab(int tabIndex) const {
     if (tabIndex >= 0 && tabIndex < static_cast<int>(m_tabs.size())) {
         tab.name = m_tabs[static_cast<std::size_t>(tabIndex)].name;
         tab.key = m_tabs[static_cast<std::size_t>(tabIndex)].key;
-    } else
+    } else {
         tab.name = nxui::I18n::instance().tr("common.loading", "Loading");
-        tab.glyph = settingsGlyphForIndex(tabIndex);
     }
+    tab.glyph = settingsGlyphForIndex(tabIndex);
 
     SettingItem item;
     item.label = nxui::I18n::instance().tr("common.loading", "Loading...");

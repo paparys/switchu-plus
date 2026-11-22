@@ -22,6 +22,9 @@ constexpr float kSidebarMarginX = 14.f;
 constexpr float kDynamicStripButtonSize = 56.f;
 constexpr float kDynamicStripGap = 10.f;
 constexpr float kDynamicStripY = 17.f;
+// Flip-Grip keeps the single row under the top HUD (90 px) instead of merging
+// it with the capsules; HomeLayoutMetrics reserves the same band for the grid.
+constexpr float kPortraitStripY = 98.f;
 // The top strip sits a touch lower so the glyphs read centred against the
 // profile / clock capsules instead of hugging the screen edge.
 constexpr float kDynamicStripDownBias = 4.f;
@@ -74,12 +77,12 @@ void SidebarManager::build(nxui::GpuDevice& gpu, nxui::Renderer& ren,
     const float btnSize = kSidebarButtonSize * m_buttonScale;
     const float gap = kSidebarColumnGap * m_buttonScale;
     const float leftX = kSidebarMarginX;
-    const float rightX = 1280.f - kSidebarMarginX - btnSize;
+    const float rightX = m_canvasW - kSidebarMarginX - btnSize;
     // Both stacks use the same three-applet rhythm, centred vertically.
     const float leftTotalH = 4.f * btnSize + 3.f * gap;
     const float rightTotalH = 3.f * btnSize + 2.f * gap;
-    const float leftStartY = 360.f - leftTotalH * 0.5f;
-    const float rightStartY = 360.f - rightTotalH * 0.5f;
+    const float leftStartY = m_canvasH * 0.5f - leftTotalH * 0.5f;
+    const float rightStartY = m_canvasH * 0.5f - rightTotalH * 0.5f;
 
     if (!m_stripPlateWidget) {
         m_stripPlateWidget = std::make_shared<nxui::GlassPanel>();
@@ -289,7 +292,7 @@ void SidebarManager::setDynamicLineLayout(bool enabled, bool animate) {
     // Grid and strip need opposite button chrome (pills vs. bare glyphs).
     applyChromeToButtons();
     // Boot snaps to the configured layout; later flips glide into place.
-    const bool animate = m_layoutArranged;
+    const bool doAnimate = animate && m_layoutArranged;
     m_layoutArranged = true;
     const auto place = [&](AppletButton* button, const nxui::Rect& target, int order) {
         if (!doAnimate) {
@@ -308,6 +311,89 @@ void SidebarManager::setDynamicLineLayout(bool enabled, bool animate) {
     // (avoids colliding with clock / orientation / battery).
     const bool portrait = m_canvasH > m_canvasW + 0.5f;
     if (enabled) {
+        if (portrait) {
+            // A 720-wide canvas has no room for the landscape cluster anchors
+            // (190 / 902): the right group landed off the panel and the left
+            // group ran through the clock. One centred row under the HUD fits
+            // every applet and lets the plate span the whole strip.
+            // Keep the row inside the 56 px band HomeLayoutMetrics reserves for
+            // it: a larger shortcut scale would otherwise run into the first
+            // tile row of the portrait grid.
+            const float portraitScale = std::min(1.f, m_buttonScale);
+            float stripSize = kDynamicStripButtonSize * portraitScale;
+            float stripGap  = kDynamicStripGap * portraitScale;
+            const float stripMargin = 16.f;
+            const float stripY = kPortraitStripY;
+
+            std::vector<AppletButton*> pins;
+            for (int slot = 0; slot < kPinnedSlotCount; ++slot) {
+                if (slot >= static_cast<int>(m_pinButtons.size()))
+                    break;
+                auto& btn = m_pinButtons[static_cast<std::size_t>(slot)];
+                if (btn && btn->isVisible())
+                    pins.push_back(btn.get());
+            }
+            m_visiblePins = static_cast<int>(pins.size());
+
+            const float slotCount = (m_searchBar ? 1.f : 0.f)
+                + static_cast<float>(ordered.size())
+                + static_cast<float>(pins.size());
+            if (slotCount <= 0.f) {
+                syncStripPlateGeometry();
+                return;
+            }
+            const float available = std::max(1.f, m_canvasW - stripMargin * 2.f);
+            const auto rowSpan = [&]() {
+                return slotCount * stripSize + (slotCount - 1.f) * stripGap;
+            };
+            float span = rowSpan();
+            if (span > available) {
+                // Tighten the gap first, then the buttons, so a couple of pinned
+                // sockets can never push the row past the screen edge.
+                stripGap = std::max(4.f, stripGap
+                    - (span - available) / std::max(1.f, slotCount - 1.f));
+                span = rowSpan();
+            }
+            if (span > available) {
+                stripSize = std::max(30.f,
+                    (available - (slotCount - 1.f) * stripGap) / slotCount);
+                span = rowSpan();
+            }
+            float x = (m_canvasW - span) * 0.5f + m_stripNudgeX;
+            x = std::clamp(x, 8.f, std::max(8.f, m_canvasW - 8.f - span));
+
+            std::vector<nxui::Widget*> chain;
+            chain.reserve(static_cast<std::size_t>(slotCount));
+            if (m_searchBar) {
+                m_searchBar->setRect({x, stripY, stripSize, stripSize});
+                m_searchBar->setVisible(true);
+                chain.push_back(m_searchBar.get());
+                x += stripSize + stripGap;
+            }
+            int order = 0;
+            for (auto* button : ordered) {
+                place(button, {x, stripY, stripSize, stripSize}, order++);
+                chain.push_back(button);
+                x += stripSize + stripGap;
+            }
+            for (auto* button : pins) {
+                place(button, {x, stripY, stripSize, stripSize}, order++);
+                chain.push_back(button);
+                x += stripSize + stripGap;
+            }
+            for (std::size_t i = 0; i < chain.size(); ++i) {
+                nxui::Widget* left = (i == 0)
+                    ? (m_hudLeftTarget ? m_hudLeftTarget : chain[i])
+                    : chain[i - 1];
+                nxui::Widget* right = (i + 1 == chain.size())
+                    ? (m_hudRightTarget ? m_hudRightTarget : chain[i])
+                    : chain[i + 1];
+                chain[i]->setCustomNavigation(nxui::FocusDirection::LEFT, left);
+                chain[i]->setCustomNavigation(nxui::FocusDirection::RIGHT, right);
+            }
+            syncStripPlateGeometry();
+            return;
+        }
         const float stripSize = kDynamicStripButtonSize * m_buttonScale;
         const float stripGap  = kDynamicStripGap * m_buttonScale;
         // Clamped inside the frame so a large nudge cannot push the row off
@@ -315,8 +401,8 @@ void SidebarManager::setDynamicLineLayout(bool enabled, bool animate) {
         float stripY = std::clamp(
             (m_stripEdge == 0)
                 ? kDynamicStripY + kDynamicStripDownBias + m_stripNudgeY
-                : 720.f - stripSize - kDynamicStripY + m_stripNudgeY,
-            4.f, 716.f - stripSize);
+                : m_canvasH - stripSize - kDynamicStripY + m_stripNudgeY,
+            4.f, m_canvasH - 4.f - stripSize);
         // Merged with the capsules, the row lives inside that band: a nudge
         // slides the shortcuts within the container instead of growing it.
         if (m_anchorValid) {
@@ -374,14 +460,14 @@ void SidebarManager::setDynamicLineLayout(bool enabled, bool animate) {
             const float leftInset = std::max(
                 leftGroupX, m_anchorProfile.right() + kColumnClearGap);
             const float rightInset = std::max(
-                1280.f - (rightGroupX + rightGroupSpan),
-                1280.f - (m_anchorBattery.x - kColumnClearGap));
+                m_canvasW - (rightGroupX + rightGroupSpan),
+                m_canvasW - (m_anchorBattery.x - kColumnClearGap));
             const float inset = std::max(leftInset, rightInset);
             leftGroupX = inset;
-            rightGroupX = 1280.f - inset - rightGroupSpan;
+            rightGroupX = m_canvasW - inset - rightGroupSpan;
         }
-        leftGroupX = std::clamp(leftGroupX, 8.f, 1272.f - leftGroupSpan);
-        rightGroupX = std::clamp(rightGroupX, 8.f, 1272.f - rightGroupSpan);
+        leftGroupX = std::clamp(leftGroupX, 8.f, m_canvasW - 8.f - leftGroupSpan);
+        rightGroupX = std::clamp(rightGroupX, 8.f, m_canvasW - 8.f - rightGroupSpan);
 
         // Adding a pin must move that side's applets out of the way instead
         // of growing the pin row into the clock. Start with the normal gap and
@@ -602,10 +688,12 @@ void SidebarManager::setDynamicLineLayout(bool enabled, bool animate) {
     // Both sides share one button size so the rows read as a pair. Only when
     // the longest row cannot fit between the HUD and the bottom edge do the
     // gap and then the icons tighten; the row stays fully on-screen.
-    constexpr float kSideRowTop = 96.f;
-    constexpr float kSideRowBottom = 712.f;
+    // Portrait is 1280 tall: the columns may use everything between the HUD
+    // and the bottom edge instead of the landscape 96..712 band.
+    const float sideRowTop = portrait ? 112.f : 96.f;
+    const float sideRowBottom = portrait ? m_canvasH - 40.f : 712.f;
     constexpr float kSideRowMinGap = 4.f;
-    const float sideRowAvailH = std::max(1.f, kSideRowBottom - kSideRowTop);
+    const float sideRowAvailH = std::max(1.f, sideRowBottom - sideRowTop);
     const std::size_t longestRow = std::max(leftRow.size(), rightRow.size());
     float sideSize = colSize;
     float sideGap = colGap;
@@ -629,23 +717,28 @@ void SidebarManager::setDynamicLineLayout(bool enabled, bool animate) {
     }
     const auto rowStartY = [&](std::size_t count) {
         const float totalH = rowHeight(count);
-        return std::clamp(360.f - totalH * 0.5f,
-                          kSideRowTop,
-                          std::max(kSideRowTop, kSideRowBottom - totalH));
+        return std::clamp(m_canvasH * 0.5f - totalH * 0.5f,
+                          sideRowTop,
+                          std::max(sideRowTop, sideRowBottom - totalH));
     };
 
-    const float rightX = 1280.f - kSidebarMarginX - sideSize;
+    // The right edge comes from the live canvas, not a landscape constant: on a
+    // 720-wide portrait canvas 1272 put the whole right column off-panel.
+    const float rightX = m_canvasW - kSidebarMarginX - sideSize;
+    const float frameRight = m_canvasW - 8.f;
     const float leftShift = std::clamp(m_stripNudgeX,
-        8.f - kSidebarMarginX, 1272.f - sideSize - kSidebarMarginX);
+        8.f - kSidebarMarginX, frameRight - sideSize - kSidebarMarginX);
     const float rightShift = std::clamp(m_stripNudgeRight,
-        8.f - rightX, 1272.f - sideSize - rightX);
+        8.f - rightX, frameRight - sideSize - rightX);
     // The nudge sliders move each whole side row. Inward travel stops before
     // the tile band, so the row remains inside the reserved side gutter.
     const float leftMax = std::max(8.f, m_clearLeft - kColumnClearGap - sideSize);
     const float leftColX = std::clamp(kSidebarMarginX + leftShift, 8.f, leftMax);
-    const float rightMin = std::min(1272.f - sideSize, m_clearRight + kColumnClearGap);
+    const float rightMin = std::min(frameRight - sideSize,
+                                    m_clearRight + kColumnClearGap);
     const float rightColX = std::clamp(rightX + rightShift,
-                                       std::max(8.f, rightMin), 1272.f - sideSize);
+                                       std::max(8.f, rightMin),
+                                       frameRight - sideSize);
 
     const auto placeRow = [&](const std::vector<AppletButton*>& row, float x) {
         const float startY = rowStartY(row.size());
@@ -1228,12 +1321,18 @@ float SidebarManager::stripReserve() const {
 }
 
 float SidebarManager::reservedTop() const {
+    // Portrait already reserves the strip row inside HomeLayoutMetrics::gridBand;
+    // insetting again would push the first tile row out of the band.
+    if (m_canvasH > m_canvasW + 0.5f)
+        return 0.f;
     return (m_dynamicLine && m_stripEdge == 0) ? stripReserve() : 0.f;
 }
 
 float SidebarManager::reservedBottom() const {
     // Pinned sockets ride beside the applet clusters in both layouts now, so
     // the grid only clears a strip that is actually at the bottom edge.
+    if (m_canvasH > m_canvasW + 0.5f)
+        return 0.f;
     if (m_dynamicLine && m_stripEdge == 1)
         return stripReserve();
     return 0.f;
@@ -1417,7 +1516,7 @@ void SidebarManager::syncStripPlateGeometry() {
             // Bottom strip: push the rounded bottom corners below the screen so
             // the visible bottom edge is a straight cut at y=720. The top keeps
             // its curve.
-            plateRect.height = (720.f + plateRadius) - plateRect.y;
+            plateRect.height = (m_canvasH + plateRadius) - plateRect.y;
         }
     }
 
@@ -1482,9 +1581,9 @@ nxui::Rect SidebarManager::stripBandTarget() const {
     const float y = std::clamp(
         (m_stripEdge == 0)
             ? kDynamicStripY + kDynamicStripDownBias + m_stripNudgeY
-            : 720.f - size - kDynamicStripY + m_stripNudgeY,
-        4.f, 716.f - size);
-    return {0.f, y, 1280.f, size};
+            : m_canvasH - size - kDynamicStripY + m_stripNudgeY,
+        4.f, m_canvasH - 4.f - size);
+    return {0.f, y, m_canvasW, size};
 }
 
 void SidebarManager::setStripNudgeY(float px) {

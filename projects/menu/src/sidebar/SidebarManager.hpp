@@ -44,7 +44,7 @@ public:
 
     // The dynamic-line HOME layout turns the two side columns into one
     // horizontal control strip between the profile bar and the applications.
-    void setDynamicLineLayout(bool enabled);
+    void setDynamicLineLayout(bool enabled, bool animate = true);
     // Re-place the live arrangement (pinned sockets come and go).
     void refreshLayout() { setDynamicLineLayout(m_dynamicLine); }
     // Shortcut size and chrome come from the same settings as the tiles, so
@@ -215,6 +215,9 @@ private:
     std::string m_loadedIconPackId;
     bool m_assetsLoaded = false;
     float m_buttonScale   = 1.f;
+    // Logical layout canvas (landscape 1280x720, portrait 720x1280).
+    float m_canvasW       = 1280.f;
+    float m_canvasH       = 720.f;
     float m_chromeRadius  = 16.f;
     float m_chromeBorder  = 2.2f;
     // Which arrangement is live, so a size change can re-run the right one.

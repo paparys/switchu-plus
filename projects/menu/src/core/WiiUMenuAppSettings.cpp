@@ -337,7 +337,7 @@ void WiiUMenuApp::createSettings() {
     m_settings->setFont(&m_fontNormal);
     m_settings->setSmallFont(&m_fontSmall);
     m_settings->setTheme(&m_theme);
-    m_settings->setCanvasSize(m_homeLayout.logicalW(), m_homeLayout.logicalH());
+    m_settings->setCanvasSize(m_layoutMetrics.logicalW(), m_layoutMetrics.logicalH());
     m_settings->setInstantCursorMotion(m_config.cursorMotionMode == 1);
     m_settings->setWireframeState(m_showWireframe);
     m_settings->setHomeLayoutState(m_config.homeLayout);
@@ -420,10 +420,10 @@ void WiiUMenuApp::createSettings() {
         app().renderer().setBoxWireframeEnabled(enabled);
     });
     m_settings->onHomeOrientationChange([this](HomeOrientation orientation) {
-        m_config.homeOrientation = orientation;
+        m_config.homeOrientation = homeOrientationToString(orientation);
         applyHomeOrientationState(true);
         if (m_settings) {
-            m_settings->setHomeOrientationState(m_config.homeOrientation,
+            m_settings->setHomeOrientationState(homeOrientationFromString(m_config.homeOrientation),
                                                 m_config.homeOrientationButton,
                                                 m_config.homeOrientationCycle,
                                                 m_config.separatePortraitLayout);
@@ -437,7 +437,7 @@ void WiiUMenuApp::createSettings() {
         m_config.homeOrientationButton = enabled;
         applyHomeOrientationState(true);
         if (m_settings) {
-            m_settings->setHomeOrientationState(m_config.homeOrientation,
+            m_settings->setHomeOrientationState(homeOrientationFromString(m_config.homeOrientation),
                                                 m_config.homeOrientationButton,
                                                 m_config.homeOrientationCycle,
                                                 m_config.separatePortraitLayout);
@@ -447,7 +447,7 @@ void WiiUMenuApp::createSettings() {
         m_config.homeOrientationCycle = mask;
         applyHomeOrientationState(true);
         if (m_settings) {
-            m_settings->setHomeOrientationState(m_config.homeOrientation,
+            m_settings->setHomeOrientationState(homeOrientationFromString(m_config.homeOrientation),
                                                 m_config.homeOrientationButton,
                                                 m_config.homeOrientationCycle,
                                                 m_config.separatePortraitLayout);
@@ -456,7 +456,7 @@ void WiiUMenuApp::createSettings() {
     m_settings->onSeparatePortraitLayoutChange([this](bool enabled) {
         setSeparatePortraitLayout(enabled);
         if (m_settings) {
-            m_settings->setHomeOrientationState(m_config.homeOrientation,
+            m_settings->setHomeOrientationState(homeOrientationFromString(m_config.homeOrientation),
                                                 m_config.homeOrientationButton,
                                                 m_config.homeOrientationCycle,
                                                 m_config.separatePortraitLayout);
@@ -1548,7 +1548,7 @@ void WiiUMenuApp::createQuickSettings() {
     m_quickSettings->setSmallFont(&m_fontSmall);
     m_quickSettings->setIconFont(&m_fontIcons);
     m_quickSettings->setTheme(&m_theme);
-    m_quickSettings->setCanvasSize(m_homeLayout.logicalW(), m_homeLayout.logicalH());
+    m_quickSettings->setCanvasSize(m_layoutMetrics.logicalW(), m_layoutMetrics.logicalH());
     m_quickSettings->setInstantCursorMotion(m_config.cursorMotionMode == 1);
     m_quickSettings->setInput(&app().input());
 
@@ -1975,7 +1975,7 @@ void WiiUMenuApp::openHeroCustomize(std::uint64_t titleId,
             m_overlayLayer->addChild(m_lockScreen);
         }
     }
-    m_heroCustomize->setCanvasSize(m_homeLayout.logicalW(), m_homeLayout.logicalH());
+    m_heroCustomize->setCanvasSize(m_layoutMetrics.logicalW(), m_layoutMetrics.logicalH());
     m_heroCustomize->show(titleId, title);
     focusManager().setFocus(m_heroCustomize.get());
 }
@@ -2617,7 +2617,7 @@ void WiiUMenuApp::applySteamGridDbHeroPresentation() {
         case 3: w = 1280; h = 720; break;
         default: break;
     }
-    const bool portrait = m_homeLayout.isPortrait();
+    const bool portrait = m_layoutMetrics.isPortrait();
     // Match Customize Hero: landscape slot ↔ wide canvas, portrait slot ↔ tall
     // canvas. Baking the crop onto the same aspect as the preview keeps HOME
     // 1:1 with what you framed (a wide canvas + second cover-fill on Flip-Grip
@@ -2626,7 +2626,8 @@ void WiiUMenuApp::applySteamGridDbHeroPresentation() {
         std::swap(w, h);
     m_steamGridDbBackdrop->setPortraitBackdrop(portrait);
     m_steamGridDbBackdrop->setHeroCanvas(w, h);
-    m_steamGridDbBackdrop->setHeroBlur(m_config.steamGridDbHeroBlur);
+    m_steamGridDbBackdrop->setBlur(
+        static_cast<float>(std::clamp(m_config.steamGridDbHeroBlur, 0, 100)) / 100.f);
 }
 
 bool WiiUMenuApp::steamGridDbArtworkAllowedHere() const {
@@ -2664,27 +2665,20 @@ void WiiUMenuApp::showFocusedSteamGridDbArtwork(bool forceReload) {
     std::uint64_t titleId = 0;
     bool nearbyChanged = false;
     std::vector<std::uint64_t> nearbyTitleIds;
-    bool overrideFolderHeroes = false;
-
-    auto folderHasHero = [](std::uint64_t folderPseudo) {
-        if (folderPseudo == 0) return false;
-        std::error_code ec;
-        return std::filesystem::exists(SteamGridDbManager::heroPath(folderPseudo), ec);
-    };
-    auto titleHasHero = [](std::uint64_t titleId) {
-        if (titleId == 0) return false;
-        std::error_code ec;
-        return std::filesystem::exists(SteamGridDbManager::heroPath(titleId), ec);
-    };
-
     // While carrying a title, keep its hero — hopping focus across slots for
     // placement would otherwise thrash hero loads and lag the folder.
     if (m_editMode && m_editHeldTitleId != 0
         && m_editHeldTitleId < kFolderTitleIdPrefix
         && !switchu::widgets::isWidgetTitleId(m_editHeldTitleId)) {
-        heroTitleId = m_editHeldTitleId;
-        logoTitleId = m_editHeldTitleId;
+        titleId = m_editHeldTitleId;
     } else if (m_grid) {
+        auto* current = m_grid->focusManager().current();
+        if (current && current->tag() == "glossy_icon") {
+            const int focused = m_grid->focusedGlobalIndex();
+            if (focused >= 0 && focused < m_model.count()
+                && m_model.at(focused).isApplication())
+                titleId = static_cast<GlossyIcon*>(current)->titleId();
+        }
         const int focused = m_grid->focusedGlobalIndex();
         // This runs from the per-frame HOME update, so the neighbour list must
         // only be rebuilt when it can actually differ: otherwise every frame
@@ -2734,7 +2728,7 @@ void WiiUMenuApp::createGameOptions() {
     m_gameOptions->setFont(&m_fontNormal);
     m_gameOptions->setSmallFont(&m_fontSmall);
     m_gameOptions->setTheme(&m_theme);
-    m_gameOptions->setCanvasSize(m_homeLayout.logicalW(), m_homeLayout.logicalH());
+    m_gameOptions->setCanvasSize(m_layoutMetrics.logicalW(), m_layoutMetrics.logicalH());
     m_gameOptions->setInstantCursorMotion(m_config.cursorMotionMode == 1);
     m_gameOptions->setAccessibilityVoiceEnabled(m_config.accessibilityEnabled);
     m_gameOptions->setAccessibilitySpeechPreferences(m_config.accessibilitySpeakHints,
@@ -2957,7 +2951,7 @@ void WiiUMenuApp::createFolderOptions() {
     m_folderOptions->setFont(&m_fontNormal);
     m_folderOptions->setSmallFont(&m_fontSmall);
     m_folderOptions->setTheme(&m_theme);
-    m_folderOptions->setCanvasSize(m_homeLayout.logicalW(), m_homeLayout.logicalH());
+    m_folderOptions->setCanvasSize(m_layoutMetrics.logicalW(), m_layoutMetrics.logicalH());
     m_folderOptions->setInstantCursorMotion(m_config.cursorMotionMode == 1);
     m_folderOptions->setAccessibilityVoiceEnabled(m_config.accessibilityEnabled);
     m_folderOptions->setAccessibilitySpeechPreferences(m_config.accessibilitySpeakHints,
@@ -2986,6 +2980,8 @@ void WiiUMenuApp::createFolderOptions() {
 void WiiUMenuApp::createAutoThemeScreen() {
     if (m_autoThemeScreen) return;
     m_autoThemeScreen = std::make_shared<AutoThemeScreen>();
+    m_autoThemeScreen->setCanvasSize(m_layoutMetrics.logicalW(),
+                                     m_layoutMetrics.logicalH());
     if (m_overlayLayer) m_overlayLayer->addChild(m_autoThemeScreen);
     m_autoThemeScreen->setFont(&m_fontNormal);
     m_autoThemeScreen->setSmallFont(&m_fontSmall);
@@ -3101,7 +3097,7 @@ void WiiUMenuApp::createControllerTest() {
     m_controllerTest->setFont(&m_fontNormal);
     m_controllerTest->setSmallFont(&m_fontSmall);
     m_controllerTest->setTheme(&m_theme);
-    m_controllerTest->setCanvasSize(m_homeLayout.logicalW(), m_homeLayout.logicalH());
+    m_controllerTest->setCanvasSize(m_layoutMetrics.logicalW(), m_layoutMetrics.logicalH());
     m_controllerTest->setInput(&app().input());
     m_controllerTest->onCloseSfx([this]() { m_audio.playSfx(Sfx::ModalHide); });
     m_controllerTest->onAccessibilityAnnouncement([this](const std::string& text) {
@@ -3126,7 +3122,7 @@ void WiiUMenuApp::createProfileCarousel() {
     m_profileCarousel->setFont(&m_fontNormal);
     m_profileCarousel->setSmallFont(&m_fontSmall);
     m_profileCarousel->setTheme(&m_theme);
-    m_profileCarousel->setCanvasSize(m_homeLayout.logicalW(), m_homeLayout.logicalH());
+    m_profileCarousel->setCanvasSize(m_layoutMetrics.logicalW(), m_layoutMetrics.logicalH());
     m_profileCarousel->onNavigateSfx([this]() { m_audio.playSfx(Sfx::Navigate); });
     m_profileCarousel->onLockSfx([this]() { m_audio.playSfx(Sfx::ConfirmPositive); });
     m_profileCarousel->onCloseSfx([this]() { m_audio.playSfx(Sfx::ModalHide); });
@@ -3325,7 +3321,7 @@ void WiiUMenuApp::createThemeShop() {
     m_themeShop->setFont(&m_fontNormal);
     m_themeShop->setSmallFont(&m_fontSmall);
     m_themeShop->setTheme(&m_theme);
-    m_themeShop->setCanvasSize(m_homeLayout.logicalW(), m_homeLayout.logicalH());
+    m_themeShop->setCanvasSize(m_layoutMetrics.logicalW(), m_layoutMetrics.logicalH());
     m_themeShop->setInstantCursorMotion(m_config.cursorMotionMode == 1);
     m_themeShop->setThreadPool(&m_threadPool);
     m_themeShop->setRenderContext(&app().gpu(), &app().renderer());
@@ -5195,7 +5191,7 @@ void WiiUMenuApp::applyThemeResources(const ThemePreset& preset) {
         resolveThemeAssetPath(preset, preset.background.imagePath);
     const std::string portraitBackgroundPath =
         resolveThemeAssetPath(preset, preset.background.imagePortraitPath);
-    const bool preferPortraitWallpaper = m_homeLayout.isPortrait()
+    const bool preferPortraitWallpaper = m_layoutMetrics.isPortrait()
         && !portraitBackgroundPath.empty()
         && pathExists(portraitBackgroundPath);
     const std::string backgroundImagePath = preferPortraitWallpaper
@@ -5404,13 +5400,13 @@ void WiiUMenuApp::applyThemeResources(const ThemePreset& preset) {
         backgroundConfig.cornerRoundness = preset.background.cornerRoundness;
         backgroundConfig.imageOpacity = preset.background.imageOpacity;
         // Portrait fills the tall canvas; landscape keeps the preset fit mode.
-        backgroundConfig.imageCover = m_homeLayout.isPortrait()
+        backgroundConfig.imageCover = m_layoutMetrics.isPortrait()
             ? true
             : preset.background.imageCover;
         backgroundConfig.imageFocusX = preset.background.imageFocusX;
         // Landscape wallpaper on Flip-Grip: slight upper bias. Dedicated portrait
         // art keeps the author focus (default center).
-        if (m_homeLayout.isPortrait() && !preferPortraitWallpaper)
+        if (m_layoutMetrics.isPortrait() && !preferPortraitWallpaper)
             backgroundConfig.imageFocusY = 0.42f;
         else
             backgroundConfig.imageFocusY = preset.background.imageFocusY;
@@ -6155,8 +6151,8 @@ void WiiUMenuApp::applyIconPresentation() {
         dockedCarousel ? m_config.dockedCarouselY : m_config.lineNudgeY, -25, 25);
     m_grid->setLineNudgeY(snap2(6.f * static_cast<float>(carouselY)));
     // Slider ends carry the focused tile to either screen edge, not just
-    // 150 px off centre.
-    m_grid->setLineNudgeX(snap2((1280.f * 0.44f)
+    // 150 px off centre. The span follows the live canvas (720 wide in portrait).
+    m_grid->setLineNudgeX(snap2((m_layoutMetrics.logicalW() * 0.44f)
         * (static_cast<float>(carouselX) / 25.f)));
     const float radius = effectiveIconCornerRadius();
     const float vignette = static_cast<float>(
@@ -6944,6 +6940,7 @@ void WiiUMenuApp::applyHudTravel() {
         || route == switchu::navigation::Route::Settings
         || route == switchu::navigation::Route::ThemeShop;
     const bool bottom = home
+        && !m_layoutMetrics.isPortrait()
         && m_appLayoutMode == AppLayoutMode::DynamicLine
         && std::clamp(m_config.shortcutEdge, 0, 1) == 1
         && m_config.shortcutStrip
@@ -7015,8 +7012,10 @@ void WiiUMenuApp::syncGridShortcutInsets() {
     // Hand the live tile band to the sidebar so its left/right sliders use the
     // grid as their inner limit instead of sliding across it.
     const nxui::Rect band = m_grid->tileBand();
-    m_sidebar.setGridClearance(home ? band.x : 0.f,
-                               home ? std::min(1280.f, band.right()) : 1280.f);
+    m_sidebar.setGridClearance(
+        home ? band.x : 0.f,
+        home ? std::min(m_layoutMetrics.logicalW(), band.right())
+             : m_layoutMetrics.logicalW());
     // Park the capsules on the strip's row first, then hand over the rects.
     applyHudTravel();
     // With the strip on top the plate becomes the whole top bar, so hand over
@@ -7025,7 +7024,10 @@ void WiiUMenuApp::syncGridShortcutInsets() {
     // either edge. Dropping their own glass only makes sense while it is drawn:
     // Settings hides the plate with the sidebar, and a bare capsule with no bar
     // behind it read as detached.
+    // Portrait keeps the strip on its own row under the HUD, so the capsules
+    // stay on the top line and the plate must not stretch between them.
     const bool hudAnchors = home
+        && !m_layoutMetrics.isPortrait()
         && m_appLayoutMode == AppLayoutMode::DynamicLine
         && m_profileLock && m_clock && m_battery
         && m_profileLock->isVisible() && m_clock->isVisible()
@@ -7079,14 +7081,24 @@ void WiiUMenuApp::applyTitlePillLayout() {
     if (!m_titlePill)
         return;
     constexpr float kStockPillY = 630.f;
+    const float canvasW = m_layoutMetrics.logicalW();
+    const float canvasH = m_layoutMetrics.logicalH();
+    const bool portrait = m_layoutMetrics.isPortrait();
+    // Centre/fit on the live canvas: 720-wide portrait would otherwise keep the
+    // landscape centring and side insets.
+    m_titlePill->setCanvasWidth(canvasW);
     m_titlePill->setNudgeX(
         12.8f * static_cast<float>(std::clamp(m_config.titlePillNudgeX, -25, 25)));
     // A bottom shortcut strip already takes that space, so the up/down setting
     // starts from a position that is clear of the chrome instead of fighting it.
-    const float baseY = kStockPillY - m_sidebar.reservedBottom();
+    // Portrait is 720×1280, where the landscape 630 baseline lands mid-screen.
+    const float stockY = portrait ? canvasH - 110.f : kStockPillY;
+    const float baseY = stockY - m_sidebar.reservedBottom();
     const float dy = 6.4f * static_cast<float>(std::clamp(m_config.titlePillNudgeY, -25, 25));
     const nxui::Rect current = m_titlePill->rect();
     // Clamped so the capsule cannot be nudged off either edge of the screen.
-    m_titlePill->setPosition(current.x, std::clamp(baseY + dy, 260.f, 660.f));
+    const float maxY = portrait ? canvasH - 60.f : 660.f;
+    m_titlePill->setPosition(current.x, std::clamp(baseY + dy, 260.f, maxY));
+    m_titlePill->relayoutForCanvas();
     m_titlePill->setSuppressed(m_config.hideGameTitle);
 }

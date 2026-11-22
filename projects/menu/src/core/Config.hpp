@@ -73,6 +73,15 @@ struct AppConfig {
     // Bitmask of the shapes to request: 1 = 16:9, 2 = 4:3 (3 = both, 0 = any).
     // Each shape asks for every resolution it exists at.
     int   steamGridDbAspect = 0;
+    // Hero source resolution: 0 = 640x360 fitness ladder, up to 3 = native.
+    int   steamGridDbHeroQuality = 0;
+    // Extra blur applied to the HOME hero backdrop, 0..10.
+    int   steamGridDbHeroBlur = 0;
+    // Which artwork kinds a SteamGridDB scrape downloads.
+    bool  steamGridDbScanHeroes = true;
+    bool  steamGridDbScanLogos = true;
+    bool  steamGridDbScanPosters = true;
+    bool  steamGridDbScanGridWide = true;
     std::string steamGridDbApiKey;
 
     // Home icon presentation, shared by the HOME grid and the single-row
@@ -331,6 +340,8 @@ struct AppConfig {
     std::string homeOrientation = "landscape";
     // Orientation cycle mask for the L3 shortcut (bit per orientation).
     int homeOrientationCycle = 0x0F;
+    // Left stick click cycles Flip-Grip orientation while HOME has focus.
+    bool homeOrientationButton = true;
     // Keep the portrait HOME arrangement separate from the landscape one.
     bool separatePortraitLayout = false;
     // Lock view D-pad passcode: four directional steps (U/D/L/R) that must be

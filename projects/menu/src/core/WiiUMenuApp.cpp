@@ -551,7 +551,8 @@ bool WiiUMenuApp::presentInitialFrame(nxui::Renderer& ren) {
     // Lock launch: solid plate only — no Lock leave splash (clock/hero always
     // drift from any capture). Live Lock paints as soon as init finishes.
     if (m_startLocked) {
-        ren.drawRect({0.f, 0.f, 1280.f, 720.f}, nxui::Color(0.04f, 0.06f, 0.09f, 1.f));
+        ren.drawRect({0.f, 0.f, ren.layoutWidth(), ren.layoutHeight()},
+                     nxui::Color(0.04f, 0.06f, 0.09f, 1.f));
         m_leaveSplashDrawn = true;
         m_leaveSplashPhase = LeaveSplashPhase::None;
         m_leaveSplashFade = 0.f;
@@ -567,11 +568,11 @@ bool WiiUMenuApp::presentInitialFrame(nxui::Renderer& ren) {
         && m_leaveSplashTex.loadFromPixels(app().gpu(), ren,
                                            image.rgba.data(), image.width, image.height)) {
         // Micro scale punch starts at 1.02× (eases to 1.0 over hold+fade).
+        // The capture is framebuffer-shaped, so cover the panel under the live
+        // projection instead of assuming a landscape 1280x720 canvas.
         constexpr float kPunch = 1.02f;
-        const float w = 1280.f * kPunch;
-        const float h = 720.f * kPunch;
-        ren.drawTexture(&m_leaveSplashTex,
-                        {(1280.f - w) * 0.5f, (720.f - h) * 0.5f, w, h});
+        ren.drawTextureFramebufferCover(&m_leaveSplashTex,
+                                        nxui::Color::white(), kPunch);
         m_leaveSplashDrawn = true;
         m_leaveSplashPhase = LeaveSplashPhase::Hold;
         m_leaveSplashHoldRemaining = kLeaveSplashHoldDur;
@@ -585,7 +586,8 @@ bool WiiUMenuApp::presentInitialFrame(nxui::Renderer& ren) {
     }
 
     // No cached frame — still avoid pure black while onCreate runs.
-    ren.drawRect({0.f, 0.f, 1280.f, 720.f}, nxui::Color(0.07f, 0.12f, 0.18f, 1.f));
+    ren.drawRect({0.f, 0.f, ren.layoutWidth(), ren.layoutHeight()},
+                 nxui::Color(0.07f, 0.12f, 0.18f, 1.f));
     m_leaveSplashDrawn = true;
     m_leaveSplashPhase = LeaveSplashPhase::None;
     m_leaveSplashFade = 0.f;
@@ -745,7 +747,8 @@ LeaveFrameSession WiiUMenuApp::captureLeaveSession() const {
     session.page = m_grid ? m_grid->currentPage() : 0;
     session.focusTitleId = 0;
     session.appLayoutMode = static_cast<std::uint32_t>(m_appLayoutMode);
-    session.homeOrientation = static_cast<std::uint32_t>(m_config.homeOrientation);
+    session.homeOrientation = static_cast<std::uint32_t>(
+        homeOrientationFromString(m_config.homeOrientation));
     session.layoutFingerprint = leaveLayoutFingerprint();
 
     // Prefer the launching title stamped by scheduleLeaveCapture — focusManager
@@ -1428,13 +1431,11 @@ void WiiUMenuApp::loadResources() {
     if (m_fontNormal.load(app().gpu(), app().renderer(), fontPath, 24))
         m_loadedRegularFontPath = fontPath;
     DebugLog::log("[init] loadResources: small font");
-    if (nxui::shared_fonts::loadUiFont(m_fontSmall, gpu, ren, 18)) {
-        m_loadedSmallFontPath = "pl:shared";
-    } else if (m_fontSmall.load(gpu, ren, dejavuPath, 18)) {
-        m_loadedSmallFontPath = dejavuPath;
-    }
+    if (m_fontSmall.load(app().gpu(), app().renderer(), fontPath, 18))
+        m_loadedSmallFontPath = fontPath;
     DebugLog::log("[init] loadResources: icon font");
-    m_fontIcons.load(gpu, ren, std::string(SD_ASSETS) + "/fonts/switch_icons.ttf", 24);
+    m_fontIcons.load(app().gpu(), app().renderer(),
+                     std::string(SD_ASSETS) + "/fonts/switch_icons.ttf", 24);
 
     if (m_fastReturnRequested) {
         m_deferredStaticTextures = true;
@@ -1765,13 +1766,53 @@ void WiiUMenuApp::wireLayoutFlipNavigation() {
     });
 }
 
+void WiiUMenuApp::applyConsoleBatteryStatus(int percent, bool charging) {
+    percent = std::clamp(percent, 0, 100);
+    const bool changed = percent != m_consoleBatteryPercent
+        || charging != m_consoleBatteryCharging;
+    m_consoleBatteryPercent = percent;
+    m_consoleBatteryCharging = charging;
+    if (m_battery)
+        m_battery->setBatteryStatus(static_cast<uint32_t>(percent), charging);
+    if (m_quickSettings)
+        m_quickSettings->setBatteryStatus(percent, charging);
+    if (m_lockScreen && m_lockViewActive)
+        m_lockScreen->setBatteryStatus(percent, charging);
+    if (!changed || !m_grid)
+        return;
+    for (const auto& icon : m_grid->allIcons()) {
+        if (icon && icon->widgetType() == switchu::widgets::WidgetType::Batteries)
+            icon->setConsoleBattery(percent, charging);
+    }
+}
+
+void WiiUMenuApp::syncOrientationButtonState() {
+    if (!m_orientationBtn)
+        return;
+    m_orientationBtn->setOrientation(
+        homeOrientationFromString(m_config.homeOrientation));
+}
+
+void WiiUMenuApp::wireOrientationButtonNavigation() {
+    if (!m_orientationBtn || !m_orientationBtn->isVisible())
+        return;
+    auto* orient = m_orientationBtn.get();
+    orient->setCustomNavigation(nxui::FocusDirection::UP, orient);
+    orient->removeAction(static_cast<uint64_t>(nxui::Button::DDown));
+    orient->removeAction(static_cast<uint64_t>(nxui::Button::LStickD));
+    orient->removeAction(static_cast<uint64_t>(nxui::Button::RStickD));
+    orient->addDirectionAction(nxui::FocusDirection::DOWN, [this]() {
+        focusHomeGridFallback();
+    });
+}
+
 void WiiUMenuApp::wireProfileLockNavigation() {
     if (!m_profileLock)
         return;
     auto* lock = m_profileLock.get();
     // Portrait single-row uses side columns — treat nav like grid chrome.
     const bool lineStrip = m_appLayoutMode == AppLayoutMode::DynamicLine
-        && !m_homeLayout.isPortrait();
+        && !m_layoutMetrics.isPortrait();
     const auto& leftButtons = m_sidebar.leftButtons();
     const auto& rightButtons = m_sidebar.rightButtons();
     auto* flip = (m_layoutFlip && m_layoutFlip->isVisible()) ? m_layoutFlip.get() : nullptr;
@@ -2038,7 +2079,7 @@ std::pair<int, int> WiiUMenuApp::folderGridDimensions(std::uint32_t folderId) co
 
 std::pair<int, int> WiiUMenuApp::folderViewDimensions(std::uint32_t folderId) const {
     const auto stored = folderGridDimensions(folderId);
-    if (!m_homeLayout.isPortrait())
+    if (!m_layoutMetrics.isPortrait())
         return stored;
     // Landscape 4×2 / 5×3 / 6×4. Large (24 tiles) was 3×8 — too chunky in
     // portrait; use 4×6. Small/Medium stay 3×N.
@@ -2124,7 +2165,7 @@ void WiiUMenuApp::reflowHomeGrid() {
 
     if (portraitLayoutDerived()) {
         m_derivedPortraitSlots = slots;
-    } else if (m_homeLayout.isPortrait() && m_config.separatePortraitLayout) {
+    } else if (m_layoutMetrics.isPortrait() && m_config.separatePortraitLayout) {
         if (slots != m_portraitLayoutSlots) {
             m_portraitLayoutSlots = std::move(slots);
             slots = m_portraitLayoutSlots;
@@ -2248,6 +2289,10 @@ switchu::widgets::WidgetSize WiiUMenuApp::fitHomeTileSize(switchu::widgets::Widg
     return switchu::widgets::WidgetSize{fitted.first, fitted.second};
 }
 
+void WiiUMenuApp::applyHomeOrientationState(bool persist) {
+    applyHomeOrientation(homeOrientationFromString(m_config.homeOrientation), persist);
+}
+
 void WiiUMenuApp::applyHomeOrientation(HomeOrientation orientation, bool persist) {
     const bool wasPortrait = m_layoutMetrics.isPortrait();
     const bool nowPortrait = homeOrientationIsPortrait(orientation);
@@ -2273,6 +2318,13 @@ void WiiUMenuApp::applyHomeOrientation(HomeOrientation orientation, bool persist
     app().input().setDisplayOrientation(display, m_layoutMetrics.logicalW(),
                                         m_layoutMetrics.logicalH());
 
+    // Chrome, layers, HUD and every overlay size themselves from the logical
+    // canvas. Without this reflow the rotate kept 1280x720 rects: the shortcut
+    // strip still used its landscape anchors (the right group landed off the
+    // panel), and the wallpaper / overlay layers clipped the tall canvas.
+    reflowHomeShell();
+    syncOrientationButtonState();
+
     if (persist) {
         m_config.homeOrientation = homeOrientationToString(orientation);
         m_config.save();
@@ -2280,6 +2332,9 @@ void WiiUMenuApp::applyHomeOrientation(HomeOrientation orientation, bool persist
 
     if (m_grid)
         reflowHomeGrid();
+    applyTitlePillLayout();
+    syncGridShortcutInsets();
+    wireOrientationButtonNavigation();
 
     DebugLog::log("[home] orientation %s canvas %.0fx%.0f grid %dx%d",
                   homeOrientationToString(orientation),
@@ -2753,7 +2808,7 @@ void WiiUMenuApp::composeRootPending(std::vector<PendingApp>& apps) {
 
     if (derivedPortrait)
         refreshDerivedPortraitLayout();
-    else if (m_homeLayout.isPortrait() && m_config.separatePortraitLayout
+    else if (m_layoutMetrics.isPortrait() && m_config.separatePortraitLayout
              && m_portraitLayoutSlots.empty()) {
         refreshDerivedPortraitLayout();
         m_portraitLayoutSlots = m_derivedPortraitSlots;
@@ -2907,7 +2962,7 @@ void WiiUMenuApp::composeRootPending(std::vector<PendingApp>& apps) {
 
     if (derivedPortrait) {
         m_derivedPortraitSlots = std::move(slots);
-    } else if (m_homeLayout.isPortrait() && m_config.separatePortraitLayout) {
+    } else if (m_layoutMetrics.isPortrait() && m_config.separatePortraitLayout) {
         if (slots != m_portraitLayoutSlots) {
             m_portraitLayoutSlots = std::move(slots);
             m_layoutDirty = true;
@@ -3202,8 +3257,6 @@ GridModel WiiUMenuApp::buildRootFolderModel() {
     }
     const auto& displaySlots = projected.empty() ? m_layoutSlots : projected;
 
-    const int columns = effectiveGridColumns();
-    const int rows = effectiveGridRows();
     std::vector<int> coveredBy(displaySlots.size(), -1);
     if (m_appLayoutMode == AppLayoutMode::Grid) {
         for (int index = 0; index < static_cast<int>(displaySlots.size()); ++index) {
@@ -3365,18 +3418,11 @@ GridModel WiiUMenuApp::buildOpenFolderModel(std::uint32_t folderId) const {
                     break;
                 }
             }
-            return true;
-        };
-        switchu::widgets::WidgetSize span{1, 1};
-        for (const auto candidate :
-             switchu::widgets::gameTileDemotionChain(preferred)) {
-            if (!cellFree(candidate.columns, candidate.rows))
-                continue;
-            span = candidate;
-            break;
         }
-        entry.widgetColumns = span.columns;
-        entry.widgetRows = span.rows;
+        if (!fits) {
+            entry.widgetColumns = 1;
+            entry.widgetRows = 1;
+        }
         anchors.emplace(index, entry);
         for (int dy = 0; dy < entry.widgetRows; ++dy)
             for (int dx = 0; dx < entry.widgetColumns; ++dx)
@@ -3653,7 +3699,7 @@ void WiiUMenuApp::createTextEntry() {
     m_textEntry->setFont(&m_fontNormal);
     m_textEntry->setSmallFont(&m_fontSmall);
     m_textEntry->setTheme(&m_theme);
-    m_textEntry->setCanvasSize(m_homeLayout.logicalW(), m_homeLayout.logicalH());
+    m_textEntry->setCanvasSize(m_layoutMetrics.logicalW(), m_layoutMetrics.logicalH());
     m_textEntry->onKeySfx([this]() { m_audio.playSfx(Sfx::Activate); });
     m_textEntry->onNavigateSfx([this]() { m_audio.playSfx(Sfx::Navigate); });
     m_textEntry->onCloseSfx([this]() { m_audio.playSfx(Sfx::ModalHide); });
@@ -3690,7 +3736,7 @@ void WiiUMenuApp::requestTextEntry(
     });
     m_textEntry->onCancel(restoreFocus);
     m_audio.playSfx(Sfx::ModalShow);
-    m_textEntry->setCanvasSize(m_homeLayout.logicalW(), m_homeLayout.logicalH());
+    m_textEntry->setCanvasSize(m_layoutMetrics.logicalW(), m_layoutMetrics.logicalH());
     m_textEntry->show({title, guide, initial, std::max(1, maxLength), password});
     focusManager().setFocus(m_textEntry.get());
     if (m_cursor) m_cursor->setVisible(false);
@@ -4313,8 +4359,8 @@ void WiiUMenuApp::normalizeWidgetPlacements() {
         switchu::widgets::WidgetSize size;
     };
     std::vector<Placement> placements;
-    for (int index = 0; index < static_cast<int>(slots.size()); ++index) {
-        const std::uint64_t titleId = slots[static_cast<std::size_t>(index)];
+    for (int index = 0; index < static_cast<int>(m_layoutSlots.size()); ++index) {
+        const std::uint64_t titleId = m_layoutSlots[static_cast<std::size_t>(index)];
         const auto* widget = m_widgetStore.find(
             switchu::widgets::widgetIdFromTitleId(titleId));
         switchu::widgets::WidgetSize size{1, 1};
@@ -4337,9 +4383,9 @@ void WiiUMenuApp::normalizeWidgetPlacements() {
     }
     if (placements.empty()) return;
 
-    std::vector<bool> reserved(slots.size(), false);
-    for (int index = 0; index < static_cast<int>(slots.size()); ++index) {
-        const std::uint64_t titleId = slots[static_cast<std::size_t>(index)];
+    std::vector<bool> reserved(m_layoutSlots.size(), false);
+    for (int index = 0; index < static_cast<int>(m_layoutSlots.size()); ++index) {
+        const std::uint64_t titleId = m_layoutSlots[static_cast<std::size_t>(index)];
         reserved[static_cast<std::size_t>(index)] = titleId != 0;
         if (const auto* widget = m_widgetStore.find(
                 switchu::widgets::widgetIdFromTitleId(titleId));
@@ -4347,10 +4393,10 @@ void WiiUMenuApp::normalizeWidgetPlacements() {
                 widget->type, AppLayoutMode::Grid).empty())
             reserved[static_cast<std::size_t>(index)] = false;
     }
-    std::vector<bool> occupied(slots.size(), false);
+    std::vector<bool> occupied(m_layoutSlots.size(), false);
 
     auto fits = [&](int anchor, switchu::widgets::WidgetSize size) {
-        if (anchor < 0 || anchor >= static_cast<int>(slots.size()))
+        if (anchor < 0 || anchor >= static_cast<int>(m_layoutSlots.size()))
             return false;
         const int local = anchor % perPage;
         const int column = local % columns;
@@ -4379,7 +4425,7 @@ void WiiUMenuApp::normalizeWidgetPlacements() {
         int target = fits(placement.anchor, placement.size) ? placement.anchor : -1;
         if (target < 0) {
             for (int candidate = 0;
-                 candidate < static_cast<int>(slots.size()); ++candidate) {
+                 candidate < static_cast<int>(m_layoutSlots.size()); ++candidate) {
                 if (fits(candidate, placement.size)) {
                     target = candidate;
                     break;
@@ -4387,12 +4433,12 @@ void WiiUMenuApp::normalizeWidgetPlacements() {
             }
         }
         if (target < 0) {
-            const std::size_t oldSize = slots.size();
-            slots.resize(oldSize + static_cast<std::size_t>(perPage), 0);
-            reserved.resize(slots.size(), false);
-            occupied.resize(slots.size(), false);
+            const std::size_t oldSize = m_layoutSlots.size();
+            m_layoutSlots.resize(oldSize + static_cast<std::size_t>(perPage), 0);
+            reserved.resize(m_layoutSlots.size(), false);
+            occupied.resize(m_layoutSlots.size(), false);
             for (int candidate = static_cast<int>(oldSize);
-                 candidate < static_cast<int>(slots.size()); ++candidate) {
+                 candidate < static_cast<int>(m_layoutSlots.size()); ++candidate) {
                 if (fits(candidate, placement.size)) {
                     target = candidate;
                     break;
@@ -4404,8 +4450,8 @@ void WiiUMenuApp::normalizeWidgetPlacements() {
             continue;
         }
         if (target != placement.anchor) {
-            slots[static_cast<std::size_t>(placement.anchor)] = 0;
-            slots[static_cast<std::size_t>(target)] = placement.titleId;
+            m_layoutSlots[static_cast<std::size_t>(placement.anchor)] = 0;
+            m_layoutSlots[static_cast<std::size_t>(target)] = placement.titleId;
             m_layoutDirty = true;
         }
         reserved[static_cast<std::size_t>(target)] = true;
@@ -5292,16 +5338,13 @@ bool WiiUMenuApp::frameTapHeadroomCoveredWithoutReclaim(std::uint32_t needMb) co
 }
 
 bool WiiUMenuApp::frameTapArtSuppressed() const {
-    // Battery Saver keeps the icon-only lite look on purpose.
-    if (m_config.batterySaver)
-        return true;
     // Frame Tap is mapping its capture memory after a hard reclaim: keep art
     // down until the browse radius comes back (remount grace or hold expiry).
     // A request served from free memory keeps the art (restored is set then).
     if (m_ftHeadroomHoldActive && !m_ftRemountBrowseRestored)
         return true;
     // Launch/resume reclaim holds focus-only until browse is restored.
-    if (m_frameTapLightActive && m_iconStreamer.pageCacheRadiusCap() == 0)
+    if (m_iconStreamer.pageCacheRadiusCap() == 0)
         return true;
     return false;
 }
@@ -6258,7 +6301,7 @@ void WiiUMenuApp::openCapturedFolder() {
     // Portrait single-row hides the folder title (placeFolderHeader no-ops it).
     placeFolderHeader(folderPanelRect());
     const bool hideFolderTitle = m_appLayoutMode == AppLayoutMode::DynamicLine
-        && m_homeLayout.isPortrait();
+        && m_layoutMetrics.isPortrait();
     if (hideFolderTitle) {
         m_folderHeaderAnim.setImmediate(0.f);
     } else if (zoom) {
@@ -6306,7 +6349,7 @@ void WiiUMenuApp::refreshOpenFolderChrome() {
         m_folderHeaderLabel->setTextColor(m_homeChrome.textPrimary);
     }
     placeFolderHeader(panel);
-    if (!(m_appLayoutMode == AppLayoutMode::DynamicLine && m_homeLayout.isPortrait()))
+    if (!(m_appLayoutMode == AppLayoutMode::DynamicLine && m_layoutMetrics.isPortrait()))
         m_folderHeaderAnim.setImmediate(1.f);
     syncFolderHeader();
     DebugLog::log("[folders] chrome refreshed id=%u name=%s headerY=%.0f",
@@ -6348,7 +6391,7 @@ nxui::Rect WiiUMenuApp::folderPanelRect() const {
 void WiiUMenuApp::placeFolderHeader(const nxui::Rect& panel) {
     // Portrait single-row: hide the folder title — it fights the carousel /
     // logo on the tall canvas.
-    if (m_appLayoutMode == AppLayoutMode::DynamicLine && m_homeLayout.isPortrait()) {
+    if (m_appLayoutMode == AppLayoutMode::DynamicLine && m_layoutMetrics.isPortrait()) {
         m_folderHeaderAnim.setImmediate(0.f);
         syncFolderHeader();
         syncSteamGridDbLogoArea();
@@ -6365,7 +6408,7 @@ void WiiUMenuApp::placeFolderHeader(const nxui::Rect& panel) {
         m_folderHeaderRest.x = panel.x + 12.f;
         m_folderHeaderRest.width = 300.f;
     } else {
-        const float canvasW = m_homeLayout.logicalW();
+        const float canvasW = m_layoutMetrics.logicalW();
         m_folderHeaderRest.width = std::min(460.f, canvasW - 48.f);
         m_folderHeaderRest.x = (canvasW - m_folderHeaderRest.width) * 0.5f;
     }
@@ -6389,14 +6432,14 @@ void WiiUMenuApp::syncSteamGridDbLogoArea() {
     // Portrait single-row: top-centred logo under the applet strip (~2× the
     // landscape 150px band). With posters, clamp into the gap between the
     // strip and the focused tile so the logo isn't covered.
-    if (m_homeLayout.isPortrait()
+    if (m_layoutMetrics.isPortrait()
         && presentationLayoutMode() == AppLayoutMode::DynamicLine) {
-        const float canvasW = m_homeLayout.logicalW();
+        const float canvasW = m_layoutMetrics.logicalW();
         constexpr float kEdge = 28.f;
         constexpr float kGap = 12.f;
         constexpr float kLogoH2x = 300.f; // 2× the 150 landscape band
         const float logoW = std::max(80.f, canvasW - kEdge * 2.f);
-        const float logoY = m_homeLayout.portraitSingleRowStripBottomY() + kGap;
+        const float logoY = m_layoutMetrics.portraitSingleRowStripBottomY() + kGap;
         float logoH = kLogoH2x;
         if (m_grid) {
             const int focusIdx = m_grid->focusedGlobalIndex();
@@ -6624,7 +6667,8 @@ void WiiUMenuApp::resumeSuspendedApplication(std::uint64_t titleId,
     const bool chromeChanged = !haveCached
         || cached.appLayoutMode != static_cast<std::uint32_t>(m_appLayoutMode)
         || cached.homeOrientation
-            != static_cast<std::uint32_t>(m_config.homeOrientation)
+            != static_cast<std::uint32_t>(
+                homeOrientationFromString(m_config.homeOrientation))
         || cached.layoutFingerprint != liveFingerprint;
     if (titleChanged || chromeChanged) {
         DebugLog::log(
@@ -6638,7 +6682,8 @@ void WiiUMenuApp::resumeSuspendedApplication(std::uint64_t titleId,
             haveCached ? cached.appLayoutMode : 0u,
             static_cast<unsigned>(m_appLayoutMode),
             haveCached ? cached.homeOrientation : 0u,
-            static_cast<unsigned>(m_config.homeOrientation),
+            static_cast<unsigned>(
+                homeOrientationFromString(m_config.homeOrientation)),
             static_cast<unsigned long long>(
                 haveCached ? cached.layoutFingerprint : 0ull),
             static_cast<unsigned long long>(liveFingerprint));
@@ -7820,8 +7865,9 @@ void WiiUMenuApp::buildGrid() {
     m_theme = m_effectivePreset.toTheme();
 
     m_background = std::make_shared<WaraWaraBackground>();
-    m_homeLayout.orientation = m_config.homeOrientation;
-    m_background->setRect(m_homeLayout.contentCanvas());
+    m_layoutMetrics.orientation =
+        homeOrientationFromString(m_config.homeOrientation);
+    m_background->setRect(m_layoutMetrics.contentCanvas());
     applyThemeResources(m_effectivePreset);
 
     GridLayoutMetrics gridMetrics = computeGridLayoutMetrics();
@@ -7967,7 +8013,7 @@ void WiiUMenuApp::buildGrid() {
     m_launchAnim = std::make_shared<LaunchAnimation>();
 
     m_folderZoom = std::make_shared<FolderZoom>();
-    m_folderZoom->setRect(m_homeLayout.contentCanvas());
+    m_folderZoom->setRect(m_layoutMetrics.contentCanvas());
 
     m_userSelect = std::make_shared<OverlayDialog>();
     m_userSelect->cursor().setInstantMotion(m_config.cursorMotionMode == 1);
@@ -8334,7 +8380,7 @@ void WiiUMenuApp::buildGrid() {
         if (m_settings && m_settings->isActive())
             m_settings->hide();
         refreshThemeShopState();
-        m_themeShop->setCanvasSize(m_homeLayout.logicalW(), m_homeLayout.logicalH());
+        m_themeShop->setCanvasSize(m_layoutMetrics.logicalW(), m_layoutMetrics.logicalH());
         m_themeShop->show();
         focusManager().setFocus(m_themeShop.get());
     };
@@ -8372,7 +8418,7 @@ void WiiUMenuApp::buildGrid() {
     root.clearChildren();
 
     m_bgLayer = std::make_shared<nxui::Box>();
-    m_bgLayer->setRect(m_homeLayout.contentCanvas());
+    m_bgLayer->setRect(m_layoutMetrics.contentCanvas());
     m_bgLayer->setTag("bgLayer");
     m_bgLayer->setWireframeEnabled(false);
     m_bgLayer->addChild(m_background);
@@ -8388,12 +8434,12 @@ void WiiUMenuApp::buildGrid() {
     syncSteamGridDbLogoArea();
 
     m_contentLayer = std::make_shared<nxui::Box>();
-    m_contentLayer->setRect(m_homeLayout.contentCanvas());
+    m_contentLayer->setRect(m_layoutMetrics.contentCanvas());
     m_contentLayer->setTag("contentLayer");
     m_contentLayer->setWireframeEnabled(false);
 
     m_folderBackdrop = std::make_shared<FolderBackdrop>();
-    m_folderBackdrop->setRect(m_homeLayout.contentCanvas());
+    m_folderBackdrop->setRect(m_layoutMetrics.contentCanvas());
     m_folderBackdrop->setVisible(false);
 
     m_folderHeader = std::make_shared<nxui::GlassPanel>();
@@ -8416,7 +8462,7 @@ void WiiUMenuApp::buildGrid() {
     m_folderHeader->addChild(m_folderHeaderLabel);
 
     m_topHud = std::make_shared<nxui::Box>(nxui::Axis::ROW);
-    m_topHud->setRect(m_homeLayout.topHud());
+    m_topHud->setRect(m_layoutMetrics.topHud());
     m_topHud->setTag("topHud");
     m_topHud->setWireframeEnabled(false);
     m_topHud->setJustifyContent(nxui::JustifyContent::SPACE_BETWEEN);
@@ -8491,7 +8537,7 @@ void WiiUMenuApp::buildGrid() {
     m_steamGridDbPicker->setFont(&m_fontNormal);
     m_steamGridDbPicker->setSmallFont(&m_fontSmall);
     m_steamGridDbPicker->setTheme(&m_theme);
-    m_steamGridDbPicker->setCanvasSize(m_homeLayout.logicalW(), m_homeLayout.logicalH());
+    m_steamGridDbPicker->setCanvasSize(m_layoutMetrics.logicalW(), m_layoutMetrics.logicalH());
     m_steamGridDbPicker->onClosed([this]() {
         if (m_gameOptions && m_gameOptions->isActive())
             focusManager().setFocus(m_gameOptions.get());
@@ -8505,7 +8551,7 @@ void WiiUMenuApp::buildGrid() {
     m_heroCustomize->setFont(&m_fontNormal);
     m_heroCustomize->setSmallFont(&m_fontSmall);
     m_heroCustomize->setTheme(&m_theme);
-    m_heroCustomize->setCanvasSize(m_homeLayout.logicalW(), m_homeLayout.logicalH());
+    m_heroCustomize->setCanvasSize(m_layoutMetrics.logicalW(), m_layoutMetrics.logicalH());
     m_heroCustomize->onClosed([this]() {
         if (m_gameOptions && m_gameOptions->isActive())
             focusManager().setFocus(m_gameOptions.get());
@@ -8689,7 +8735,7 @@ void WiiUMenuApp::buildGrid() {
     m_lockAuthOverlay = std::make_shared<switchu::lockauth::LockAuthOverlay>();
     m_lockAuthOverlay->setFonts(&m_fontNormal, &m_fontSmall);
     m_lockAuthOverlay->setTheme(&m_theme);
-    m_lockAuthOverlay->setCanvasSize(m_homeLayout.logicalW(), m_homeLayout.logicalH());
+    m_lockAuthOverlay->setCanvasSize(m_layoutMetrics.logicalW(), m_layoutMetrics.logicalH());
     m_lockAuthOverlay->setStore(&m_lockAuthStore);
     m_lockAuthOverlay->setOnSfx([this](bool ok) {
         m_audio.playSfx(ok ? Sfx::Activate : Sfx::ModalShow);
@@ -9090,15 +9136,9 @@ void WiiUMenuApp::onUpdate(float dt) {
         refreshLockProfilesState();
         beginLockSettingsVerify(m_pendingLockUid);
     }
-    // Flip-Grip: L3 cycles HOME orientation through the configured mask, so the
-    // console can be flipped without opening Settings.
-    if (m_config.homeOrientationCycle != 0
-        && app().input().isDown(nxui::Button::LStick)
-        && !(m_settings && m_settings->isActive())
-        && !(m_themeShop && m_themeShop->isActive())
-        && !(m_dialog && m_dialog->isActive())) {
-        cycleHomeOrientation();
-    }
+    // L3 orientation cycling is owned by the guarded HOME chord in
+    // wireGlobalActions(). A second raw handler here fired on the same press,
+    // so every tap advanced twice and skipped a mode.
     if (m_systemAsleep) {
         // Console is asleep. Application stopped presenting frames, so the only
         // work left is reading the wake notification: the frame work in
@@ -9546,6 +9586,26 @@ void WiiUMenuApp::applyPendingLockChange() {
     refreshLockProfilesState();
     DebugLog::log("[lock] settings guard — verified, code change applied (enabled=%d)",
                   enabled ? 1 : 0);
+}
+
+void WiiUMenuApp::requestParentalUnlock(switchu::smi::ParentalAuthMode mode,
+                                        std::uint64_t titleId,
+                                        AccountUid uid) {
+#ifdef SWITCHU_MENU
+    DebugLog::log("[pctl] requesting parental PIN auth mode=%u tid=%016lX",
+                  static_cast<unsigned>(mode), static_cast<unsigned long>(titleId));
+    const Result rc = switchu::menu::smi_cmd::parentalAuthenticate(mode, titleId, uid);
+    if (R_FAILED(rc)) {
+        DebugLog::log("[pctl] ParentalAuthenticate send FAIL: 0x%X", rc);
+        return;
+    }
+    // Daemon closes the menu, runs pctlauth, then MainMenu / resume / launch.
+    app().requestExit();
+#else
+    (void)mode;
+    (void)titleId;
+    (void)uid;
+#endif
 }
 
 void WiiUMenuApp::finishExitLockView(bool resumeSuspended) {
@@ -10279,8 +10339,7 @@ void WiiUMenuApp::onUpdateAwake(float dt) {
         // Grid multi-cell folders: fill span-matched peeks as focus moves.
         if (m_grid && m_appLayoutMode == AppLayoutMode::Grid
             && !preferSingleRowPosters()
-            && !leaveSplashActive()
-            && !m_frameTapLightActive) {
+            && !leaveSplashActive()) {
             const int focus = m_grid->focusedGlobalIndex();
             if (focus != m_lastFolderPeekWarmFocus
                 && focus >= 0 && focus < m_model.count()
@@ -11619,7 +11678,12 @@ void WiiUMenuApp::renderActionHintBar(nxui::Renderer& ren) {
     const bool qsForceOneRow = m_quickSettings && m_quickSettings->isActive()
         && !m_quickSettings->isCoverFullscreen()
         && !m_quickSettings->isPlaylistOpen();
-    const float rowMaxW = qsForceOneRow ? 4096.f : kHintRowMaxW;
+    // Fit the row to the live canvas: a portrait strip is 720 wide, so the
+    // landscape allowance wrapped nothing and the bar ran off the left edge.
+    const float canvasRowMaxW = std::max(
+        120.f, ren.layoutWidth() - 2.f * kHintEdgeX);
+    const float rowMaxW = qsForceOneRow
+        ? 4096.f : std::min(kHintRowMaxW, canvasRowMaxW);
     bool layoutStale = !m_hintRowsValid
         || m_hintRowsOneRow != qsForceOneRow
         || std::abs(m_hintRowsMaxW - rowMaxW) > 0.01f
@@ -11704,7 +11768,9 @@ void WiiUMenuApp::renderActionHintBar(nxui::Renderer& ren) {
     // A bottom shortcut bar owns this strip of the screen; lift the capsules
     // clear of it instead of drawing the hints through the bar.
     const float bottomBar = m_sidebar.reservedBottom();
-    float y = 720.f - kHintEdgeY - blockH - bottomBar + (1.f - reveal) * 4.f;
+    const float viewW = ren.layoutWidth();
+    const float viewH = ren.layoutHeight();
+    float y = viewH - kHintEdgeY - blockH - bottomBar + (1.f - reveal) * 4.f;
 
     nxui::Color tint = m_homeChrome.panelBase;
     nxui::Color hintBorder = m_homeChrome.panelBorder;
@@ -11730,7 +11796,7 @@ void WiiUMenuApp::renderActionHintBar(nxui::Renderer& ren) {
         for (int i = first; i < last; ++i)
             rowW += m_hintCapsules[(size_t)i].width + (i > first ? kHintCapGap : 0.f);
 
-        float x = 1280.f - kHintEdgeX - rowW;
+        float x = viewW - kHintEdgeX - rowW;
         for (int i = first; i < last; ++i) {
             const HintCapsule& c = m_hintCapsules[(size_t)i];
             const nxui::Rect cap = {x, y, c.width, kHintCapH};
@@ -11848,8 +11914,8 @@ void WiiUMenuApp::renderActionHintPanel(nxui::Renderer& ren) {
     panelW = std::max(1.f, m_hintPanelW.value());
     panelH = std::max(1.f, m_hintPanelH.value());
     const nxui::Rect panel = {
-        1280.f - kScreenMargin - panelW,
-        720.f - kScreenMargin - panelH,
+        ren.layoutWidth() - kScreenMargin - panelW,
+        ren.layoutHeight() - kScreenMargin - panelH,
         panelW,
         panelH
     };
@@ -12537,6 +12603,10 @@ void WiiUMenuApp::onRender(nxui::Renderer& ren) {
     // Screen treatment: a flat veil first, then an edge vignette so the middle
     // of the grid stays the brightest part of the frame.
     {
+        // Scrims and vignette cover whatever the live logical canvas is; the
+        // landscape constants left the bottom half of a portrait HOME unshaded.
+        const float viewW = ren.layoutWidth();
+        const float viewH = ren.layoutHeight();
         const int dimPct = std::clamp(m_config.wallpaperDim, 0, 100);
         if (dimPct > 0) {
             // Flat veil at reduced weight plus a top / bottom scrim. A single
@@ -12545,11 +12615,11 @@ void WiiUMenuApp::onRender(nxui::Renderer& ren) {
             const float strength = static_cast<float>(dimPct) / 100.f;
             const float flat = strength * 0.34f;
             const float scrim = strength * 0.42f;
-            ren.drawRect({0, 0, 1280, 720}, nxui::Color(0, 0, 0, flat));
-            ren.drawGradientRect({0.f, 0.f, 1280.f, 190.f},
+            ren.drawRect({0, 0, viewW, viewH}, nxui::Color(0, 0, 0, flat));
+            ren.drawGradientRect({0.f, 0.f, viewW, 190.f},
                                  nxui::Color(0.f, 0.f, 0.f, scrim),
                                  nxui::Color(0.f, 0.f, 0.f, 0.f));
-            ren.drawGradientRect({0.f, 720.f - 220.f, 1280.f, 220.f},
+            ren.drawGradientRect({0.f, viewH - 220.f, viewW, 220.f},
                                  nxui::Color(0.f, 0.f, 0.f, 0.f),
                                  nxui::Color(0.f, 0.f, 0.f, scrim * 1.1f));
         }
@@ -12570,26 +12640,28 @@ void WiiUMenuApp::onRender(nxui::Renderer& ren) {
             const nxui::Color clear(0.f, 0.f, 0.f, 0.f);
             const nxui::Color edge(0.f, 0.f, 0.f, edgeAlpha);
             const nxui::Color mid(0.f, 0.f, 0.f, midAlpha);
-            ren.drawGradientRect({0.f, 0.f, 1280.f, kHalf}, edge, mid);
-            ren.drawGradientRect({0.f, kHalf, 1280.f, kHalf}, mid, clear);
-            ren.drawGradientRect({0.f, 720.f - kHalf * 2.f, 1280.f, kHalf}, clear, mid);
-            ren.drawGradientRect({0.f, 720.f - kHalf, 1280.f, kHalf}, mid, edge);
-            ren.drawGradientRectH({0.f, 0.f, kHalf, 720.f}, edge, mid);
-            ren.drawGradientRectH({kHalf, 0.f, kHalf, 720.f}, mid, clear);
-            ren.drawGradientRectH({1280.f - kHalf * 2.f, 0.f, kHalf, 720.f}, clear, mid);
-            ren.drawGradientRectH({1280.f - kHalf, 0.f, kHalf, 720.f}, mid, edge);
+            ren.drawGradientRect({0.f, 0.f, viewW, kHalf}, edge, mid);
+            ren.drawGradientRect({0.f, kHalf, viewW, kHalf}, mid, clear);
+            ren.drawGradientRect({0.f, viewH - kHalf * 2.f, viewW, kHalf}, clear, mid);
+            ren.drawGradientRect({0.f, viewH - kHalf, viewW, kHalf}, mid, edge);
+            ren.drawGradientRectH({0.f, 0.f, kHalf, viewH}, edge, mid);
+            ren.drawGradientRectH({kHalf, 0.f, kHalf, viewH}, mid, clear);
+            ren.drawGradientRectH({viewW - kHalf * 2.f, 0.f, kHalf, viewH}, clear, mid);
+            ren.drawGradientRectH({viewW - kHalf, 0.f, kHalf, viewH}, mid, edge);
         }
     }
     if (m_returnFadeTimer > 0.f) {
         float alpha = m_returnFadeTimer / kReturnFadeInDur;
-        ren.drawRect({0, 0, 1280, 720}, nxui::Color(0, 0, 0, alpha));
+        ren.drawRect({0, 0, ren.layoutWidth(), ren.layoutHeight()},
+                     nxui::Color(0, 0, 0, alpha));
     }
     if (m_tutorialStartupFadeTimer > 0.f &&
         (m_tutorialStartupFadeDeadlineTick == 0 ||
          armGetSystemTick() < m_tutorialStartupFadeDeadlineTick)) {
         float t = std::clamp(m_tutorialStartupFadeTimer / kTutorialStartupFadeDur, 0.f, 1.f);
         float alpha = nxui::Easing::outCubic(t);
-        ren.drawRect({0, 0, 1280, 720}, nxui::Color(1.f, 1.f, 1.f, alpha));
+        ren.drawRect({0, 0, ren.layoutWidth(), ren.layoutHeight()},
+                     nxui::Color(1.f, 1.f, 1.f, alpha));
     } else if (m_tutorialStartupFadeTimer > 0.f) {
         m_tutorialStartupFadeTimer = 0.f;
         m_tutorialStartupFadeDeadlineTick = 0;
@@ -12650,4 +12722,558 @@ void WiiUMenuApp::onRender(nxui::Renderer& ren) {
         m_debugOverlay->render(ren, app().input(), m_showDebugOverlay);
     }
 #endif
+}
+
+// ---------------------------------------------------------------------------
+// HOME layout projection (portrait derived layout + dense packing) and the
+// Lock Sign-in flow. Restored from SwitchU 1.4.2: the merge kept every call
+// site but not these definitions.
+// ---------------------------------------------------------------------------
+
+int WiiUMenuApp::activeGridColumns() const {
+    return m_layoutMetrics.gridColumns(m_config.gridColumns);
+}
+
+int WiiUMenuApp::activeGridRows() const {
+    return m_layoutMetrics.gridRows(m_config.gridRows);
+}
+
+int WiiUMenuApp::landscapeGridColumns() const {
+    return std::clamp(m_config.gridColumns, 1, 8);
+}
+
+int WiiUMenuApp::landscapeGridRows() const {
+    return std::clamp(m_config.gridRows, 1, 5);
+}
+
+bool WiiUMenuApp::portraitLayoutDerived() const {
+    return m_layoutMetrics.isPortrait() && !m_config.separatePortraitLayout;
+}
+
+const std::vector<std::uint64_t>& WiiUMenuApp::viewLayoutSlots() const {
+    if (!m_layoutMetrics.isPortrait())
+        return m_layoutSlots;
+    if (m_config.separatePortraitLayout && !m_portraitLayoutSlots.empty())
+        return m_portraitLayoutSlots;
+    return m_derivedPortraitSlots;
+}
+
+std::vector<std::uint64_t>& WiiUMenuApp::mutableLayoutSlots() {
+    if (m_layoutMetrics.isPortrait()) {
+        ensurePortraitLayoutEditable();
+        return m_portraitLayoutSlots;
+    }
+    return m_layoutSlots;
+}
+
+void WiiUMenuApp::refreshDerivedPortraitLayout() {
+    m_derivedPortraitSlots = packDenseLayout(
+        m_layoutSlots,
+        landscapeGridColumns(), landscapeGridRows(),
+        activeGridColumns(), activeGridRows());
+}
+
+void WiiUMenuApp::ensurePortraitLayoutEditable() {
+    if (!m_layoutMetrics.isPortrait())
+        return;
+    const bool wasSeparate = m_config.separatePortraitLayout;
+    if (!m_config.separatePortraitLayout) {
+        m_config.separatePortraitLayout = true;
+        m_config.save();
+        m_accessibility.announce(nxui::I18n::instance().tr(
+            "layout.separate_portrait_enabled",
+            "Separate portrait layout enabled"), true, true);
+    }
+    if (m_portraitLayoutSlots.empty()) {
+        if (m_derivedPortraitSlots.empty())
+            refreshDerivedPortraitLayout();
+        m_portraitLayoutSlots = m_derivedPortraitSlots;
+        m_layoutDirty = true;
+    }
+    (void)wasSeparate;
+}
+
+void WiiUMenuApp::setSeparatePortraitLayout(bool enabled) {
+    if (m_config.separatePortraitLayout == enabled)
+        return;
+    m_config.separatePortraitLayout = enabled;
+    m_config.save();
+    if (enabled) {
+        if (m_portraitLayoutSlots.empty()) {
+            refreshDerivedPortraitLayout();
+            m_portraitLayoutSlots = m_derivedPortraitSlots;
+            m_layoutDirty = true;
+            saveMenuLayout();
+        }
+    } else if (m_layoutMetrics.isPortrait()) {
+        // Fall back to landscape-derived projection; keep portraitSlots stored
+        // so re-enabling restores the user's portrait arrangement.
+        refreshDerivedPortraitLayout();
+    }
+    if (m_openFolderId == 0 && m_grid && !m_allApps.empty())
+        reflowHomeGrid();
+    else if (m_grid)
+        reflowHomeShell();
+}
+
+std::vector<std::uint64_t> WiiUMenuApp::packDenseLayout(
+    const std::vector<std::uint64_t>& source,
+    int sourceCols, int sourceRows,
+    int destCols, int destRows) const {
+    sourceCols = std::max(1, sourceCols);
+    sourceRows = std::max(1, sourceRows);
+    destCols = std::max(1, destCols);
+    destRows = std::max(1, destRows);
+    const int srcPerPage = std::max(1, sourceCols * sourceRows);
+    const int dstPerPage = std::max(1, destCols * destRows);
+
+    auto spanOf = [&](std::uint64_t id) -> std::pair<int, int> {
+        if (const auto* widget = m_widgetStore.find(
+                switchu::widgets::widgetIdFromTitleId(id))) {
+            const auto size = switchu::widgets::demoteWidgetTileToFit(
+                widget->type, widget->size, AppLayoutMode::Grid,
+                destCols, destRows);
+            return {std::max(1, size.columns), std::max(1, size.rows)};
+        }
+        const auto size = switchu::widgets::demoteGameTileToFit(
+            gameGridSize(id, AppLayoutMode::Grid), destCols, destRows);
+        return {std::max(1, size.columns), std::max(1, size.rows)};
+    };
+
+    // Pack landscape page → portrait page (same index when it fits). Within a
+    // page, first-fit only accepts cells where the demoted footprint fits —
+    // never park a 2×3 on column 2 of a 3-wide grid (that forced 1×1 demotion).
+    std::vector<std::uint64_t> out;
+    std::vector<bool> reserved;
+    auto ensurePages = [&](int pageCount) {
+        const std::size_t need =
+            static_cast<std::size_t>(std::max(1, pageCount) * dstPerPage);
+        if (out.size() < need) {
+            out.resize(need, 0);
+            reserved.resize(need, false);
+        }
+    };
+    auto fitsAt = [&](int index, int spanColumns, int spanRows) {
+        if (index < 0 || index >= static_cast<int>(out.size()))
+            return false;
+        const int local = index % dstPerPage;
+        const int column = local % destCols;
+        const int row = local / destCols;
+        if (column + spanColumns > destCols || row + spanRows > destRows)
+            return false;
+        for (int dy = 0; dy < spanRows; ++dy) {
+            for (int dx = 0; dx < spanColumns; ++dx) {
+                const int cell = index + dy * destCols + dx;
+                if (cell >= static_cast<int>(out.size()) ||
+                    out[static_cast<std::size_t>(cell)] != 0 ||
+                    reserved[static_cast<std::size_t>(cell)])
+                    return false;
+            }
+        }
+        return true;
+    };
+    auto occupy = [&](int index, int spanColumns, int spanRows, std::uint64_t id) {
+        out[static_cast<std::size_t>(index)] = id;
+        for (int dy = 0; dy < spanRows; ++dy)
+            for (int dx = 0; dx < spanColumns; ++dx)
+                reserved[static_cast<std::size_t>(index + dy * destCols + dx)] =
+                    true;
+    };
+
+    const int srcPages = std::max(1,
+        (static_cast<int>(source.size()) + srcPerPage - 1) / srcPerPage);
+    std::unordered_set<std::uint64_t> seen;
+    seen.reserve(source.size());
+    int spillPage = 0;
+
+    for (int srcPage = 0; srcPage < srcPages; ++srcPage) {
+        std::vector<std::uint64_t> pageItems;
+        const int srcBegin = srcPage * srcPerPage;
+        const int srcEnd = std::min(srcBegin + srcPerPage,
+                                    static_cast<int>(source.size()));
+        for (int i = srcBegin; i < srcEnd; ++i) {
+            const std::uint64_t tid = source[static_cast<std::size_t>(i)];
+            if (tid == 0 || !seen.insert(tid).second)
+                continue;
+            pageItems.push_back(tid);
+        }
+        if (pageItems.empty()) {
+            // Keep page alignment so later landscape pages stay put.
+            spillPage = std::max(spillPage, srcPage + 1);
+            ensurePages(spillPage);
+            continue;
+        }
+
+        // Prefer the matching portrait page index; never go backwards so prior
+        // landscape pages keep their room (trailing empties OK, no reshuffle).
+        int destPage = std::max(spillPage, srcPage);
+        for (const std::uint64_t id : pageItems) {
+            const auto [spanColumns, spanRows] = spanOf(id);
+            bool placed = false;
+            for (int page = destPage; !placed; ++page) {
+                ensurePages(page + 1);
+                const int pageStart = page * dstPerPage;
+                for (int local = 0; local < dstPerPage; ++local) {
+                    const int index = pageStart + local;
+                    if (!fitsAt(index, spanColumns, spanRows))
+                        continue;
+                    occupy(index, spanColumns, spanRows, id);
+                    destPage = page;
+                    placed = true;
+                    break;
+                }
+            }
+        }
+        spillPage = destPage;
+        // Next landscape page prefers its own index when there's room.
+        if (srcPage + 1 > spillPage)
+            spillPage = srcPage + 1;
+    }
+
+    const int minSlots = std::max(dstPerPage * kMinHomePages,
+                                  static_cast<int>(out.size()));
+    const int rounded = ((minSlots + dstPerPage - 1) / dstPerPage) * dstPerPage;
+    if (static_cast<int>(out.size()) < rounded) {
+        out.resize(static_cast<std::size_t>(rounded), 0);
+        reserved.resize(out.size(), false);
+    }
+    return out;
+}
+
+nxui::Rect WiiUMenuApp::homeGridRect() const {
+    if (!m_layoutMetrics.isPortrait()) {
+        if (m_openFolderId != 0)
+            return kFolderGridRect;
+        return {kGridRectX, kGridRectY, homeGridRectW(), homeGridRectH()};
+    }
+    const bool singleRowStrip = m_appLayoutMode == AppLayoutMode::DynamicLine
+        && m_openFolderId == 0;
+    return m_layoutMetrics.gridBand(m_openFolderId != 0, singleRowStrip);
+}
+
+void WiiUMenuApp::syncLockAuthToThemeShop() {
+    if (!m_themeShop) return;
+    m_themeShop->setLockAuthModeState(m_config.lockAuthMode);
+    m_themeShop->setLockAuthGuardState(m_config.lockAuthGuardSettings);
+    m_themeShop->setLockAuthEnabledState(m_lockAuthStore.isEnabled());
+}
+
+bool WiiUMenuApp::beginLockAuthOverlayOrPassword(switchu::lockauth::Mode mode,
+                                                 bool resumeIntent) {
+    m_lockAuthResumeIntent = resumeIntent;
+    m_lockAuthPasswordConfirm = false;
+    m_lockAuthPasswordFirst.clear();
+    if (mode == switchu::lockauth::Mode::Password) {
+        promptLockAuthPassword();
+        return true;
+    }
+    if (!m_lockAuthOverlay)
+        return false;
+    if (m_lockAuthFlow == LockAuthFlow::Enroll)
+        m_lockAuthOverlay->beginEnroll(mode);
+    else if (m_lockAuthFlow == LockAuthFlow::Unlock)
+        m_lockAuthOverlay->beginUnlock(mode, resumeIntent);
+    else
+        m_lockAuthOverlay->beginVerify(mode);
+    focusManager().setFocus(m_lockAuthOverlay.get());
+    return true;
+}
+
+void WiiUMenuApp::promptLockAuthPassword() {
+    auto& i18n = nxui::I18n::instance();
+    std::string title;
+    std::string guide = i18n.tr(
+        "lockauth.hint_password",
+        "Password · at least 4 characters · OK to confirm");
+    if (m_lockAuthPasswordLockout > 0.f) {
+        char buf[64];
+        std::snprintf(buf, sizeof(buf),
+                      i18n.tr("lockauth.try_again_in", "Try again in %.0fs").c_str(),
+                      std::ceil(m_lockAuthPasswordLockout));
+        title = buf;
+        guide = i18n.tr("lockauth.rate_limited", "Wait a moment, then try again.");
+    } else if (m_lockAuthFlow == LockAuthFlow::Enroll) {
+        title = m_lockAuthPasswordConfirm
+            ? i18n.tr("lockauth.confirm_again", "Enter it again")
+            : i18n.tr("lockauth.enroll_password", "Choose a password (4+ characters)");
+        guide = i18n.tr("lockauth.enroll_password_guide",
+                        "Use at least 4 characters, then press OK.");
+    } else if (m_lockAuthFlow == LockAuthFlow::Unlock) {
+        title = i18n.tr("lockauth.unlock", "Sign in");
+    } else {
+        title = i18n.tr("lockauth.verify", "Confirm Sign-in");
+    }
+
+    requestTextEntry(title, guide, "", switchu::lockauth::kMaxPasswordLength, true,
+                     [this](const std::string& value) {
+                         handleLockAuthPasswordAccepted(value);
+                     });
+    // Override cancel so we clear the Sign-in flow instead of only restoring focus.
+    if (m_textEntry) {
+        m_textEntry->onCancel([this]() {
+            handleLockAuthPasswordCancelled();
+        });
+    }
+}
+
+void WiiUMenuApp::handleLockAuthPasswordCancelled() {
+    using PA = switchu::lockauth::LockAuthOverlay::PendingAction;
+    m_lockAuthPasswordConfirm = false;
+    m_lockAuthPasswordFirst.clear();
+    handleLockAuthDone(PA::Cancelled);
+    if (m_themeShop && m_themeShop->isActive())
+        focusManager().setFocus(m_themeShop.get());
+    else if (m_lockViewActive && m_lockScreen)
+        focusManager().setFocus(m_lockScreen.get());
+}
+
+void WiiUMenuApp::handleLockAuthPasswordAccepted(const std::string& value) {
+    using PA = switchu::lockauth::LockAuthOverlay::PendingAction;
+    auto& i18n = nxui::I18n::instance();
+
+    if (m_lockAuthPasswordLockout > 0.f) {
+        promptLockAuthPassword();
+        return;
+    }
+
+    if (m_lockAuthFlow == LockAuthFlow::Enroll) {
+        if (static_cast<int>(value.size()) < switchu::lockauth::kMinPasswordLength) {
+            m_audio.playSfx(Sfx::ModalShow);
+            // Re-prompt with the same enroll title; guide already states 4+.
+            promptLockAuthPassword();
+            return;
+        }
+        if (!m_lockAuthPasswordConfirm) {
+            m_lockAuthPasswordFirst = value;
+            m_lockAuthPasswordConfirm = true;
+            promptLockAuthPassword();
+            return;
+        }
+        if (value != m_lockAuthPasswordFirst) {
+            m_lockAuthPasswordConfirm = false;
+            m_lockAuthPasswordFirst.clear();
+            m_audio.playSfx(Sfx::ModalShow);
+            promptLockAuthPassword();
+            return;
+        }
+        m_lockAuthPasswordConfirm = false;
+        m_lockAuthPasswordFirst.clear();
+        const auto secret = switchu::lockauth::secretFromPassword(value);
+        const bool ok = m_lockAuthStore.enroll(switchu::lockauth::Mode::Password, secret);
+        if (ok) {
+            m_config.lockAuthMode = static_cast<int>(switchu::lockauth::Mode::Password);
+            m_config.save();
+            DebugLog::log("[lockauth] enrolled mode=password");
+        }
+        m_lockAuthFlow = LockAuthFlow::None;
+        m_lockAuthPendingMode = 0;
+        syncLockAuthToThemeShop();
+        m_audio.playSfx(Sfx::Activate);
+        if (m_themeShop && m_themeShop->isActive())
+            focusManager().setFocus(m_themeShop.get());
+        return;
+    }
+
+    const auto secret = switchu::lockauth::secretFromPassword(value);
+    if (!m_lockAuthStore.verify(secret)) {
+        ++m_lockAuthPasswordFails;
+        m_audio.playSfx(Sfx::ModalShow);
+        if (m_lockAuthPasswordFails >= switchu::lockauth::kFailLimit) {
+            m_lockAuthPasswordLockout = switchu::lockauth::kFailLockoutSec;
+            m_lockAuthPasswordFails = 0;
+        }
+        promptLockAuthPassword();
+        return;
+    }
+
+    m_lockAuthPasswordFails = 0;
+    m_lockAuthPasswordLockout = 0.f;
+    m_audio.playSfx(Sfx::Activate);
+    if (m_lockAuthFlow == LockAuthFlow::Unlock) {
+        handleLockAuthDone(m_lockAuthResumeIntent ? PA::UnlockResume : PA::UnlockHome);
+        return;
+    }
+    handleLockAuthDone(PA::VerifyOk);
+    (void)i18n;
+}
+
+void WiiUMenuApp::beginLockAuthEnroll(int mode) {
+    mode = std::clamp(mode, 1, 4);
+    auto startEnroll = [this, mode]() {
+        m_lockAuthFlow = LockAuthFlow::Enroll;
+        m_lockAuthPendingMode = mode;
+        beginLockAuthOverlayOrPassword(switchu::lockauth::modeFromInt(mode), false);
+    };
+    if (m_lockAuthStore.isEnabled() && m_config.lockAuthGuardSettings) {
+        gateLockAuthSettingsChange(std::move(startEnroll));
+        return;
+    }
+    startEnroll();
+}
+
+void WiiUMenuApp::beginLockAuthDisable() {
+    if (!m_lockAuthStore.isEnabled()) {
+        m_config.lockAuthMode = 0;
+        m_config.save();
+        syncLockAuthToThemeShop();
+        return;
+    }
+    auto doDisable = [this]() {
+        m_lockAuthStore.clear();
+        m_config.lockAuthMode = 0;
+        m_config.save();
+        syncLockAuthToThemeShop();
+        DebugLog::log("[lockauth] Sign-in disabled");
+    };
+    if (m_config.lockAuthGuardSettings) {
+        gateLockAuthSettingsChange(std::move(doDisable));
+        return;
+    }
+    doDisable();
+}
+
+bool WiiUMenuApp::gateLockAuthSettingsChange(std::function<void()> afterVerify) {
+    if (!m_lockAuthStore.isEnabled() || !m_config.lockAuthGuardSettings) {
+        if (afterVerify) afterVerify();
+        return true;
+    }
+    m_lockAuthPendingAfterVerify = std::move(afterVerify);
+    m_lockAuthFlow = LockAuthFlow::Disable; // reused as "verify then run pending"
+    if (!beginLockAuthOverlayOrPassword(m_lockAuthStore.mode(), false)) {
+        m_lockAuthPendingAfterVerify = {};
+        m_lockAuthFlow = LockAuthFlow::None;
+        return false;
+    }
+    return false;
+}
+
+void WiiUMenuApp::handleLockAuthDone(switchu::lockauth::LockAuthOverlay::PendingAction action) {
+    using PA = switchu::lockauth::LockAuthOverlay::PendingAction;
+    using Flow = LockAuthFlow;
+
+    if (action == PA::Cancelled) {
+        m_lockAuthFlow = Flow::None;
+        m_lockAuthPendingAfterVerify = {};
+        syncLockAuthToThemeShop();
+        if (m_lockViewActive && m_lockScreen)
+            focusManager().setFocus(m_lockScreen.get());
+        else if (m_themeShop && m_themeShop->isActive())
+            focusManager().setFocus(m_themeShop.get());
+        return;
+    }
+
+    if (m_lockAuthFlow == Flow::Unlock) {
+        const bool resume = (action == PA::UnlockResume);
+        m_lockAuthFlow = Flow::None;
+        if (!m_lockScreen) return;
+        if (resume)
+            m_lockScreen->completeResumeAfterAuth();
+        else
+            m_lockScreen->completeUnlockAfterAuth();
+        return;
+    }
+
+    if (m_lockAuthFlow == Flow::Enroll && action == PA::EnrollDone) {
+        const auto mode = switchu::lockauth::modeFromInt(m_lockAuthPendingMode);
+        const bool ok = m_lockAuthStore.enroll(
+            mode, m_lockAuthOverlay->pendingSecret(),
+            m_lockAuthOverlay->pendingPinLength());
+        if (ok) {
+            m_config.lockAuthMode = m_lockAuthPendingMode;
+            m_config.save();
+            DebugLog::log("[lockauth] enrolled mode=%d", m_lockAuthPendingMode);
+        }
+        m_lockAuthFlow = Flow::None;
+        m_lockAuthPendingMode = 0;
+        syncLockAuthToThemeShop();
+        if (m_themeShop && m_themeShop->isActive())
+            focusManager().setFocus(m_themeShop.get());
+        return;
+    }
+
+    if ((m_lockAuthFlow == Flow::Disable || m_lockAuthFlow == Flow::ChangeGuard)
+        && action == PA::VerifyOk) {
+        auto pending = std::move(m_lockAuthPendingAfterVerify);
+        m_lockAuthPendingAfterVerify = {};
+        m_lockAuthFlow = Flow::None;
+        if (pending) pending();
+        syncLockAuthToThemeShop();
+        if (m_themeShop && m_themeShop->isActive())
+            focusManager().setFocus(m_themeShop.get());
+        return;
+    }
+
+    m_lockAuthFlow = Flow::None;
+    syncLockAuthToThemeShop();
+}
+
+void WiiUMenuApp::reflowHomeShell() {
+    // Re-apply canvas chrome for the active orientation: layers, wallpaper,
+    // hero, HUD and every overlay that sizes itself from the logical canvas.
+    // Without this a rotate left the layer rects at 1280x720 and clipped the
+    // bottom half of the portrait home screen.
+    const bool portrait = m_layoutMetrics.isPortrait();
+    const float lw = m_layoutMetrics.logicalW();
+    const float lh = m_layoutMetrics.logicalH();
+    const nxui::Rect canvas = m_layoutMetrics.contentCanvas();
+
+    if (m_bgLayer) m_bgLayer->setRect(canvas);
+    if (m_contentLayer) m_contentLayer->setRect(canvas);
+    if (m_overlayLayer) m_overlayLayer->setRect(canvas);
+    if (m_folderBackdrop) m_folderBackdrop->setRect(canvas);
+    if (m_folderZoom) m_folderZoom->setRect(canvas);
+    if (m_background) {
+        m_background->setRect(canvas);
+        // Portrait fills the tall canvas; leaving portrait restores the active
+        // theme's own fit so one visit to Flip-Grip does not leave landscape
+        // permanently cropped.
+        auto cfg = m_background->config();
+        bool cover = cfg.imageCover;
+        if (portrait) {
+            cover = true;
+        } else if (ThemePreset* preset = findPresetPtr(m_activePresetName)) {
+            cover = preset->background.imageCover;
+        }
+        if (cover != cfg.imageCover) {
+            cfg.imageCover = cover;
+            m_background->setConfig(cfg);
+        }
+    }
+    if (m_steamGridDbBackdrop) {
+        m_steamGridDbBackdrop->setRect(canvas);
+        applySteamGridDbHeroPresentation();
+    }
+    if (m_topHud) {
+        m_topHud->setRect(m_layoutMetrics.topHud());
+        m_topHud->layout();
+    }
+    m_sidebar.setCanvasSize(lw, lh);
+
+    const float canvasW = portrait ? lw : 1280.f;
+    const float canvasH = portrait ? lh : 720.f;
+    if (m_contextMenu) m_contextMenu->setCanvasSize(canvasW, canvasH);
+    if (m_progressDialog) m_progressDialog->setCanvasSize(canvasW, canvasH);
+    if (m_lockScreen) m_lockScreen->setCanvasSize(canvasW, canvasH);
+    if (m_lockAuthOverlay) m_lockAuthOverlay->setCanvasSize(canvasW, canvasH);
+    if (m_launchAnim) m_launchAnim->setCanvasSize(canvasW, canvasH);
+    if (m_folderBackdrop) m_folderBackdrop->setCanvasSize(canvasW, canvasH);
+    if (m_quickSettings) m_quickSettings->setCanvasSize(canvasW, canvasH);
+    if (m_gameOptions) m_gameOptions->setCanvasSize(canvasW, canvasH);
+    if (m_folderOptions) m_folderOptions->setCanvasSize(canvasW, canvasH);
+    if (m_settings) m_settings->setCanvasSize(canvasW, canvasH);
+    if (m_themeShop) m_themeShop->setCanvasSize(canvasW, canvasH);
+    if (m_steamGridDbPicker) m_steamGridDbPicker->setCanvasSize(canvasW, canvasH);
+    if (m_heroCustomize) m_heroCustomize->setCanvasSize(canvasW, canvasH);
+    if (m_controllerTest) m_controllerTest->setCanvasSize(canvasW, canvasH);
+    if (m_profileCarousel) m_profileCarousel->setCanvasSize(canvasW, canvasH);
+    if (m_textEntry) m_textEntry->setCanvasSize(canvasW, canvasH);
+    if (m_wallpaperPicker) m_wallpaperPicker->setCanvasSize(canvasW, canvasH);
+    if (m_autoThemeScreen) m_autoThemeScreen->setCanvasSize(canvasW, canvasH);
+    if (m_allAppsScreen) m_allAppsScreen->setCanvasSize(canvasW, canvasH);
+
+    const bool dynamicLine = m_appLayoutMode == AppLayoutMode::DynamicLine
+        && m_openFolderId == 0;
+    m_sidebar.setDynamicLineLayout(dynamicLine);
+    if (m_grid)
+        m_grid->setRect(homeGridRect());
 }

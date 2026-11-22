@@ -1072,7 +1072,8 @@ void TextEntryScreen::onRender(nxui::Renderer& ren) {
     if (!isActive() || !m_theme || !m_font || !m_smallFont)
         return;
     const float alpha = m_alpha.value();
-    ren.drawRect({0.f, 0.f, 1280.f, 720.f},
+    // Scrim covers the live logical canvas (720x1280 in Flip-Grip).
+    ren.drawRect({0.f, 0.f, m_canvasW, m_canvasH},
                  nxui::Color::black().withAlpha(0.72f * alpha));
     // Flat, opaque panel for maximum contrast / readability.
     ren.drawRoundedRect(rect(), m_theme->panelBase.withAlpha(0.96f * alpha), 26.f);

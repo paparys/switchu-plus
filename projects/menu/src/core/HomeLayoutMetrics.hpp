@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/HomeOrientation.hpp"
+#include <nxui/core/Types.hpp>
 #include <algorithm>
 #include <utility>
 
@@ -18,6 +19,8 @@ struct HomeLayoutMetrics {
     static constexpr int kMaxLandscapeColumns = 8;
     static constexpr int kMaxLandscapeRows = 5;
 
+    static constexpr float kTopHudH = 90.f;
+
     HomeOrientation orientation = HomeOrientation::Landscape0;
 
     bool isPortrait() const { return homeOrientationIsPortrait(orientation); }
@@ -33,6 +36,40 @@ struct HomeLayoutMetrics {
     int gridRows(int savedRows) const {
         return isPortrait() ? kPortraitRows
                             : std::clamp(savedRows, 1, kMaxLandscapeRows);
+    }
+
+    // Applet strip band across the top of the canvas.
+    nxui::Rect topHud() const {
+        return {0.f, 0.f, logicalW(), kTopHudH};
+    }
+
+    // Portrait single-row applet strip (under HUD).
+    float portraitSingleRowStripY() const { return kTopHudH + 8.f; }
+    float portraitSingleRowStripBottomY() const {
+        return portraitSingleRowStripY() + 56.f;
+    }
+
+    // Full logical canvas — wallpaper / wara-wara best-fit area.
+    nxui::Rect contentCanvas() const {
+        return {0.f, 0.f, logicalW(), logicalH()};
+    }
+
+    nxui::Rect pageIndicator() const {
+        const float y = logicalH() - 28.f - 7.f;
+        return {0.f, y, logicalW(), 28.f};
+    }
+
+    // Vertically centred grid band between the HUD (plus the portrait
+    // single-row applet strip when present) and the page indicator.
+    nxui::Rect gridBand(bool inFolder = false, bool singleRowStrip = false) const {
+        float hardTop = inFolder ? 148.f : kTopHudH;
+        if (singleRowStrip && !inFolder)
+            hardTop = kTopHudH + 8.f + 56.f + 10.f; // strip under HUD
+        const float hardBottom = pageIndicator().y;
+        const float mid = logicalH() * 0.5f;
+        const float half = std::min(mid - hardTop, hardBottom - mid);
+        const float top = mid - half;
+        return {0.f, top, logicalW(), std::max(1.f, half * 2.f)};
     }
 
     // A saved span that does not fit the active grid shrinks by halves until it

@@ -407,20 +407,6 @@ void Renderer::endFrame() {
     flush();
 }
 
-void Renderer::setLayoutOrientation(DisplayOrientation orientation,
-                                    float logicalW, float logicalH) {
-    m_layoutOrientation = orientation;
-    const bool portrait = orientation == DisplayOrientation::Rot90
-        || orientation == DisplayOrientation::Rot270;
-    if (portrait) {
-        m_layoutW = logicalW > 0.f ? logicalW : static_cast<float>(m_gpu.height());
-        m_layoutH = logicalH > 0.f ? logicalH : static_cast<float>(m_gpu.width());
-    } else {
-        m_layoutW = 0.f;
-        m_layoutH = 0.f;
-    }
-}
-
 Rect Renderer::layoutClipToFramebuffer(const Rect& logical) const {
     const float fbW = static_cast<float>(m_gpu.width());
     const float fbH = static_cast<float>(m_gpu.height());
@@ -495,15 +481,6 @@ Rect Renderer::layoutToFramebuffer(const Rect& logical) const {
     const float minY = std::min(std::min(c0.y, c1.y), std::min(c2.y, c3.y));
     const float maxY = std::max(std::max(c0.y, c1.y), std::max(c2.y, c3.y));
     return {minX, minY, maxX - minX, maxY - minY};
-}
-
-void Renderer::drawTextureFramebufferCover(const Texture* tex, const Color& tint,
-                                           float scale) {
-    const float s = scale > 0.01f ? scale : 1.f;
-    const float w = layoutWidth();
-    const float h = layoutHeight();
-    const Rect dest{(w - w * s) * 0.5f, (h - h * s) * 0.5f, w * s, h * s};
-    drawTexture(tex, dest, tint);
 }
 
 void Renderer::flush() {

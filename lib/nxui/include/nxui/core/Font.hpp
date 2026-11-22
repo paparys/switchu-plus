@@ -34,6 +34,9 @@ public:
     // Extra faces consulted when the primary font lacks a glyph (CJK).
     bool addFallbackFromMemory(const void* data, std::size_t size);
     void clearFallbacks();
+    // Face that can draw `cp`: the primary, or the first fallback that has it.
+    TTF_Font* fontForCodepoint(std::uint32_t cp) const;
+    bool primaryCovers(const std::string& text) const;
 
     // Render a string to a texture (cached) and draw it
     void draw(Renderer& ren, const std::string& text,
@@ -65,6 +68,8 @@ private:
     Texture* getOrRender(GpuDevice& gpu, Renderer& ren, const std::string& text,
                          float scale);
     TTF_Font* fontForPixels(int pixelSize);
+    // Rasterize `text` with the fallback faces participating (CJK runs).
+    SDL_Surface* renderTextSurface(const std::string& text) const;
 
     struct AtlasGlyph {
         int page = -1;
@@ -89,6 +94,9 @@ private:
     void clearAtlases();
 
     TTF_Font* m_font = nullptr;
+    // Fallback faces (shared CJK fonts) at the same point size as the primary.
+    std::vector<TTF_Font*> m_fallbacks;
+    void closePrimary();
     std::string m_path;
     // Extra faces opened at the raster size a scaled label asks for. A handful
     // of sizes covers every scale the UI uses; the base face stays for measure().

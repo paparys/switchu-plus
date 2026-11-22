@@ -1222,3 +1222,19 @@ void LockScreen::render(nxui::Renderer& ren) {
     if (clipped)
         ren.popClipRect();
 }
+
+void LockScreen::completeResumeAfterAuth() {
+    if (!m_active || !m_canResume || m_unlocking)
+        return;
+    if (m_onResume)
+        m_onResume();
+}
+
+void LockScreen::setCanvasSize(float width, float height) {
+    // The clock/curtain composition is authored for 1280×720; the widget rect
+    // only has to cover the live logical canvas so the scrim and touches reach
+    // the edges when Flip-Grip hands us a 720×1280 canvas.
+    setRect({0.f, 0.f,
+             width > 1.f ? width : kScreenW,
+             height > 1.f ? height : 720.f});
+}

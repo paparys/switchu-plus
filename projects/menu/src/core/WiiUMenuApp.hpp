@@ -39,6 +39,7 @@
 #include "settings/GameOptionsScreen.hpp"
 #include "settings/SteamGridDbPickerScreen.hpp"
 #include "settings/WallpaperPickerScreen.hpp"
+#include "settings/HeroCustomizeScreen.hpp"
 #include "settings/FolderOptionsScreen.hpp"
 #include "settings/AutoThemeScreen.hpp"
 #include "settings/ControllerTestScreen.hpp"
@@ -105,7 +106,7 @@ public:
 
 #ifdef SWITCHU_MENU
     void setStartupStatus(const switchu::smi::SystemStatus& status, bool fastReturn = false,
-                          bool startLocked = false);
+                          bool startLocked = false, bool startupBoot = false);
     void setRestartState(const switchu::smi::OperationOutcome& failure,
                          bool fastReturn, bool startLocked,
                          std::uint64_t suspendedTitleId, bool appRunning);
@@ -528,6 +529,7 @@ private:
         NavRight,          // D-pad Right
         NavUp,             // D-pad Up
         NavDown,           // D-pad Down
+        Orientation,       // Left stick click
         Count
     };
     void armHomeChordShortcut(HomeChordShortcut which);
@@ -559,6 +561,10 @@ private:
     /// Sleep-only Lock view (not AppLayoutMode). Curtain unlock restores HOME.
     void enterLockView(bool instant = false);
     void finishExitLockView(bool resumeSuspended);
+    /// PlayGuard / stock pctl: ask the daemon to run the parental PIN prompt.
+    void requestParentalUnlock(switchu::smi::ParentalAuthMode mode,
+                               std::uint64_t titleId = 0,
+                               AccountUid uid = {});
     /// Lock settings guard: hold a code change until the current code is entered.
     void beginLockSettingsVerify(const std::string& uidHex);
     void applyPendingLockChange();
@@ -568,6 +574,9 @@ private:
     // holds a pointer to these two Font objects, so one reload restyles the
     // whole menu, the clock included.
     void applyUiFont();
+    /// Console battery percent/charging from libnx or the daemon, pushed to
+    /// every widget that shows it.
+    void applyConsoleBatteryStatus(int percent, bool charging);
     void refreshLockClockFontEntries();
     void restoreFocusAfterLock();
     void pollSleepNotifications();
@@ -678,6 +687,8 @@ private:
     void applyHomeLayoutTilePresentation();
     // Flip-Grip portrait: swap the logical canvas, projection and grid packing.
     void applyHomeOrientation(HomeOrientation orientation, bool persist = false);
+    // Re-apply the saved orientation after a canvas/operation-mode change.
+    void applyHomeOrientationState(bool persist = false);
     void cycleHomeOrientation();
     HomeOrientation homeOrientation() const { return m_layoutMetrics.orientation; }
     int effectiveGridColumns() const {
@@ -764,6 +775,9 @@ private:
     // See GpuDevice::remountDisplayForCaptureMitm.
     bool                     m_ftCaptureRemountProbed = false;
     bool                     m_ftCaptureRemountNeeded = false;
+    // FT's need_capture_remount asked for a remount; polled, never opened per frame.
+    bool                     m_ftAsksRemountFile = false;
+    float                    m_ftRemountFilePollSec = 0.f;
     bool                     m_ftCaptureRemountDone = false;
     // Normal-path idle: drip-destroy unbound streamer MemBlocks.
     float                    m_streamerIdleSec = 0.f;
@@ -830,6 +844,7 @@ private:
     void refreshAllAppsMovement();
     std::shared_ptr<SteamGridDbPickerScreen> m_steamGridDbPicker;
     std::shared_ptr<WallpaperPickerScreen> m_wallpaperPicker;
+    std::shared_ptr<HeroCustomizeScreen> m_heroCustomize;
     std::shared_ptr<FolderOptionsScreen> m_folderOptions;
     std::shared_ptr<AutoThemeScreen>   m_autoThemeScreen;
     std::shared_ptr<ControllerTestScreen> m_controllerTest;
@@ -867,6 +882,7 @@ private:
     std::uint64_t m_lockReturnTitleId = 0;
     int m_lockExitCursorHoldFrames = 0;
     bool m_lockViewActive = false;
+    bool m_parentalLockActive = false; // PlayGuard / stock pctl play-timer lockout
     // Settings guard state (Lock Sign-in's guarded settings, fork dialect).
     bool m_lockSettingsVerified = false;
     bool m_lockVerifySettings = false;
@@ -899,6 +915,10 @@ private:
     nxui::Texture m_batteryConsoleTex;
     nxui::Texture m_batteryJoyconLeftTex;
     nxui::Texture m_batteryJoyconRightTex;
+    nxui::Texture m_batteryProTex;
+    // Joy-Con rail tint for the Batteries widget glyph (neon blue / red).
+    nxui::Color m_batteryRailLeft{0.043f, 0.725f, 0.902f, 1.f};
+    nxui::Color m_batteryRailRight{0.902f, 0.f, 0.071f, 1.f};
 
     std::shared_ptr<nxui::Box> m_bgLayer;
     std::shared_ptr<nxui::Box> m_contentLayer;
@@ -965,7 +985,6 @@ private:
 
     nxui::ThreadPool m_threadPool{2};
     SidebarManager  m_sidebar;
-    HomeLayoutMetrics m_homeLayout;
     AppletLauncher  m_launcher;
     AppListLoader   m_appLoader;
     IconStreamer    m_iconStreamer;
@@ -1107,7 +1126,6 @@ private:
     bool m_consoleBatteryCharging = false;
     std::vector<GlossyIcon::ControllerBattery> m_controllerBatteries;
     float m_controllerBatteryAge = 8.f;
-    int m_lastOperationMode = -1;
     std::vector<AppEntry> m_allApps;
     // Parsed once per hiddenGames change instead of once per title lookup.
     mutable std::vector<std::uint64_t> m_hiddenTitleIdsCache;
@@ -1162,6 +1180,8 @@ private:
     bool m_retainLayoutFlipFocus = false;
     void placeLayoutFlipButton();
     void wireLayoutFlipNavigation();
+    void wireOrientationButtonNavigation();
+    void syncOrientationButtonState();
     // True while a view toggle started from the Change View button must leave
     // focus on it: the grid rebuild must not hand focus to a tile and drag the
     // ring off the button and back.
@@ -1223,7 +1243,6 @@ private:
     HomeLayoutMetrics m_layoutMetrics;
     // separatePortraitLayout keeps the two arrangements apart; the one that is
     // not active rides along in its own vector.
-    std::vector<uint64_t> m_portraitLayoutSlots;
     std::vector<uint64_t> m_landscapeLayoutSlots;
     AppLayoutMode m_appLayoutMode = AppLayoutMode::DynamicLine;
     bool m_settingsNeedRefresh        = false;

@@ -2091,32 +2091,6 @@ void WiiUMenuApp::tickHomeChordShortcutGuards(float dt) {
         enterEditMode();
         m_audio.playSfx(Sfx::Activate);
     });
-    {
-        // R is Atmosphere title override — keep Activate armed while R is held.
-        float& pendingSec =
-            m_pendingHomeChordSec[static_cast<std::size_t>(HomeChordShortcut::Activate)];
-        if (pendingSec >= 0.f) {
-            if (homeChordHasCompanions(input, nxui::Button::A, nxui::Button::R)) {
-                pendingSec = -1.f;
-            } else if (!input.isHeld(nxui::Button::A)) {
-                const float heldFor = pendingSec;
-                pendingSec = -1.f;
-                if (heldFor < kHomeChordTapMaxSec)
-                    tryActivateFocusedHomeIcon();
-            } else {
-                pendingSec += dt;
-                if (pendingSec >= kHomeChordTapMaxSec)
-                    pendingSec = -1.f;
-            }
-        }
-        if (m_editMode || m_navigator.route() != switchu::navigation::Route::Home ||
-            focusRoot() != &rootBox())
-            return;
-        auto* cur = focusManager().current();
-        if (!cur || cur->tag() != "glossy_icon")
-            return;
-        cur->activate();
-    });
     // Page taps/repeats are handled after the D-pad settle calls above.
     settleTapOnly(HomeChordShortcut::Properties, nxui::Button::Plus, [this]() {
 #ifdef SWITCHU_HOMEBREW
@@ -2161,9 +2135,9 @@ void WiiUMenuApp::tickHomeChordShortcutGuards(float dt) {
             && !(m_dialog && m_dialog->isActive())
             && m_config.homeOrientationButton) {
             const auto cycle = sanitizeHomeOrientationCycle(
-                m_config.homeOrientationCycle,
-                m_config.homeOrientation,
-                true);
+                static_cast<std::uint8_t>(m_config.homeOrientationCycle),
+                homeOrientationFromString(m_config.homeOrientation),
+                m_config.homeOrientationButton);
             int enabled = 0;
             for (std::uint8_t i = 0; i < kHomeOrientationCount; ++i) {
                 if (homeOrientationCycleIncludes(cycle, static_cast<HomeOrientation>(i)))

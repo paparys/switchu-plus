@@ -210,7 +210,6 @@ void ThemeShopScreen::show() {
     m_catalogNeedsNetworkRefresh = true;
     m_lastCustomTabIndex = -1;
     m_shopBranchFocused = false;
-    m_shopBranchReveal.setImmediate(0.f);
     if (m_sortLargeTilesTabDirty) {
         buildTabs();
         m_sortLargeTilesTabDirty = false;

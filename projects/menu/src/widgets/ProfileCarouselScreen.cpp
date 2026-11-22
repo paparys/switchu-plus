@@ -367,13 +367,13 @@ void ProfileCarouselScreen::render(nxui::Renderer& ren) {
                      m_theme->textSecondary.withAlpha(0.88f * alpha), 0.90f);
         if (m_profiles.empty()) {
             ren.drawText(i18n.tr("lockselect.loading", "Loading users..."),
-                         {kRowMarginX, kRowY + 52.f}, m_font,
+                         {kRowMarginX, rowY() + 52.f}, m_font,
                          m_theme->textPrimary.withAlpha(alpha), 1.0f);
             return;
         }
     }
 
-    ren.pushClipRect({0.f, kRowY - 40.f, kScreenW, kTileSize + 80.f});
+    ren.pushClipRect({0.f, rowY() - 40.f, screenW(), kTileSize + 80.f});
     for (int i = 0; i < tileCount(); ++i)
         if (i != m_selected)
             drawTile(ren, i, alpha);

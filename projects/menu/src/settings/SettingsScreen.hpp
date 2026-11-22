@@ -2,6 +2,7 @@
 
 #include "TabbedOverlayScreen.hpp"
 #include "core/AppLayoutMode.hpp"
+#include "core/HomeOrientation.hpp"
 #include "widgets/LockClockFonts.hpp"
 #include <cstdint>
 #include <functional>
@@ -60,6 +61,26 @@ public:
     void onAllAppsColumnsChange(IntCb cb) { m_allAppsColumnsCb = std::move(cb); }
     void onAllAppsRowsChange(IntCb cb)    { m_allAppsRowsCb = std::move(cb); }
     void onUiLanguageChange(StringCb cb) { m_uiLanguageCb = std::move(cb); }
+    // Flip-Grip / TATE: HOME orientation and the stick-click cycle button.
+    void onHomeOrientationChange(std::function<void(HomeOrientation)> cb) {
+        m_homeOrientationCb = std::move(cb);
+    }
+    void onHomeOrientationButtonChange(BoolCb cb) {
+        m_homeOrientationButtonCb = std::move(cb);
+    }
+    void onHomeOrientationCycleChange(std::function<void(std::uint8_t)> cb) {
+        m_homeOrientationCycleCb = std::move(cb);
+    }
+    void onSeparatePortraitLayoutChange(BoolCb cb) {
+        m_separatePortraitLayoutCb = std::move(cb);
+    }
+    void setHomeOrientationState(HomeOrientation orientation, bool buttonEnabled,
+                                 int cycleMask, bool separateLayout) {
+        m_homeOrientation = orientation;
+        m_homeOrientationButton = buttonEnabled;
+        m_homeOrientationCycle = cycleMask;
+        m_separatePortraitLayout = separateLayout;
+    }
     void onUiFontChange(StringCb cb) { m_uiFontCb = std::move(cb); }
     void setUiFontState(const std::string& id) {
         m_uiFontId = id.empty() ? "theme" : id;
@@ -595,6 +616,10 @@ private:
     IntCb m_allAppsColumnsCb;
     IntCb m_allAppsRowsCb;
     StringCb m_uiLanguageCb;
+    std::function<void(HomeOrientation)> m_homeOrientationCb;
+    BoolCb m_homeOrientationButtonCb;
+    std::function<void(std::uint8_t)> m_homeOrientationCycleCb;
+    BoolCb m_separatePortraitLayoutCb;
     StringCb m_uiFontCb;
     BoolCb m_clockUse12HourCb;
     BoolCb m_webClockSyncCb;
@@ -734,6 +759,10 @@ private:
     int m_allAppsColumns = 6;
     int m_allAppsRows = 3;
     std::string m_uiLanguageOverride = "auto";
+    HomeOrientation m_homeOrientation = HomeOrientation::Landscape0;
+    bool m_homeOrientationButton = true;
+    int m_homeOrientationCycle = 0x0F;
+    bool m_separatePortraitLayout = false;
     std::string m_uiFontId = "theme";
     std::vector<switchu::lockfonts::Entry> m_uiFontEntries;
     bool m_uiFontRebuildPending = false;

@@ -419,6 +419,13 @@ bool AppConfig::load() {
     readJsonOpt(j, "lockSettingsGuard", lockSettingsGuard);
     readJsonOpt(j, "homeOrientation", homeOrientation);
     readJsonOpt(j, "homeOrientationCycle", homeOrientationCycle);
+    readJsonOpt(j, "homeOrientationButton", homeOrientationButton);
+    readJsonOpt(j, "steamGridDbHeroQuality", steamGridDbHeroQuality);
+    readJsonOpt(j, "steamGridDbHeroBlur", steamGridDbHeroBlur);
+    readJsonOpt(j, "steamGridDbScanHeroes", steamGridDbScanHeroes);
+    readJsonOpt(j, "steamGridDbScanLogos", steamGridDbScanLogos);
+    readJsonOpt(j, "steamGridDbScanPosters", steamGridDbScanPosters);
+    readJsonOpt(j, "steamGridDbScanGridWide", steamGridDbScanGridWide);
     readJsonOpt(j, "separatePortraitLayout", separatePortraitLayout);
     readJsonOpt(j, "lockPadCode", lockPadCode);
     lockPadCodes.clear();
@@ -914,6 +921,13 @@ bool AppConfig::save(bool writeUserSettings) const {
     j["lockSettingsGuard"] = lockSettingsGuard;
     j["homeOrientation"] = homeOrientation;
     j["homeOrientationCycle"] = homeOrientationCycle;
+    j["homeOrientationButton"] = homeOrientationButton;
+    j["steamGridDbHeroQuality"] = steamGridDbHeroQuality;
+    j["steamGridDbHeroBlur"] = steamGridDbHeroBlur;
+    j["steamGridDbScanHeroes"] = steamGridDbScanHeroes;
+    j["steamGridDbScanLogos"] = steamGridDbScanLogos;
+    j["steamGridDbScanPosters"] = steamGridDbScanPosters;
+    j["steamGridDbScanGridWide"] = steamGridDbScanGridWide;
     j["separatePortraitLayout"] = separatePortraitLayout;
     j["lockPadCode"] = lockPadCode;
     {

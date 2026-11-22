@@ -271,7 +271,9 @@ void saveFit(const std::string& source, int maxWidth, int maxHeight,
 }
 
 bool load(const std::string& source, int width, int height,
-          std::vector<std::uint8_t>& rgba, const std::atomic<bool>* cancel = nullptr) {
+          std::vector<std::uint8_t>& rgba, const std::atomic<bool>* cancel = nullptr,
+          float focusX = 0.5f, float focusY = 0.5f, bool fill = true,
+          float zoom = 1.f) {
     const SourceStamp stamp = sourceStamp(source);
     if (!stamp.valid) return false;
     const std::string cachePath = cachePathFor(source, width, height, focusX, focusY, fill, zoom);
@@ -320,8 +322,8 @@ bool load(const std::string& source, int width, int height,
 }
 
 void save(const std::string& source, int width, int height,
-          const std::vector<std::uint8_t>& rgba, float focusX, float focusY, bool fill,
-          float zoom) {
+          const std::vector<std::uint8_t>& rgba, float focusX = 0.5f,
+          float focusY = 0.5f, bool fill = true, float zoom = 1.f) {
     const SourceStamp stamp = sourceStamp(source);
     const std::uint64_t expected = static_cast<std::uint64_t>(width)
                                  * static_cast<std::uint64_t>(height) * 4ULL;
@@ -370,17 +372,23 @@ DecodedImage decode(const std::string& source, int outputWidth, int outputHeight
     DecodedImage out;
     out.width = std::max(1, outputWidth);
     out.height = std::max(1, outputHeight);
-    auto cacheSave = [useCache](const std::string& file, int w, int h,
-                                const std::vector<std::uint8_t>& pixels) {
+    // Upstream's framing controls (pan/zoom) are not wired to this fork's
+    // decode yet, so every call crops centred at 1x.
+    constexpr float focusX = 0.5f;
+    constexpr float focusY = 0.5f;
+    constexpr float zoom = 1.f;
+    auto cacheSave = [useCache, fill](const std::string& file, int w, int h,
+                                      const std::vector<std::uint8_t>& pixels) {
         if (useCache)
-            save(file, w, h, pixels);
+            save(file, w, h, pixels, 0.5f, 0.5f, fill, 1.f);
     };
     if (cancel && cancel->load()) {
         out.width = 0;
         out.height = 0;
         return out;
     }
-    if (useCache && load(source, out.width, out.height, out.rgba, cancel))
+    if (useCache && load(source, out.width, out.height, out.rgba, cancel,
+                         0.5f, 0.5f, fill, 1.f))
         return out;
     if (cancel && cancel->load()) {
         out.width = 0;
@@ -405,7 +413,7 @@ DecodedImage decode(const std::string& source, int outputWidth, int outputHeight
         return out;
     }
 
-    if (width == out.width && height == out.height && zoom <= 1.001f) {
+    if (width == out.width && height == out.height) {
         out.rgba.assign(raw, raw + static_cast<std::size_t>(width) * height * 4);
         stbi_image_free(raw);
         cacheSave(source, out.width, out.height, out.rgba);
@@ -556,9 +564,8 @@ DecodedImage decode(const std::string& source, int outputWidth, int outputHeight
     return out;
 }
 
-bool prepare(const std::string& source, int outputWidth, int outputHeight, bool fill,
-             float focusX, float focusY, float zoom) {
-    return !decode(source, outputWidth, outputHeight, fill, focusX, focusY, zoom).rgba.empty();
+bool prepare(const std::string& source, int outputWidth, int outputHeight, bool fill) {
+    return !decode(source, outputWidth, outputHeight, fill).rgba.empty();
 }
 
 void remove(const std::string& source, int outputWidth, int outputHeight) {

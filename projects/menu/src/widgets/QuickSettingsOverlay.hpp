@@ -256,6 +256,9 @@ private:
     bool  m_animating = false;
     float m_animProgress = 0.f;
     float m_uiTime = 0.f;
+    // Logical canvas size (720×1280 portrait / 1280×720 landscape).
+    float m_canvasW = 1280.f;
+    float m_canvasH = 720.f;
 
     ItemIndex   m_selectedItem = ItemIndex::MusicTransport;
     MusicControl m_selectedMusicControl = MusicControl::PlayPause;

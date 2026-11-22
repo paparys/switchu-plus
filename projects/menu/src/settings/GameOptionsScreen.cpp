@@ -62,6 +62,15 @@ GameOptionsScreen::GameOptionsScreen()
 }
 
 void GameOptionsScreen::setIconAnchor(const nxui::Rect& iconRect) {
+    if (isPortraitCanvas()) {
+        // The 920 px landscape sheet does not fit a 720-wide canvas; keep the
+        // slim portrait chrome instead of overriding it with landscape anchors.
+        const float margin = 16.f;
+        setRect({margin, 20.f,
+                 std::max(1.f, m_canvasW - margin * 2.f),
+                 std::max(1.f, m_canvasH - 40.f)});
+        return;
+    }
     float x = (1280.f - kPanelWidth) * 0.5f;
     if (iconRect.width > 0.f) {
         const float iconCenter = iconRect.x + iconRect.width * 0.5f;
@@ -145,13 +154,16 @@ void GameOptionsScreen::invalidateHeaderCache() {
 }
 
 void GameOptionsScreen::refreshArtworkPresence(bool hasHero, bool hasLogo, bool hasIcon,
-                                               bool hasPoster, bool hasPosterWide) {
+                                               bool hasPoster, bool hasPosterWide,
+                                               bool hasHeroPresentation, bool hasSquareCover) {
     // Callers fire this on every SteamGridDB apply and clear. Rebuilding all
     // five tabs (with their i18n strings and row widgets) for a row set that
     // did not change only cost a frame.
     if (m_game.hasHeroArt == hasHero && m_game.hasLogoArt == hasLogo
         && m_game.hasIconArt == hasIcon && m_game.hasPosterArt == hasPoster
-        && m_game.hasPosterWideArt == hasPosterWide)
+        && m_game.hasPosterWideArt == hasPosterWide
+        && m_game.hasHeroPresentation == hasHeroPresentation
+        && m_game.hasSquareCoverArt == hasSquareCover)
         return;
     m_game.hasHeroArt = hasHero;
     m_game.hasLogoArt = hasLogo;

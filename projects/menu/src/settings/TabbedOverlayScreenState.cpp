@@ -5,6 +5,9 @@
 
 namespace {
 
+// Gap between rail cards (matches TabbedOverlayScreen.cpp's rail metrics).
+constexpr float kCardGap = 10.f;
+
 float easeOutCubic(float t) {
     float f = 1.f - t;
     return 1.f - f * f * f;
@@ -373,4 +376,100 @@ float TabbedOverlayScreen::contentTotalHeight() const {
     for (auto& item : items)
         height += itemHeight(item, width);
     return height;
+}
+
+// ── Portrait top rail ────────────────────────────────────────────────────────
+// Flip-Grip portrait has no room for a 260 px column beside the page, so the
+// tabs become one row of square slots under the header and the page takes the
+// full width. Landscape keeps m_tabScrollY as the vertical rail offset; in the
+// strip it is the horizontal offset of that row.
+
+float TabbedOverlayScreen::topRailTotalWidth() const {
+    const int n = std::max(1, topRailSlotCount());
+    constexpr float gap = 10.f;
+    const float size = kTabRowHeight - kCardGap;
+    return (float)n * size + (float)(n - 1) * gap + kTabRailInset * 2.f;
+}
+
+nxui::Rect TabbedOverlayScreen::topRailSlotRect(int slot) const {
+    const nxui::Rect tr = tabsRect();
+    const int n = std::max(1, topRailSlotCount());
+    constexpr float gap = 10.f;
+    const float size = kTabRowHeight - kCardGap;
+    const float rowW = std::max(0.f, topRailTotalWidth() - kTabRailInset * 2.f);
+    float x0 = tr.x + kTabRailInset;
+    if (rowW <= tr.width)
+        x0 = tr.x + (tr.width - rowW) * 0.5f;
+    else
+        x0 -= m_tabScrollY;
+    const int i = std::clamp(slot, 0, n - 1);
+    return { x0 + (float)i * (size + gap), tr.y + kTabRailInset, size, size };
+}
+
+int TabbedOverlayScreen::topRailSlotAt(float x, float y) const {
+    const int n = std::max(1, topRailSlotCount());
+    for (int i = 0; i < n; ++i) {
+        if (topRailSlotRect(i).expanded(8.f).contains(x, y))
+            return i;
+    }
+    return -1;
+}
+
+
+void TabbedOverlayScreen::activateTopRailSlot(int slot) {
+    if (m_tabs.empty())
+        return;
+    const int idx = std::clamp(slot, 0, (int)m_tabs.size() - 1);
+    if (idx == m_tabIndex)
+        return;
+    m_focusArea = FocusArea::Tabs;
+    m_tabSwitchDir = idx > m_tabIndex ? 1 : -1;
+    m_tabIndex = idx;
+    m_contentIdx = 0;
+    m_scrollY = 0.f;
+    m_scrollTarget = 0.f;
+    m_scrollVel = 0.f;
+    m_scrollMomentum = 0.f;
+    m_tabReveal.setImmediate(0.f);
+    m_tabReveal.set(1.f, 0.24f, nxui::Easing::outCubic);
+    m_contentSlideAnim.setImmediate(0.f);
+    m_contentSlideAnim.set(1.f, 0.20f, nxui::Easing::outCubic);
+    m_contentStaggerT = 0.f;
+    closeDropdown(false);
+    rebuildContentItems();
+}
+
+void TabbedOverlayScreen::setCanvasSize(float width, float height) {
+    if (width < 2.f || height < 2.f)
+        return;
+    if (std::abs(width - m_canvasW) < 0.5f && std::abs(height - m_canvasH) < 0.5f)
+        return;
+    m_canvasW = width;
+    m_canvasH = height;
+    // Rail offsets are axis-specific; a canvas change invalidates both.
+    m_tabScrollY = 0.f;
+    m_tabScrollTarget = 0.f;
+    m_tabScrollVel = 0.f;
+    m_tabScrollMomentum = 0.f;
+    applyCanvasChrome();
+}
+
+void TabbedOverlayScreen::applyCanvasChrome() {
+    if (m_fullscreenPanel) {
+        setRect({ 0.f, 0.f, m_canvasW, m_canvasH });
+        setCornerRadius(0.f);
+    } else {
+        // Keep the stock margin on landscape and a slimmer one in portrait, so
+        // the page is not squeezed by 32 px on four sides of a 720 px canvas.
+        const float shortSide = std::min(m_canvasW, m_canvasH);
+        const float margin = std::min(kPanelMargin, std::max(16.f, shortSide * 0.03f));
+        setRect({ margin, margin,
+                  std::max(0.f, m_canvasW - margin * 2.f),
+                  std::max(0.f, m_canvasH - margin * 2.f) });
+        setCornerRadius(kPanelRadius);
+    }
+    if (!m_active)
+        return;
+    rebuildTabBar();
+    rebuildContentItems();
 }

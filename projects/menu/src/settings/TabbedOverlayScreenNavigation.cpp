@@ -946,27 +946,31 @@ void TabbedOverlayScreen::handleTouch(nxui::Input& input) {
             m_touchTarget = TouchTarget::Tab;
             m_touchStartScroll = m_tabScrollY;
             m_touchTabBranch = false;
+            if (useTopTabRail()) {
+                // Portrait strip: slots are laid out in one row and hit-tested
+                // by their own rects, so the shared x offset of the row is
+                // already accounted for.
+                const int slot = topRailSlotAt(tx, ty);
+                m_touchHitIndex = slot;
+                m_touchOnSelected = (slot >= 0 && slot == topRailFocusIndex()
+                    && m_focusArea == FocusArea::Tabs);
+                return;
+            }
             int idx = -1;
-            float cursorY = tr.y + 14.f - m_tabScrollY;
-            float tabH = kTabRowHeight - 10.f;
-            for (int i = 0; i < (int)m_tabs.size(); ++i) {
-                const float groupH = tabGroupExtra(i);
-                if (groupH > 0.f) {
-                    // A tap on a group caption selects the group's first tab.
-                    if (ty >= cursorY && ty < cursorY + groupH) {
-                        idx = i;
-                        break;
-                    }
-                    cursorY += groupH;
-                }
-                if (ty >= cursorY && ty < cursorY + tabH) {
-                    idx = i;
-                    break;
-                }
-            } else {
+            {
+                // Landscape rail: rows are a single column, with optional group
+                // captions and branch rows above some tabs.
                 float cursorY = tr.y + 14.f - m_tabScrollY;
                 float tabH = kTabRowHeight - 10.f;
                 for (int i = 0; i < (int)m_tabs.size(); ++i) {
+                    const float groupH = tabGroupExtra(i);
+                    if (groupH > 0.f) {
+                        if (ty >= cursorY && ty < cursorY + groupH) {
+                            idx = i;
+                            break;
+                        }
+                        cursorY += groupH;
+                    }
                     if (ty >= cursorY && ty < cursorY + tabH) {
                         idx = i;
                         break;
@@ -1070,21 +1074,34 @@ void TabbedOverlayScreen::handleTouch(nxui::Input& input) {
         }
 
         if (m_touchTarget == TouchTarget::Tab) {
-            if (!m_touchScrolling && dy > kPanThreshold && dy > dx) {
+            const bool strip = useTopTabRail();
+            // The strip scrolls sideways, the landscape rail scrolls down.
+            const bool alongRail = strip ? (dx > kPanThreshold && dx > dy)
+                                         : (dy > kPanThreshold && dy > dx);
+            if (!m_touchScrolling && alongRail) {
                 m_touchScrolling = true;
                 m_touchStartY = ty;
+                m_touchStartX = tx;
                 m_touchStartScroll = m_tabScrollY;
                 m_touchLastY = ty;
                 m_touchLastMoveTime = m_uiTime;
                 m_touchScrollVel = 0.f;
             }
             if (m_touchScrolling) {
-                const float totalHeight = tabRailContentHeight();
-                const float maxScroll = std::max(0.f, totalHeight - tr.height);
-                const float next = std::clamp(
-                    m_touchStartScroll - (ty - m_touchStartY), 0.f, maxScroll);
-                m_tabScrollTarget = next;
-                m_tabScrollY = next;
+                if (strip) {
+                    const float maxScroll = std::max(0.f, topRailTotalWidth() - tr.width);
+                    const float next = std::clamp(
+                        m_touchStartScroll - (tx - m_touchStartX), 0.f, maxScroll);
+                    m_tabScrollTarget = next;
+                    m_tabScrollY = next;
+                } else {
+                    const float totalHeight = tabRailContentHeight();
+                    const float maxScroll = std::max(0.f, totalHeight - tr.height);
+                    const float next = std::clamp(
+                        m_touchStartScroll - (ty - m_touchStartY), 0.f, maxScroll);
+                    m_tabScrollTarget = next;
+                    m_tabScrollY = next;
+                }
                 sampleScrollVelocity(ty);
             }
         } else if (m_touchTarget == TouchTarget::Content) {
@@ -1454,6 +1471,27 @@ void TabbedOverlayScreen::onContentUpdate(float dt) {
     stepScrollChase(m_scrollY, m_scrollVel, m_scrollTarget, dt);
     if (!m_tabs.empty()) {
         const nxui::Rect tr = tabsRect();
+        if (useTopTabRail()) {
+            // Portrait: keep the selected slot inside the strip and step the
+            // horizontal offset instead of the vertical one.
+            const float totalWidth = topRailTotalWidth();
+            const float maxTabScroll = std::max(0.f, totalWidth - tr.width);
+            stepScrollMomentum(m_tabScrollY, m_tabScrollTarget, m_tabScrollMomentum,
+                               maxTabScroll, dt);
+            const float flingTarget = m_tabScrollTarget;
+            const int slot = std::clamp(topRailFocusIndex(), 0, std::max(0, topRailSlotCount() - 1));
+            const nxui::Rect unshifted = topRailSlotRect(slot);
+            const float slotLeft = unshifted.x - tr.x + m_tabScrollTarget;
+            const float inset = kTabRailInset + 4.f;
+            if (slotLeft < inset)
+                m_tabScrollTarget = std::max(0.f, m_tabScrollTarget - (inset - slotLeft));
+            else if (slotLeft + unshifted.width > tr.width - inset)
+                m_tabScrollTarget += slotLeft + unshifted.width - (tr.width - inset);
+            m_tabScrollTarget = std::clamp(m_tabScrollTarget, 0.f, maxTabScroll);
+            if (m_tabScrollMomentum != 0.f && m_tabScrollTarget != flingTarget)
+                m_tabScrollMomentum = 0.f;
+            stepScrollChase(m_tabScrollY, m_tabScrollVel, m_tabScrollTarget, dt);
+        } else {
         const float totalHeight = tabRailContentHeight();
         const float maxTabScroll = std::max(0.f, totalHeight - tr.height);
         stepScrollMomentum(m_tabScrollY, m_tabScrollTarget, m_tabScrollMomentum,
@@ -1478,6 +1516,7 @@ void TabbedOverlayScreen::onContentUpdate(float dt) {
         if (m_tabScrollMomentum != 0.f && m_tabScrollTarget != flingTarget)
             m_tabScrollMomentum = 0.f;
         stepScrollChase(m_tabScrollY, m_tabScrollVel, m_tabScrollTarget, dt);
+        }
     }
     m_uiTime += dt;
 

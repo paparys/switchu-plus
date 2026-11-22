@@ -199,6 +199,70 @@ SettingsScreen::Tab settings::tabs::DisplayTab::build(SettingsScreen& screen) {
         t.items.push_back(std::move(it));
     }
 
+    {
+        SettingItem it;
+        it.label = i18n.tr("settings.display.section_portrait", "Flip-Grip / Portrait");
+        it.type = ItemType::Section;
+        t.items.push_back(std::move(it));
+    }
+
+    {
+        // HOME can be held sideways: the canvas becomes 720x1280 and every
+        // overlay lays itself out for the tall panel.
+        SettingItem it;
+        it.type = ItemType::Selector;
+        it.label = i18n.tr("settings.display.home_orientation", "Home orientation");
+        it.description = i18n.tr("settings.display.home_orientation_desc",
+            "Rotate the whole menu for Flip-Grip. Portrait uses a top tab strip in "
+            "settings and a taller grid.");
+        it.options = {
+            i18n.tr("settings.display.orientation_landscape", "Landscape"),
+            i18n.tr("settings.display.orientation_rot90", "Rotate 90\u00B0"),
+            i18n.tr("settings.display.orientation_rot180", "Rotate 180\u00B0"),
+            i18n.tr("settings.display.orientation_rot270", "Rotate 270\u00B0"),
+        };
+        it.intVal = std::clamp(static_cast<int>(screen.m_homeOrientation), 0, 3);
+        it.onChange = [&screen](SettingItem& self) {
+            const int idx = std::clamp(self.intVal, 0, 3);
+            screen.m_homeOrientation = static_cast<HomeOrientation>(idx);
+            if (screen.m_homeOrientationCb)
+                screen.m_homeOrientationCb(screen.m_homeOrientation);
+        };
+        t.items.push_back(std::move(it));
+    }
+
+    {
+        SettingItem it;
+        it.type = ItemType::Toggle;
+        it.label = i18n.tr("settings.display.orientation_button", "Left stick button rotates");
+        it.description = i18n.tr("settings.display.orientation_button_desc",
+            "Click the left stick on HOME to cycle through the enabled orientations.");
+        it.boolVal = screen.m_homeOrientationButton;
+        it.anim01 = it.boolVal ? 1.f : 0.f;
+        it.onChange = [&screen](SettingItem& self) {
+            screen.m_homeOrientationButton = self.boolVal;
+            if (screen.m_homeOrientationButtonCb)
+                screen.m_homeOrientationButtonCb(self.boolVal);
+        };
+        t.items.push_back(std::move(it));
+    }
+
+    {
+        SettingItem it;
+        it.type = ItemType::Toggle;
+        it.label = i18n.tr("settings.display.separate_portrait", "Separate portrait layout");
+        it.description = i18n.tr("settings.display.separate_portrait_desc",
+            "Keep a portrait arrangement of the grid apart from the landscape one.");
+        it.boolVal = screen.m_separatePortraitLayout;
+        it.anim01 = it.boolVal ? 1.f : 0.f;
+        it.onChange = [&screen](SettingItem& self) {
+            screen.m_separatePortraitLayout = self.boolVal;
+            if (screen.m_separatePortraitLayoutCb)
+                screen.m_separatePortraitLayoutCb(self.boolVal);
+        };
+        t.items.push_back(std::move(it));
+    }
+
     // Dock detection changes the same output path this tab configures, so the
     // docked size and carousel rows belong here instead of a separate tab.
     DockedTab::appendTo(screen, t);

@@ -46,6 +46,9 @@ public:
     void render(nxui::Renderer& renderer) override;
 
 private:
+    // Logical canvas (1280x720 landscape, 720x1280 portrait).
+    float m_canvasW = 1280.f;
+    float m_canvasH = 720.f;
     nxui::Rect itemRect(int visibleIndex) const;
     void moveSelection(int direction);
     void activateSelected();

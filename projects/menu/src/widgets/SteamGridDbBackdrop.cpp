@@ -16,6 +16,17 @@
 
 namespace {
 
+// True when both orientation slots resolve to the same crop, so a rotate can
+// retag the uploaded set instead of decoding it again.
+bool presentationEqual(const SteamGridDbManager::HeroPresentation& a,
+                       const SteamGridDbManager::HeroPresentation& b) {
+    constexpr float kEps = 0.0005f;
+    return a.fill == b.fill
+        && std::abs(a.focusX - b.focusX) <= kEps
+        && std::abs(a.focusY - b.focusY) <= kEps
+        && std::abs(a.activeZoom() - b.activeZoom()) <= kEps;
+}
+
 // Cheap existence probe for the decoded hero at the backdrop's canvas. When it
 // is already on the card the worker only has to read it back, so the focus
 // debounce can be skipped and the hero shows a couple of frames sooner.
@@ -393,8 +404,10 @@ void SteamGridDbBackdrop::showArtwork(std::uint64_t heroTitleId,
                                       bool forceReload) {
     // Clearing (heroTitleId == 0) must run even when disabled so folder close /
     // view toggles never leave a stale hero on screen.
-    if (!m_enabled && titleId != 0) return;
-    if (!forceReload && m_requestedTitleId == titleId) return;
+    if (!m_enabled && heroTitleId != 0) return;
+    if (!forceReload && m_requestedTitleId == heroTitleId
+        && m_requestedLogoTitleId == logoTitleId)
+        return;
     // The selection moved: this request already uses the current settings, so a
     // queued rework would only throw away work that just started.
     m_settingsReworkDelay = 0.f;
@@ -421,7 +434,7 @@ void SteamGridDbBackdrop::showArtwork(std::uint64_t heroTitleId,
         && (m_holdDisplayedHero
             || m_sets[m_current].titleId == m_requestedTitleId);
 
-    if (titleId == 0) {
+    if (heroTitleId == 0) {
         cancelPendingDecode();
         m_readyArtwork.reset();
         m_uploadStage = 0;
@@ -482,7 +495,7 @@ void SteamGridDbBackdrop::showArtwork(std::uint64_t heroTitleId,
     // Force reloads clear the negative cache, so a downloaded hero appears
     // without re-probing every other missing title as focus moves past it.
     const auto missingArtwork = std::find(m_missingArtworkTitleIds.begin(),
-                                          m_missingArtworkTitleIds.end(), titleId);
+                                          m_missingArtworkTitleIds.end(), heroTitleId);
     if (!forceReload && missingArtwork != m_missingArtworkTitleIds.end()) {
         cancelPendingDecode();
         m_readyArtwork.reset();
@@ -495,7 +508,7 @@ void SteamGridDbBackdrop::showArtwork(std::uint64_t heroTitleId,
         m_artworkOpacity.set(0.f, 0.22f, nxui::Easing::outCubic);
         if (!scrolling)
             DebugLog::log("[steamgriddb-ui] artwork cleared: title=%016llX has no assets",
-                          static_cast<unsigned long long>(titleId));
+                          static_cast<unsigned long long>(heroTitleId));
         return;
     }
 
@@ -519,10 +532,10 @@ void SteamGridDbBackdrop::showArtwork(std::uint64_t heroTitleId,
             // no artwork, this slot can still be the active set from before the
             // fade-out; the old branch snapped m_fade back to 1 and skipped the
             // configured fade-in.
-            beginCrossfade(i, titleId);
+            beginCrossfade(i, heroTitleId);
             if (!scrolling)
                 DebugLog::log("[steamgriddb-ui] gpu cache hit title=%016llX",
-                              static_cast<unsigned long long>(titleId));
+                              static_cast<unsigned long long>(heroTitleId));
             return;
         }
 
@@ -535,7 +548,8 @@ void SteamGridDbBackdrop::showArtwork(std::uint64_t heroTitleId,
             });
         if (decoded != m_decodedCache.end()) {
             cancelPendingDecode();
-            m_requestedTitleId = titleId;
+            m_requestedTitleId = heroTitleId;
+            m_requestedLogoTitleId = logoTitleId;
             ++m_requestGeneration;
             decoded->generation = m_requestGeneration;
             m_readyArtwork = std::move(*decoded);
@@ -582,7 +596,7 @@ void SteamGridDbBackdrop::showArtwork(std::uint64_t heroTitleId,
     // writes contend with the very decodes the row is waiting for.
     if (!scrolling)
         DebugLog::log("[steamgriddb-ui] cache miss title=%016llX",
-                      static_cast<unsigned long long>(titleId));
+                      static_cast<unsigned long long>(heroTitleId));
 }
 
 SteamGridDbBackdrop::DecodedImage SteamGridDbBackdrop::decodeImage(
@@ -680,18 +694,18 @@ float SteamGridDbBackdrop::displayedHeroLuminance() const {
 void SteamGridDbBackdrop::startPendingDecode(std::uint64_t titleId, int canvasW,
                                              int canvasH, bool useCache) {
     auto state = std::make_shared<DecodeState>();
-    state->artwork.titleId = heroTitleId;
-    state->artwork.logoTitleId = logoTitleId;
-    state->artwork.portrait = portrait;
-    state->artwork.logoOnly = logoOnly;
+    state->artwork.titleId = titleId;
+    // This path decodes the hero and logo of one title; folder overrides are
+    // resolved by the caller passing the id that owns both files.
+    state->artwork.logoTitleId = titleId;
+    // Tag the shape the decode started at: cached artwork is only reused for a
+    // matching canvas orientation.
+    state->artwork.portrait = m_portraitBackdrop;
+    state->artwork.logoOnly = false;
     // Focused current-orientation jobs carry the request generation; opposite
     // warm / neighbour prefetch stay generation 0 so they land in the cache.
     state->artwork.generation =
-        (heroTitleId == m_requestedTitleId
-         && logoTitleId == m_requestedLogoTitleId
-         && portrait == m_portraitBackdrop)
-            ? m_requestGeneration
-            : 0;
+        titleId == m_requestedTitleId ? m_requestGeneration : 0;
 
     const float blur = m_heroBlur;
     // Bake the scrim only when this hero is drawn at full strength; a dimmed
@@ -1186,4 +1200,41 @@ void SteamGridDbBackdrop::onRender(nxui::Renderer& renderer) {
     }
     if (t * artworkOpacity > 0.002f)
         drawSet(renderer, m_sets[m_current], t * artworkOpacity);
+}
+
+void SteamGridDbBackdrop::setPortraitBackdrop(bool portrait) {
+    if (m_portraitBackdrop == portrait)
+        return;
+    const std::uint64_t titleId = m_requestedTitleId;
+    const bool prevPortrait = m_portraitBackdrop;
+    m_portraitBackdrop = portrait;
+
+    // Cancel work baked for the previous slot; keep GPU/CPU warms so a
+    // prefetched opposite crop can swap in on the same frame as the rotate.
+    if (m_pendingDecode && m_pendingDecode->state)
+        m_pendingDecode->state->cancelled.store(true);
+    m_pendingDecode.reset();
+    m_readyArtwork.reset();
+    m_uploadStage = 0;
+
+    if (titleId != 0
+        && presentationEqual(SteamGridDbManager::heroPresentation(titleId, prevPortrait),
+                             SteamGridDbManager::heroPresentation(titleId, portrait))) {
+        // Same crop in both Customize Hero slots — retag and keep drawing.
+        for (auto& set : m_sets) {
+            if (set.titleId == titleId)
+                set.portrait = portrait;
+        }
+        m_holdDisplayedHero = false;
+        return;
+    }
+
+    if (titleId != 0 && tryApplyOrientationCaches(titleId))
+        return;
+
+    // Miss: hold the previous hero until showTitle reloads the new slot.
+    m_holdDisplayedHero = hasDisplayedHero() || m_sets[m_current].hasLogo;
+    m_requestedTitleId = 0;
+    m_requestedLogoTitleId = 0;
+    m_waitForGpuBeforeUpload = false;
 }

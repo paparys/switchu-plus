@@ -33,6 +33,7 @@ public:
         bool hasIconArt = false;
         bool hasPosterArt = false;
         bool hasPosterWideArt = false;
+        bool hasSquareCoverArt = false;
         int heroOffsetX = 0;
         int heroOffsetY = 0;
     };
@@ -151,4 +152,6 @@ private:
     std::function<void(ArtworkKind)> m_selectArtworkCb;
     std::function<void(ArtworkKind)> m_clearArtworkCb;
     std::function<void(int, int)> m_heroOffsetCb;
+    VoidCb m_customizeHeroCb;
+    VoidCb m_clearHeroPresentationCb;
 };

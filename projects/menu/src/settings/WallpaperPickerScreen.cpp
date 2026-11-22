@@ -249,12 +249,26 @@ void WallpaperPickerScreen::onUpdate(float) {
         m_failed = true;
 }
 
+void WallpaperPickerScreen::setCanvasSize(float width, float height) {
+    m_canvasW = width > 1.f ? width : 1280.f;
+    m_canvasH = height > 1.f ? height : 720.f;
+    setRect({0.f, 0.f, m_canvasW, m_canvasH});
+}
+
 void WallpaperPickerScreen::onRender(nxui::Renderer& renderer) {
     if (!m_active || !m_theme)
         return;
 
     renderer.drawRect(rect(), nxui::Color(0.f, 0.f, 0.f, 0.62f));
-    const nxui::Rect panel{70.f, 38.f, 1140.f, 644.f};
+    const bool portrait = m_canvasH > m_canvasW + 0.5f;
+    const nxui::Rect panel = portrait
+        ? nxui::Rect{16.f, 20.f, m_canvasW - 32.f, m_canvasH - 40.f}
+        : nxui::Rect{70.f, 38.f, 1140.f, 644.f};
+    const float padX = portrait ? 26.f : 38.f;
+    const float contentX = panel.x + padX;
+    const float titleY = panel.y + 24.f;
+    const float metaY = panel.y + 66.f;
+    const float descY = panel.y + 98.f;
     switchu::ui::chrome::drawPanelShadow(renderer, panel,
                                          switchu::ui::chrome::kRadiusPanel, 1.f);
     renderer.drawRoundedRect(panel,
@@ -268,24 +282,34 @@ void WallpaperPickerScreen::onRender(nxui::Renderer& renderer) {
     nxui::Font* bodyFont = m_smallFont ? m_smallFont : m_font;
 
     if (titleFont) {
-        renderer.drawText("Wallpaper", {108.f, 62.f}, titleFont,
+        renderer.drawText("Wallpaper", {contentX, titleY}, titleFont,
                           m_theme->textPrimary, 1.f);
         renderer.drawText(std::string("Folder: ") + kWallpaperDir,
-                          {108.f, 104.f}, titleFont, m_theme->textSecondary, 0.78f);
+                          {contentX, metaY}, titleFont, m_theme->textSecondary, 0.78f);
     }
     if (bodyFont) {
         renderer.drawText(
             "PNG, JPEG, WebP, GIF and Motion-JPEG MP4 files appear here.",
-            {108.f, 136.f}, bodyFont, m_theme->textSecondary, 0.92f);
+            {contentX, descY}, bodyFont, m_theme->textSecondary, 0.92f);
         const std::string count = m_files.size() == 1
             ? std::string("1 wallpaper")
             : std::to_string(m_files.size()) + " wallpapers";
         const float countWidth = bodyFont->measure(count).x * 0.92f;
-        renderer.drawText(count, {panel.x + panel.width - 38.f - countWidth, 104.f},
+        renderer.drawText(count, {panel.x + panel.width - padX - countWidth, metaY},
                           bodyFont, m_theme->textSecondary, 0.92f);
     }
 
-    const nxui::Rect preview{258.f, 168.f, 764.f, 430.f};
+    const nxui::Rect preview = portrait
+        ? nxui::Rect{contentX, panel.y + 150.f, panel.width - padX * 2.f,
+                     std::max(200.f, panel.height - 330.f)}
+        : nxui::Rect{panel.x + 188.f, panel.y + 130.f, 764.f, 430.f};
+    const float msgY = portrait ? preview.y + preview.height * 0.5f - 26.f
+                                : preview.y + 188.f;
+    const float arrowY = portrait ? preview.center().y - 18.f : 350.f;
+    const float arrowLeftX = portrait ? preview.x + 8.f : 198.f;
+    const float arrowRightX = portrait ? preview.right() - 34.f : 1042.f;
+    const float labelY = portrait ? preview.bottom() + 44.f : 612.f;
+    const float hintY = portrait ? labelY + 48.f : 648.f;
     renderer.drawRoundedRect(preview, m_theme->panelBorder.withAlpha(0.22f), 18.f);
 
     auto drawCentered = [&](const std::string& text, float y, nxui::Font* font,
@@ -298,18 +322,18 @@ void WallpaperPickerScreen::onRender(nxui::Renderer& renderer) {
     };
 
     if (m_selected == 0) {
-        drawCentered("None - theme background", preview.y + 188.f, titleFont,
+        drawCentered("None - theme background", msgY, titleFont,
                      m_theme->textPrimary, 0.95f);
         drawCentered("A removes the wallpaper and restores the theme image.",
-                     preview.y + 230.f, bodyFont, m_theme->textSecondary, 0.95f);
+                     msgY + 42.f, bodyFont, m_theme->textSecondary, 0.95f);
     } else if (m_loading) {
-        drawCentered("Loading preview...", preview.y + 202.f, titleFont,
+        drawCentered("Loading preview...", msgY + 14.f, titleFont,
                      m_theme->textSecondary, 0.95f);
     } else if (m_failed || !m_texture.valid()) {
         drawCentered(fileName(m_files[static_cast<std::size_t>(m_selected - 1)]),
-                     preview.y + 188.f, titleFont, m_theme->textPrimary, 0.95f);
+                     msgY, titleFont, m_theme->textPrimary, 0.95f);
         drawCentered("Preview unavailable - press A to use this wallpaper.",
-                     preview.y + 230.f, bodyFont, m_theme->textSecondary, 0.95f);
+                     msgY + 42.f, bodyFont, m_theme->textSecondary, 0.95f);
     } else {
         renderer.drawTexture(&m_texture,
                              containRect(static_cast<float>(m_texture.width()),
@@ -321,9 +345,9 @@ void WallpaperPickerScreen::onRender(nxui::Renderer& renderer) {
                                     m_theme->panelBorder.withAlpha(0.50f), 18.f, 1.5f);
 
     if (titleFont && m_files.size() > 1) {
-        renderer.drawText("<", {198.f, 350.f}, titleFont,
+        renderer.drawText("<", {arrowLeftX, arrowY}, titleFont,
                           m_theme->textSecondary, 1.8f);
-        renderer.drawText(">", {1042.f, 350.f}, titleFont,
+        renderer.drawText(">", {arrowRightX, arrowY}, titleFont,
                           m_theme->textSecondary, 1.8f);
     }
 
@@ -331,22 +355,22 @@ void WallpaperPickerScreen::onRender(nxui::Renderer& renderer) {
         ? "None (theme image)"
         : fileName(m_files[static_cast<std::size_t>(m_selected - 1)]);
     if (titleFont) {
-        renderer.drawText(label, {108.f, 612.f}, titleFont,
+        renderer.drawText(label, {contentX, labelY}, titleFont,
                           m_theme->textPrimary, 0.82f);
         const std::string position = std::to_string(m_selected) + " / "
             + std::to_string(m_files.size() + 1);
         const float width = titleFont->measure(position).x * 0.82f;
-        renderer.drawText(position, {panel.x + panel.width - 38.f - width, 612.f},
+        renderer.drawText(position, {panel.x + panel.width - padX - width, labelY},
                           titleFont, m_theme->textSecondary, 0.82f);
     }
     if (bodyFont) {
         if (m_files.empty()) {
             renderer.drawText(
                 "No wallpapers found. Put a PNG or JPEG in the folder, then reopen this picker.",
-                {108.f, 648.f}, bodyFont, m_theme->textSecondary, 0.92f);
+                {contentX, hintY}, bodyFont, m_theme->textSecondary, 0.92f);
         } else {
             renderer.drawText("A Apply    Left/Right Choose    B Close",
-                              {108.f, 648.f}, bodyFont,
+                              {contentX, hintY}, bodyFont,
                               m_theme->textSecondary, 0.92f);
         }
     }

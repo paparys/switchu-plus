@@ -16,8 +16,7 @@ OrientationButton::OrientationButton() {
     setShrink(0.f);
     setCornerRadius(26.f);
     setPadding(10.f);
-    setLiquidGlassEnabled(true);
-    setForceLiquidGlass(true);
+
     setBlurEnabled(false);
     setPanelOpacity(0.90f);
     setBorderWidth(1.6f);

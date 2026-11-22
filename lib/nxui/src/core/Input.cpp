@@ -108,11 +108,60 @@ size_t readNpadState(HidNpadIdType id, uint32_t style, HidNpadCommonState& state
     if (style & HidNpadStyleTag_NpadSystemExt) return hidGetNpadStatesSystemExt(id, &state, 1);
     return 0;
 }
+
+// Flip-Grip: D-pad and stick-direction bits follow the same unrotation as the
+// analog axes and touches in update(). Leaving them in panel space made the
+// same physical press move the focus sideways once the canvas was rotated.
+uint64_t rotateDirectionBits(uint64_t held, DisplayOrientation orientation) {
+    if (orientation == DisplayOrientation::Landscape0)
+        return held;
+    struct DirectionSet { uint64_t up, down, left, right; };
+    constexpr DirectionSet kSets[] = {
+        {HidNpadButton_Up, HidNpadButton_Down,
+         HidNpadButton_Left, HidNpadButton_Right},
+        {HidNpadButton_StickLUp, HidNpadButton_StickLDown,
+         HidNpadButton_StickLLeft, HidNpadButton_StickLRight},
+        {HidNpadButton_StickRUp, HidNpadButton_StickRDown,
+         HidNpadButton_StickRLeft, HidNpadButton_StickRRight},
+    };
+    uint64_t rotated = 0;
+    uint64_t directionBits = 0;
+    auto move = [&](uint64_t from, uint64_t to) {
+        if (held & from)
+            rotated |= to;
+        directionBits |= from;
+    };
+    for (const auto& set : kSets) {
+        switch (orientation) {
+            case DisplayOrientation::Rot90:
+                move(set.up, set.right);
+                move(set.right, set.down);
+                move(set.down, set.left);
+                move(set.left, set.up);
+                break;
+            case DisplayOrientation::Rot270:
+                move(set.up, set.left);
+                move(set.left, set.down);
+                move(set.down, set.right);
+                move(set.right, set.up);
+                break;
+            case DisplayOrientation::Rot180:
+                move(set.up, set.down);
+                move(set.down, set.up);
+                move(set.left, set.right);
+                move(set.right, set.left);
+                break;
+            case DisplayOrientation::Landscape0:
+            default:
+                break;
+        }
+    }
+    return rotated | (held & ~directionBits);
+}
 } // namespace
 
 void Input::initialize() {
     padConfigureInput(8, kSupportedNpadStyles);
-    padInitializeAny(&m_pad);
     // Fresh LibraryApplet ARUIDs default to Dual + Vertical. Stock HOME applies
     // system Npad policy and Horizontal hold so Change Grip/Order single Joy-Cons
     // show up as JoyLeft/JoyRight (#218); the sideways remap only runs then.
@@ -186,6 +235,7 @@ void Input::update() {
         takeMoving(ls, state.analog_stick_l);
         takeMoving(rs, state.analog_stick_r);
     }
+    held = rotateDirectionBits(held, m_displayOrientation);
     m_kDown = held & ~m_kHeld;
     m_kUp   = m_kHeld & ~held;
     m_kHeld = held;
@@ -195,70 +245,46 @@ void Input::update() {
     m_rx = rs.x / 32767.f;
     m_ry = rs.y / 32767.f;
 
-    // Flip-Grip: a physically right push must still move the focus right on the
-    // rotated UI, so sticks are expressed in logical-canvas axes too.
+    // Flip-Grip: sticks are expressed in logical-canvas axes too. These are the
+    // exact inverse of the renderer projection (and of the touch unrotation
+    // below); one negated axis on any case turned the stick into a mirror, so
+    // pushing toward the top of the rotated UI moved the focus the wrong way.
     if (m_displayOrientation != DisplayOrientation::Landscape0) {
         const float slx = m_lx, sly = m_ly, srx = m_rx, sry = m_ry;
         switch (m_displayOrientation) {
             case DisplayOrientation::Rot90:
-                m_lx = -sly; m_ly = slx; m_rx = -sry; m_ry = srx; break;
+                m_lx = sly; m_ly = slx; m_rx = sry; m_ry = srx; break;
             case DisplayOrientation::Rot180:
-                m_lx = -slx; m_ly = -sly; m_rx = -srx; m_ry = -sry; break;
+                m_lx = -slx; m_ly = sly; m_rx = -srx; m_ry = sry; break;
             case DisplayOrientation::Rot270:
-                m_lx = sly; m_ly = -slx; m_rx = sry; m_ry = -srx; break;
+                m_lx = -sly; m_ly = -slx; m_rx = -sry; m_ry = -srx; break;
             case DisplayOrientation::Landscape0:
             default:
                 break;
         }
-    }
-
-    HidTouchScreenState tState = {};
-    bool hardwareTouching = hidGetTouchScreenStates(&tState, 1) && tState.count > 0;
-    float hardwareTouchX = hardwareTouching ? tState.touches[0].x : m_touchX;
-    float hardwareTouchY = hardwareTouching ? tState.touches[0].y : m_touchY;
-    if (hardwareTouching) {
-        const float fx = hardwareTouchX;
-        const float fy = hardwareTouchY;
-        switch (m_displayOrientation) {
-            case DisplayOrientation::Rot90:
-                hardwareTouchX = kTouchFbH - fy;
-                hardwareTouchY = fx;
-                break;
-            case DisplayOrientation::Rot180:
-                hardwareTouchX = kTouchFbW - fx;
-                hardwareTouchY = kTouchFbH - fy;
-                break;
-            case DisplayOrientation::Rot270:
-                hardwareTouchX = fy;
-                hardwareTouchY = kTouchFbW - fx;
-                break;
-            case DisplayOrientation::Landscape0:
-            default:
-                break;
-        }
-    }
-
-    m_wasTouching = m_touching;
-    if (hardwareTouching) {
-        m_touchX = hardwareTouchX;
-        m_touchY = hardwareTouchY;
     }
 
     HidTouchScreenState tState = {};
     const bool gotTouch = hidGetTouchScreenStates(&tState, 1) > 0;
     const int rawCount = gotTouch ? static_cast<int>(tState.count) : 0;
     const int mappedCount = std::clamp(rawCount, 0, kMaxTouchPoints);
+    // Panel coords arrive in framebuffer space (1280x720). Unrotate every point
+    // into the logical canvas the renderer projects, so hit-tests match the UI
+    // in Flip-Grip portrait as well as landscape.
     for (int i = 0; i < mappedCount; ++i) {
-        float hx = static_cast<float>(tState.touches[i].x);
-        float hy = static_cast<float>(tState.touches[i].y);
-        if (isPortraitOrientation(m_orientation)) {
-            // nwindow identity → panel == FB, then into logical 720x1280.
-            mapFramebufferToLogical(hx, hy, m_orientation);
-        } else {
-            mapTouchToFramebuffer(hx, hy, m_orientation);
+        const float fx = static_cast<float>(tState.touches[i].x);
+        const float fy = static_cast<float>(tState.touches[i].y);
+        float x = fx;
+        float y = fy;
+        switch (m_displayOrientation) {
+            case DisplayOrientation::Rot90:  x = kTouchFbH - fy; y = fx; break;
+            case DisplayOrientation::Rot180: x = kTouchFbW - fx; y = kTouchFbH - fy; break;
+            case DisplayOrientation::Rot270: x = fy; y = kTouchFbW - fx; break;
+            case DisplayOrientation::Landscape0:
+            default: break;
         }
-        m_touchPointsX[i] = hx;
-        m_touchPointsY[i] = hy;
+        m_touchPointsX[i] = x;
+        m_touchPointsY[i] = y;
     }
     for (int i = mappedCount; i < kMaxTouchPoints; ++i) {
         m_touchPointsX[i] = 0.f;

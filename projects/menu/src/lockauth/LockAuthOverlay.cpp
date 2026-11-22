@@ -42,8 +42,6 @@ const char* comboLabel(std::uint32_t b) {
 LockAuthOverlay::LockAuthOverlay() {
     setVisible(false);
     setFocusable(true);
-    setLiquidGlassEnabled(false);
-    setForceLiquidGlass(false);
     setBlurEnabled(false);
     setFrameworkTouchEnabled(false);
     // Swallow FocusManager actions — real handling is in handleInput().

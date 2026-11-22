@@ -13,7 +13,7 @@
 class SteamGridDbManager {
 public:
     using ProgressCallback = std::function<void(const std::string&, float)>;
-    enum class ArtworkKind { None, Hero, Logo, Icon, Poster, GridWide };
+    enum class ArtworkKind { None, Hero, Logo, Icon, Poster, GridWide, GridSquare };
     // Landscape artwork aspect requested from SteamGridDB. Any keeps the
     // historical dimension filter; the others match 16:9 / 4:3 uploads.
     enum class ArtworkAspect { Any, Wide16x9, Classic4x3, WideAndClassic };
@@ -169,6 +169,7 @@ public:
     static std::string posterPath(std::uint64_t titleId);
     static std::string gridWidePath(std::uint64_t titleId);
     static std::string gridSquarePath(std::uint64_t titleId);
+    static bool hasGridSquare(std::uint64_t titleId);
     static bool hasArtwork(std::uint64_t titleId);
 
 private:

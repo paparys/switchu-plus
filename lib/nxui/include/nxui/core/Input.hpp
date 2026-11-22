@@ -39,12 +39,16 @@ public:
     void shutdown();
     void update();
 
-    // Flip-Grip / TATE: remap touch + directionals for the active layout.
-    // Landscape/180 → FB space (nwindow). Portrait 90/270 → logical 720x1280
-    // (Renderer projection; nwindow identity).
-    void setDisplayOrientation(DisplayOrientation orientation);
-    DisplayOrientation displayOrientation() const { return m_orientation; }
-    void setLogicalLayoutSize(float width, float height);
+    // Flip-Grip / TATE: unrotate panel touch and stick axes into the logical
+    // canvas the renderer projects, so hit-tests match the visible UI. The
+    // sizes are informational (0 keeps the previous logical canvas).
+    void setDisplayOrientation(DisplayOrientation orientation,
+                               float logicalW = 0.f, float logicalH = 0.f);
+    DisplayOrientation displayOrientation() const { return m_displayOrientation; }
+    void setLogicalLayoutSize(float width, float height) {
+        m_logicalW = width;
+        m_logicalH = height;
+    }
     float logicalLayoutWidth() const { return m_logicalW; }
     float logicalLayoutHeight() const { return m_logicalH; }
 
@@ -76,17 +80,11 @@ public:
 
     bool  hasUserActivity() const;
 
-    // Flip-Grip portrait: unrotate panel touch and stick axes into the logical
-    // canvas the renderer projects, so hit-tests match the visible UI.
-    void setDisplayOrientation(DisplayOrientation orientation,
-                               float logicalW = 0.f, float logicalH = 0.f);
-
 private:
     uint64_t m_kDown = 0;
     uint64_t m_kUp   = 0;
     uint64_t m_kHeld = 0;
     uint32_t m_loggedSingleJoyCons = 0;  // bit per npad id, logged once
-    DisplayOrientation m_orientation = DisplayOrientation::Landscape0;
     float m_logicalW = 1280.f;
     float m_logicalH = 720.f;
     float m_lx = 0, m_ly = 0;
@@ -102,10 +100,6 @@ private:
     float m_touchStartX = 0, m_touchStartY = 0;
     uint64_t m_touchStartTick = 0;
     DisplayOrientation m_displayOrientation = DisplayOrientation::Landscape0;
-    float m_logicalW = 0.f;
-    float m_logicalH = 0.f;
-    // Bitset of npads already logged as sideways single Joy-Cons.
-    uint32_t m_loggedSingleJoyCons = 0;
 };
 
 } // namespace nxui

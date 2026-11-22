@@ -172,6 +172,71 @@ nxui::Vec2 cachedFontMeasure(nxui::Font* font, const std::string& text) {
     return inserted.first->second;
 }
 
+enum class BatteryGlyphKind { Console, JoyLeft, JoyRight, Pro };
+
+float textureAspect(nxui::Texture* tex, float fallback) {
+    if (!tex || !tex->valid())
+        return fallback;
+    return static_cast<float>(tex->width()) /
+        std::max(1.f, static_cast<float>(tex->height()));
+}
+
+nxui::Rect containIcon(const nxui::Vec2& center, float maxWidth, float maxHeight,
+                       float aspect) {
+    nxui::Rect iconRect{center.x - maxWidth * 0.5f,
+                        center.y - maxHeight * 0.50f,
+                        maxWidth, maxHeight};
+    if (aspect > maxWidth / maxHeight) {
+        iconRect.height = maxWidth / aspect;
+        iconRect.y += (maxHeight - iconRect.height) * 0.5f;
+    } else {
+        iconRect.width = maxHeight * aspect;
+        iconRect.x += (maxWidth - iconRect.width) * 0.5f;
+    }
+    return iconRect;
+}
+
+void drawSwitchAssembly(nxui::Renderer& ren, const nxui::Rect& bounds,
+                        nxui::Texture* body, nxui::Texture* left,
+                        nxui::Texture* right, const nxui::Color& bodyTint,
+                        const nxui::Color& leftTint, const nxui::Color& rightTint) {
+    // Tablet-only Console_Screen between independently tinted Joy-Cons.
+    // Console.png draws the rails ~95% of the tablet height and centered;
+    // standalone Joy-Con glyphs are taller, so match that composite ratio.
+    constexpr float kJoyHeightFrac = 238.6f / 250.f;
+    const float joyAspect = textureAspect(left, 194.f / 600.f);
+    const float rightAspect = textureAspect(right, joyAspect);
+    const float bodyAspect = textureAspect(body, 431.f / 250.f);
+    float bodyH = bounds.height;
+    float joyH = bodyH * kJoyHeightFrac;
+    float joyW = joyH * joyAspect;
+    float rightW = joyH * rightAspect;
+    float bodyW = bodyH * bodyAspect;
+    float gap = std::max(1.6f, bodyH * 0.028f);
+    float width = joyW + rightW + bodyW + 2.f * gap;
+    if (width > bounds.width && width > 1.f) {
+        const float scale = bounds.width / width;
+        bodyH *= scale;
+        joyH *= scale;
+        joyW *= scale;
+        rightW *= scale;
+        bodyW *= scale;
+        gap *= scale;
+        width = bounds.width;
+    }
+    const float x0 = bounds.x + (bounds.width - width) * 0.5f;
+    const float bodyY = bounds.y + (bounds.height - bodyH) * 0.5f;
+    const float joyY = bodyY + (bodyH - joyH) * 0.5f;
+    if (left && left->valid())
+        ren.drawTexture(left, {x0, joyY, joyW, joyH}, leftTint);
+    if (body && body->valid())
+        ren.drawTexture(body, {x0 + joyW + gap, bodyY, bodyW, bodyH}, bodyTint);
+    if (right && right->valid())
+        ren.drawTexture(right,
+                        {x0 + joyW + gap + bodyW + gap, joyY, rightW, joyH},
+                        rightTint);
+}
+
 void drawBatteryRing(nxui::Renderer& ren, const nxui::Vec2& center,
                      float radius, int percent, bool charging,
                      BatteryGlyphKind kind, nxui::Texture* deviceIcon,
@@ -271,6 +336,9 @@ void drawBatteryRing(nxui::Renderer& ren, const nxui::Vec2& center,
         const std::string text = std::to_string(percent) + "%";
         const float scale = std::max(0.34f, radius / 72.f * 0.50f);
         const auto measured = cachedFontMeasure(font, text);
+        const nxui::Color textColor = lightTheme
+            ? nxui::Color(0.12f, 0.14f, 0.18f, 0.92f * opacity)
+            : nxui::Color::white().withAlpha(0.94f * opacity);
         ren.drawText(text,
                      {center.x - measured.x * percentScale * 0.5f, percentY}, font,
                      textColor, percentScale);
@@ -642,8 +710,20 @@ void GlossyIcon::onContentUpdate(float dt) {
     // tile is fully arrived when it scrolls in; the shimmer, widget frames,
     // jiggle phase and shine sweep can wait until the rect is near the screen.
     const nxui::Rect& bounds = m_rect;
-    const bool onScreen = bounds.right() > -64.f && bounds.x < 1280.f + 64.f
-                       && bounds.bottom() > -64.f && bounds.y < 720.f + 64.f;
+    // Visible area comes from the widget tree's canvas, which is 720x1280 in
+    // Flip-Grip. The old 1280x720 constants treated every tile below y=720 as
+    // off-screen, so portrait tiles never refreshed their playtime or shimmer.
+    float viewW = 1280.f;
+    float viewH = 720.f;
+    for (const nxui::Widget* root = this; root; root = root->parent()) {
+        const nxui::Rect& r = root->rect();
+        if (r.width > 1.f && r.height > 1.f) {
+            viewW = r.width;
+            viewH = r.height;
+        }
+    }
+    const bool onScreen = bounds.right() > -64.f && bounds.x < viewW + 64.f
+                       && bounds.bottom() > -64.f && bounds.y < viewH + 64.f;
     if (!onScreen) {
         // A tile that leaves the screen may come back after a session ends;
         // re-read playtime on its next visible frame instead of trusting the
