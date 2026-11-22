@@ -45,8 +45,8 @@ SettingsScreen::Tab settings::tabs::AboutTab::build(SettingsScreen& /* screen */
         SettingItem it;
         it.label = i18n.tr(
             "settings.about.fork_warning",
-            "Portrait (Flip-Grip) is the tested orientation. Landscape and other "
-            "orientations may look broken.");
+            "This build is for landscape mode. Portrait (Flip-Grip) and other "
+            "orientations are experimental and may look broken.");
         it.type  = ItemType::Info;
         it.infoText = "";
         it.wrapLabel = true;

@@ -3,11 +3,10 @@
 All notable changes to **SwitchU Plus** (the `paparys/switchu-plus` fork of
 [SwitchU](https://github.com/PoloNX/SwitchU)). Newest first.
 
-> **Orientation warning:** SwitchU Plus is tuned for the **Flip-Grip portrait**
-> layout (console rotated 90°). Portrait is the only orientation that is tested
-> and supported. **Landscape and every other orientation may look broken** —
-> rails, chrome, overlays and tiles can be misaligned, overlapping or clipped.
-> Do not report landscape cosmetics as bugs without expecting them to stay.
+> **Orientation warning:** SwitchU Plus builds for **landscape mode**. Portrait
+> (Flip-Grip) and every other orientation are **experimental** and may look
+> broken — rails, chrome, overlays and tiles can be misaligned, overlapping or
+> clipped. Treat every non-landscape orientation as experimental.
 
 ## 1.4.2-plus.1 — 2026-11-22
 
@@ -27,8 +26,8 @@ Release asset: `SwitchU-sd.zip` (SD-root layout: `atmosphere/`, `switch/`,
 
 ### Changed
 
-- **Portrait-first positioning.** The build is presented as a portrait
-  (Flip-Grip) fork. Landscape still boots, but it is explicitly unsupported and
+- **Landscape-first positioning.** The build targets landscape mode. Portrait
+  (Flip-Grip) still boots and keeps its own layout, but it is experimental and
   may look broken.
 - **Version** is now `1.4.2-plus.1` everywhere the menu reports it (Settings →
   About, theme-shop and manager user agents).

@@ -1,6 +1,6 @@
 <div align="center">
     <h1>SwitchU Plus</h1>
-    <p>A Wii U-style custom HOME menu replacement for Nintendo Switch — portrait-first fork</p>
+    <p>A Wii U-style custom HOME menu replacement for Nintendo Switch — landscape build</p>
 </div>
 
 <p align="center">
@@ -31,12 +31,10 @@ included manager.
 > maintained by [@paparys](https://github.com/paparys) under the same GPLv3
 > license. This is not an official upstream release.
 
-> **⚠ Orientation warning:** this build is tuned for the **Flip-Grip portrait**
-> layout (console rotated 90°, or a vertical monitor). Portrait is the only
-> orientation that is tested. **Landscape and every other orientation may look
-> broken** — rails, chrome, overlays and tiles can be misaligned, overlapping or
-> clipped. Nothing in landscape is guaranteed to be usable, so treat those
-> orientations as experimental.
+> **⚠ Orientation warning:** this build is for **landscape mode** — the console
+> held normally, docked or undocked. Portrait (Flip-Grip) and every other
+> orientation are **experimental** and may look broken: rails, chrome, overlays
+> and tiles can be misaligned, overlapping or clipped.
 
 > **Custom firmware required.** SwitchU runs as an Atmosphère HOME-menu
 > override. Read the install steps before copying anything to your SD card, and
@@ -171,7 +169,8 @@ Full release notes for every build live in [CHANGELOG.md](CHANGELOG.md).
 - **Portrait (Flip-Grip) is coherent again** after the v1.4.2 merge: fixed
   rail slots that scroll horizontally instead of shrinking, distinct glyphs on
   every Settings tab, a centred shortcut strip, and a settings canvas that
-  re-lays out Home and overlays when the orientation changes.
+  re-lays out Home and overlays when the orientation changes. Portrait is still
+  experimental in this landscape build.
 - **Audio is back**: HOME music plays again, navigation and launch sounds vary
   in pitch, and no SDL_mixer work runs on worker threads.
 - **Highlight**: gradient highlights now draw on tile borders as well as focus
