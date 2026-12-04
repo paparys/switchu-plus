@@ -53,6 +53,22 @@ public:
     ~SettingsScreen() override = default;
 
     void onWireframeChange(BoolCb cb)   { m_wireframeCb = std::move(cb); }
+    // Fixed pacing rates offered by Display > Refresh Rate. Index 0 is Auto.
+    static constexpr int kRefreshRates[8] = {0, 60, 70, 72, 75, 90, 100, 120};
+    static constexpr int kRefreshRateCount = 8;
+    static int refreshRateHz(int index) {
+        return kRefreshRates[std::clamp(index, 0, kRefreshRateCount - 1)];
+    }
+    static int refreshRateIndex(int hz) {
+        for (int i = 0; i < kRefreshRateCount; ++i)
+            if (kRefreshRates[i] == hz)
+                return i;
+        return 0;
+    }
+    void onRefreshRateChange(IntCb cb) { m_refreshRateCb = std::move(cb); }
+    void setRefreshRateState(int index) {
+        m_refreshRate = std::clamp(index, 0, kRefreshRateCount - 1);
+    }
     void onHomeLayoutChange(std::function<void(HomeLayoutPreset)> cb) {
         m_homeLayoutCb = std::move(cb);
     }
@@ -430,6 +446,7 @@ public:
     bool showHudDate() const { return m_showHudDate; }
     bool showHudBattery() const { return m_showHudBattery; }
     bool showHudProfile() const { return m_showHudProfile; }
+    bool showInfoCard() const { return m_showInfoCard; }
     int wallpaperBlurPx() const { return m_wallpaperBlurPx; }
     int wallpaperSaturationPct() const { return m_wallpaperSaturationPct; }
     int wallpaperSharpnessPct() const { return m_wallpaperSharpnessPct; }
@@ -442,7 +459,8 @@ public:
                        int titleScale, int titleCorner, int titleBg, int hudGap,
                        bool clock, bool date, bool battery, bool profile,
                        int blurPx, int saturationPct, int sharpnessPct,
-                       int vibrancePct, int noisePct, int tintPct, int slideMs) {
+                       int vibrancePct, int noisePct, int tintPct, int slideMs,
+                       bool infoCard) {
         m_panelTintMix = std::clamp(panelTint, 0, 100);
         m_panelBorderPct = std::clamp(panelBorder, 0, 200);
         m_panelGrainPct = std::clamp(panelGrain, 0, 100);
@@ -459,6 +477,7 @@ public:
         m_showHudDate = date;
         m_showHudBattery = battery;
         m_showHudProfile = profile;
+        m_showInfoCard = infoCard;
         m_wallpaperBlurPx = std::clamp(blurPx, 0, 16);
         m_wallpaperSaturationPct = std::clamp(saturationPct, 0, 150);
         m_wallpaperSharpnessPct = std::clamp(sharpnessPct, 0, 100);
@@ -610,6 +629,7 @@ private:
     friend class settings::tabs::OpacityTab;
 
     BoolCb m_wireframeCb;
+    IntCb m_refreshRateCb;
     std::function<void(HomeLayoutPreset)> m_homeLayoutCb;
     IntCb m_gridColumnsCb;
     IntCb m_gridRowsCb;
@@ -753,6 +773,7 @@ private:
     VoidCb m_rebootCb;
 
     bool m_wireframeEnabled = false;
+    int m_refreshRate = 0;
     HomeLayoutPreset m_homeLayout = HomeLayoutPreset::Carousel;
     int m_gridColumns = 5;
     int m_gridRows = 3;
@@ -796,6 +817,7 @@ private:
     bool m_showHudDate = true;
     bool m_showHudBattery = true;
     bool m_showHudProfile = true;
+    bool m_showInfoCard = true;
     int m_wallpaperBlurPx = 0;
     int m_wallpaperSaturationPct = 100;
     int m_wallpaperSharpnessPct = 0;

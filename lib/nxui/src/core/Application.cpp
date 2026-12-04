@@ -36,8 +36,8 @@ bool Application::applyPendingActivity() {
 
     m_activity = std::move(m_pendingActivity);
     m_navHeldMask = 0;
-    m_navHeldFrames = 0;
-    m_navRepeatCountdown = 0;
+    m_navHeldSec = 0.f;
+    m_navRepeatSec = 0.f;
 
     if (m_activity) {
         m_activity->m_rootBox->setRect({0, 0, (float)m_gpu.width(), (float)m_gpu.height()});
@@ -76,7 +76,7 @@ bool Application::initialize() {
 // Automatic input dispatch
 // ══════════════════════════════════════════════════════════════════════════════
 
-void Application::dispatchInput() {
+void Application::dispatchInput(float dt) {
     if (!m_activity) return;
 
     Widget* root = m_activity->focusRoot();
@@ -132,44 +132,49 @@ void Application::dispatchInput() {
         static_cast<uint64_t>(Button::RStickU) | static_cast<uint64_t>(Button::RStickD);
     // Circling the stick changes the held direction every few frames and each
     // change used to be an immediate step. For the stick alone, a direction
-    // change only moves again after a short gap since the last step.
-    constexpr int kStickMinStepFrames = 10;
-    if (m_navSinceStepFrames < 1000) ++m_navSinceStepFrames;
+    // change only moves again after a short gap since the last step. The gap
+    // is in seconds so a 120 Hz loop keeps the same feel as 60 Hz.
+    constexpr float kStickMinStepSec = 10.f / 60.f;
+    constexpr float kNavInitialRepeatSec = 28.f / 60.f;
+    if (m_navSinceStepSec < 1000.f)
+        m_navSinceStepSec = std::min(m_navSinceStepSec + dt, 1000.f);
     const bool stickOnly = heldMask != 0 && (heldMask & ~kStickMask) == 0;
 
     bool dispatchNavigation = false;
     if (heldMask == 0) {
         m_navHeldMask = 0;
-        m_navHeldFrames = 0;
-        m_navRepeatCountdown = 0;
+        m_navHeldSec = 0.f;
+        m_navRepeatSec = 0.f;
     } else if ((pressedMask != 0 || heldMask != m_navHeldMask) && stickOnly &&
-               m_navSinceStepFrames < kStickMinStepFrames) {
+               m_navSinceStepSec < kStickMinStepSec) {
         m_navHeldMask = heldMask;
     } else if (pressedMask != 0 || heldMask != m_navHeldMask) {
         // The first step is immediate, followed by a deliberate pause. This
         // keeps a normal press precise and makes the start of a hold calmer.
         m_navHeldMask = heldMask;
-        m_navHeldFrames = 0;
-        m_navRepeatCountdown = 28;
+        m_navHeldSec = 0.f;
+        m_navRepeatSec = kNavInitialRepeatSec;
         dispatchNavigation = true;
     } else {
-        ++m_navHeldFrames;
-        if (m_navRepeatCountdown > 0)
-            --m_navRepeatCountdown;
-        if (m_navRepeatCountdown == 0) {
+        m_navHeldSec += dt;
+        if (m_navRepeatSec > 0.f)
+            m_navRepeatSec -= dt;
+        if (m_navRepeatSec <= 0.f) {
             dispatchNavigation = true;
             // Accelerate one step per second from ~5 moves/s to ~10 moves/s.
             // The cap leaves enough time for artwork streaming to catch up.
             // A held analog stick is much easier to overshoot with than the
             // D-pad, so it repeats about 1.6x slower (~4 to ~7 moves/s).
-            m_navRepeatCountdown = (heldMask & ~kStickMask) == 0
-                ? std::clamp(19 - m_navHeldFrames / 60, 10, 19)
-                : std::clamp(12 - m_navHeldFrames / 60, 6, 12);
+            m_navRepeatSec = stickOnly
+                ? std::clamp(19.f / 60.f - m_navHeldSec / 60.f,
+                             10.f / 60.f, 19.f / 60.f)
+                : std::clamp(12.f / 60.f - m_navHeldSec / 60.f,
+                             6.f / 60.f, 12.f / 60.f);
         }
     }
 
     if (dispatchNavigation) {
-        m_navSinceStepFrames = 0;
+        m_navSinceStepSec = 0.f;
 
         Widget* cur = fm.current();
 
@@ -272,19 +277,88 @@ void Application::pumpAppletMessages() {
     }
 }
 
+void Application::setTargetRefreshRate(int hz) {
+    if (hz <= 0) {
+        // Auto: hand pacing back to the display vsync event and re-measure the
+        // fallback period if the host has no usable event.
+        m_manualPacing = false;
+        m_displayPeriodSec = 0.f;
+        m_periodSampleCount = 0;
+        m_lastAcquireTick = 0;
+        m_probeStartTick = 0;
+        m_frameTicks = 0;
+        m_nextFrameTick = armGetSystemTick();
+        GpuDevice::logGpu("[pacing] refresh rate auto");
+        return;
+    }
+    hz = std::clamp(hz, 30, 240);
+    m_manualPacing = true;
+    m_displayPeriodSec = 1.f / static_cast<float>(hz);
+    m_periodSampleCount = 0;
+    m_lastAcquireTick = 0;
+    m_probeStartTick = 0;
+    m_frameTicks = 0;
+    m_nextFrameTick = armGetSystemTick();
+    GpuDevice::logGpu("[pacing] refresh rate %d Hz (%.2f ms)",
+                      hz, m_displayPeriodSec * 1000.f);
+}
+
 void Application::paceFrame() {
-    // Switch presents at 60 Hz in both modes. Three swapchain images let the
-    // CPU queue up to two frames ahead, so without pacing the ticks alternate
-    // between "no wait" and a double interval: the UI advances one frame, then
-    // two, which reads as judder in a slow scroll even though the average rate
-    // is 60. Sleep off the surplus while ahead; a late frame never sleeps.
+    // Prefer the display's own vsync: one wake per refresh, so a 60 Hz panel
+    // stays at 60 and a higher-refresh output really runs faster. Waiting here
+    // also stops the CPU queueing frames ahead of the panel, which is what made
+    // the old unpaced loop alternate between fast and doubled ticks.
+    if (!m_manualPacing && m_frameWait && m_frameWait())
+        return;
+
+    // Fallback (no vi event, PC preview, or a failed display handle). On
+    // deko3d, let the swapchain reveal the panel period before pinning the
+    // loop: five blocked acquires are enough, so this follows 70 Hz (or any
+    // other rate) instead of assuming 60. The two-second cap covers a host
+    // where acquire never blocks because rendering itself is the bottleneck.
     const uint64_t tickFreq = armGetSystemTickFreq();
-    if (m_frameTicks == 0) {
-        m_frameTicks = tickFreq / 60;
+    if (tickFreq == 0)
+        return;
+
+    if (m_displayPeriodSec <= 0.f) {
+#ifdef NXUI_BACKEND_DEKO3D
+        const uint64_t probeNow = armGetSystemTick();
+        if (m_probeStartTick == 0)
+            m_probeStartTick = probeNow;
+        if (m_periodSampleCount < 5 && probeNow - m_probeStartTick < tickFreq * 2)
+            return;
+        if (m_periodSampleCount >= 5) {
+            std::sort(m_periodSamples, m_periodSamples + 5);
+            // A slow startup must not pin the fallback below the panel rate.
+            // Anything slower than 50 Hz is render-bound, so keep 60 there.
+            const float measured = m_periodSamples[2];
+            m_displayPeriodSec = (measured > 0.f && measured <= 0.020f)
+                                     ? measured
+                                     : (1.f / 60.f);
+        } else {
+            m_displayPeriodSec = 1.f / 60.f;
+        }
+        GpuDevice::logGpu("[pacing] fallback display period %.2f ms (%.1f Hz)",
+                          m_displayPeriodSec * 1000.f,
+                          m_displayPeriodSec > 0.f ? 1.f / m_displayPeriodSec : 0.f);
+        m_frameTicks = 0;
+        m_nextFrameTick = armGetSystemTick();
+#else
+        m_displayPeriodSec = 1.f / 60.f;
+#endif
+    }
+
+    uint64_t periodTicks = static_cast<uint64_t>(tickFreq * m_displayPeriodSec);
+    if (periodTicks == 0)
+        periodTicks = 1;
+    // Re-arm only when the period moves by more than 5% (dock/undock or a
+    // different output), so the timer is not reset on every frame.
+    if (m_frameTicks == 0 ||
+        periodTicks + periodTicks / 20 < m_frameTicks ||
+        periodTicks > m_frameTicks + m_frameTicks / 20) {
+        m_frameTicks = periodTicks;
         m_nextFrameTick = armGetSystemTick();
     }
-    if (m_frameTicks == 0 || tickFreq == 0)
-        return;
 
     const uint64_t now = armGetSystemTick();
     if (m_nextFrameTick > now) {
@@ -338,7 +412,7 @@ void Application::run() {
         }
 
         m_input.update();
-        dispatchInput();
+        dispatchInput(dt);
 
         if (m_activity) {
             const uint64_t updateStart = armGetSystemTick();
@@ -358,6 +432,26 @@ void Application::run() {
                 // vsync. Input latency matters more than the idle submission.
                 const uint64_t frameStart = armGetSystemTick();
                 m_gpu.beginFrame();
+                const uint64_t acquireEnd = armGetSystemTick();
+#ifdef NXUI_BACKEND_DEKO3D
+                // With three swapchain images, acquireImage blocks until the
+                // compositor releases one, i.e. one display refresh. Only
+                // blocked acquires measure the period; the first frames and
+                // free-buffer frames would otherwise skew it short.
+                if (m_displayPeriodSec <= 0.f && m_periodSampleCount < 5 &&
+                    static_cast<double>(acquireEnd - frameStart) * 1000.0 / tickFreq >= 0.5) {
+                    if (m_lastAcquireTick != 0) {
+                        const double intervalMs =
+                            static_cast<double>(acquireEnd - m_lastAcquireTick) * 1000.0 / tickFreq;
+                        if (intervalMs >= 4.0 && intervalMs <= 50.0)
+                            m_periodSamples[m_periodSampleCount++] =
+                                static_cast<float>(intervalMs / 1000.0);
+                    }
+                    m_lastAcquireTick = acquireEnd;
+                } else if (m_displayPeriodSec <= 0.f) {
+                    m_lastAcquireTick = 0;
+                }
+#endif
                 const uint64_t renderStart = armGetSystemTick();
                 m_renderer->beginFrame();
                 m_activity->m_rootBox->render(*m_renderer);

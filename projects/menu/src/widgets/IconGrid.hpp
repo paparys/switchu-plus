@@ -37,6 +37,12 @@ public:
     void setLayoutMode(AppLayoutMode mode, bool animate = true);
     AppLayoutMode layoutMode() const { return m_layoutMode; }
     bool isDynamicLine() const { return m_layoutMode == AppLayoutMode::DynamicLine; }
+    // Flow preset: tighter carousel pitch and a deeper neighbour falloff.
+    // Geometry stays the single-row engine; only presentation is tuned.
+    void setFlowPreset(bool flow);
+    // List preset: 1x1 cells fill their slot instead of aspect-fitting, so a
+    // one-column grid reads as full-width rows.
+    void setRowLayout(bool row);
     bool isDynamicLineScrolling() const;
     bool isLineDragActive() const { return m_lineDragActive; }
     // Current carousel row speed in tiles/second, including drag and spring.
@@ -58,6 +64,15 @@ public:
     void rebindLayoutMorphAnchor();
     void setDynamicLineUpTarget(nxui::Widget* target);
     void setDynamicLineDownTarget(nxui::Widget* target);
+    // Flow only: absolute bottom edge the cover row must clear (0 = no limit).
+    // The row is lifted toward the top bar rather than merely scaled down.
+    void setFlowCardBottom(float y) {
+        if (std::abs(m_flowCardBottom - y) < 0.5f) return;
+        m_flowCardBottom = y;
+        m_lineLayoutCacheCount = -1;
+        m_lineRenderValid = false;
+        m_lineFrameValid = false;
+    }
     // When true, single-row may use per-tile Poster frames (apps with poster.img).
     // Horizontal nudge for the grid and vertical nudge for the carousel row.
     // Both are pure layout offsets; hit tests follow the drawn rects.
@@ -248,6 +263,10 @@ private:
     nxui::Rect fitGridRect(int globalIndex, const nxui::Rect& slot) const;
     float pageStride() const;
     float lineItemSpacing() const;
+    float lineGap() const;
+    // Flow-only horizontal foreshortening: 1 at the focus, narrower as a cover
+    // turns away from it.
+    float lineSquashAt(float absDist) const;
     float lineScaleAt(float absDist, bool poster) const;
     bool linePosterAt(int index) const;
     // Index distance past the focus where the row alpha reaches zero.
@@ -379,6 +398,9 @@ private:
     nxui::Widget* m_lineUpTarget = nullptr;
     nxui::Widget* m_lineDownTarget = nullptr;
     bool m_linePosterAspect = false;
+    bool m_flowPreset = false;
+    float m_flowCardBottom = 0.f;
+    bool m_rowLayout = false;
     bool m_lineVerticallyCentered = false;
     float m_gridNudgeX = 0.f;
     float m_lineNudgeY = 0.f;

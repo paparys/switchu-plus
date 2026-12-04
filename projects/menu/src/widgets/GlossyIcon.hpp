@@ -57,8 +57,10 @@ public:
     void setSuspended(bool s)     { m_suspended = s; }
     bool isSuspended() const      { return m_suspended; }
     void setMotionPaused(bool paused) { m_motionPaused = paused; }
-    // Motion-only LOD: neighbours skip their captions and extra shadow passes
-    // while the carousel crosses tiles quickly. Resting frames keep full detail.
+    // Motion-only LOD: while the carousel crosses tiles quickly they skip their
+    // captions, rim detail and outer shadow layers. The focus glint still
+    // sweeps across the focused tile, so a moving row keeps its light. The art
+    // keeps its rounded silhouette; resting frames restore the rest.
     void setScrollLowDetail(bool low) { m_scrollLowDetail = low; }
     // Slide-only LOD: the outgoing page keeps its artwork over a flat fill, so
     // a page change draws one page's worth of tile geometry. Cleared the frame
@@ -100,6 +102,25 @@ public:
     void setArtworkFullBleed(bool full) { m_artworkFullBleed = full; }
     // All Apps: caption the artwork with a small bottom-left title.
     void setTitleOverlay(bool show) { m_titleOverlay = show; }
+    // HOME List: full-width row with square art and the title beside it.
+    void setListRow(bool on) { m_listRow = on; }
+    // Flow: the tile has been narrowed to show a cover turning away from the
+    // focus; draw the face stretched into it instead of shrinking the art.
+    void setArtworkSquash(bool on) { m_artworkSquash = on; }
+    // Flow: true trapezoid turn. amount 0 is a flat cover, 1 shortens the
+    // outer edge by the full turn depth. outerLeft picks which edge recedes.
+    void setFlowTurn(float amount, bool outerLeft) {
+        m_flowTurn = std::clamp(amount, 0.f, 1.f);
+        m_flowTurnLeft = outerLeft;
+    }
+    bool artworkFullBleed() const { return m_artworkFullBleed; }
+    // Flow already scales the focused cover through the row geometry; the
+    // extra focus lift would double-scale it and pop over its neighbours.
+    void setFocusLiftEnabled(bool on) {
+        if (m_focusLiftEnabled == on) return;
+        m_focusLiftEnabled = on;
+        if (!on) m_focusScale.setImmediate(1.f);
+    }
     // All Apps: thin inner edge so bright art does not merge with the backdrop.
     void setInnerHairline(bool show) { m_innerHairline = show; }
     void setEntryKind(GridEntryKind kind) { m_entryKind = kind; }
@@ -252,6 +273,9 @@ protected:
     // One-shot light sweep across the tile face, fired when the tile takes
     // focus. Empty/continuation tiles have no face to light up, so they skip it.
     void drawShine(nxui::Renderer& ren, const nxui::Rect& r, float radius);
+    // Flow side cover: draw the whole face as a quad whose outer edge is
+    // shorter than the edge facing the focus.
+    void drawFlowTurnedTile(nxui::Renderer& ren, const nxui::Rect& r);
 
 private:
     std::string m_title;
@@ -275,6 +299,11 @@ private:
     bool        m_artworkFullBleed = false;
     bool        m_titleOverlay = false;
     bool        m_innerHairline = false;
+    bool        m_listRow = false;
+    bool        m_artworkSquash = false;
+    float       m_flowTurn = 0.f;
+    bool        m_flowTurnLeft = false;
+    bool        m_focusLiftEnabled = true;
     float       m_suspendPulse = 0.f;
     // Drives the animated highlight gradient on the tile's border/rim.
     float       m_gradientTime = 0.f;

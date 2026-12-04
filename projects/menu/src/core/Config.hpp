@@ -214,6 +214,9 @@ struct AppConfig {
     bool showHudDate = true;
     bool showHudBattery = true;
     bool showHudProfile = true;
+    // Bottom HOME card with the focused game's cover, play time and version.
+    // It replaces the title capsule and the per-tile play-time badge while on.
+    bool showInfoCard = true;
     // Wallpaper grading.
     int wallpaperBlurPx = 0;
     int wallpaperSaturationPct = 100;
@@ -342,6 +345,9 @@ struct AppConfig {
     int homeOrientationCycle = 0x0F;
     // Left stick click cycles Flip-Grip orientation while HOME has focus.
     bool homeOrientationButton = true;
+    // Menu frame-pacing target in Hz: 0 follows the display refresh, otherwise
+    // the pacer ticks at this fixed rate (Settings > Display > Refresh Rate).
+    int refreshRate = 0;
     // Keep the portrait HOME arrangement separate from the landscape one.
     bool separatePortraitLayout = false;
     // Lock view D-pad passcode: four directional steps (U/D/L/R) that must be

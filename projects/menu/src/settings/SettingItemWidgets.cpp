@@ -571,7 +571,8 @@ protected:
         const nxui::Theme* rowTheme = theme();
 
         float t = std::clamp(m_item.anim01, 0.f, 1.f);
-        float pctW = 44.f;
+        // "120 Hz" needs more room than a bare percentage.
+        float pctW = m_item.valueLabels.empty() ? 44.f : 58.f;
         float trackW = std::clamp(rightRect.width - pctW - 10.f, 110.f, 260.f);
 
         float fillW = (trackW - kKnobW) * t;
@@ -610,6 +611,11 @@ protected:
             std::string pctText;
             if (!m_item.infoText.empty()) {
                 pctText = m_item.infoText;
+            } else if (!m_item.valueLabels.empty()) {
+                const int last = static_cast<int>(m_item.valueLabels.size()) - 1;
+                const int idx = std::clamp(
+                    static_cast<int>(std::lround(t * static_cast<float>(last))), 0, last);
+                pctText = m_item.valueLabels[static_cast<std::size_t>(idx)];
             } else if (m_item.valueSpan != 0) {
                 const int value = m_item.valueBase
                     + static_cast<int>(std::lround(t * static_cast<float>(m_item.valueSpan)));

@@ -16,7 +16,15 @@ enum class HomeLayoutPreset : std::uint8_t {
     Shelf,
     Showcase,
     PosterWall,
+    Deck,
+    Cover,
+    Metro,
+    Grid,
+    Flow,
+    List,
 };
+
+inline constexpr int kHomeLayoutPresetCount = 10;
 
 struct HomeLayoutGeometry {
     int columns;
@@ -28,6 +36,12 @@ inline HomeLayoutGeometry homeLayoutGeometry(HomeLayoutPreset preset) {
         case HomeLayoutPreset::Shelf:      return {5, 2};
         case HomeLayoutPreset::Showcase:   return {3, 2};
         case HomeLayoutPreset::PosterWall: return {6, 2};
+        case HomeLayoutPreset::Deck:       return {3, 2};
+        case HomeLayoutPreset::Cover:      return {2, 2};
+        case HomeLayoutPreset::Metro:      return {4, 3};
+        case HomeLayoutPreset::Grid:       return {5, 3};
+        case HomeLayoutPreset::Flow:       return {5, 3};
+        case HomeLayoutPreset::List:       return {1, 5};
         case HomeLayoutPreset::Carousel:
         default:                           return {5, 3};
     }
@@ -38,6 +52,12 @@ inline const char* homeLayoutKey(HomeLayoutPreset preset) {
         case HomeLayoutPreset::Shelf:      return "shelf";
         case HomeLayoutPreset::Showcase:   return "showcase";
         case HomeLayoutPreset::PosterWall: return "poster_wall";
+        case HomeLayoutPreset::Deck:       return "deck";
+        case HomeLayoutPreset::Cover:      return "cover";
+        case HomeLayoutPreset::Metro:      return "metro";
+        case HomeLayoutPreset::Grid:       return "grid";
+        case HomeLayoutPreset::Flow:       return "flow";
+        case HomeLayoutPreset::List:       return "list";
         case HomeLayoutPreset::Carousel:
         default:                           return "carousel";
     }
@@ -47,9 +67,21 @@ inline HomeLayoutPreset homeLayoutFromKey(const std::string& key) {
     if (key == "shelf") return HomeLayoutPreset::Shelf;
     if (key == "showcase") return HomeLayoutPreset::Showcase;
     if (key == "poster_wall" || key == "posterwall") return HomeLayoutPreset::PosterWall;
+    if (key == "deck") return HomeLayoutPreset::Deck;
+    if (key == "cover") return HomeLayoutPreset::Cover;
+    if (key == "metro") return HomeLayoutPreset::Metro;
+    if (key == "grid") return HomeLayoutPreset::Grid;
+    if (key == "flow") return HomeLayoutPreset::Flow;
+    if (key == "list") return HomeLayoutPreset::List;
     return HomeLayoutPreset::Carousel;
 }
 
+// Flow is a carousel variant: same single-row engine, tuned presentation.
+inline bool homeLayoutIsDynamicLine(HomeLayoutPreset preset) {
+    return preset == HomeLayoutPreset::Carousel
+        || preset == HomeLayoutPreset::Flow;
+}
+
 inline bool homeLayoutIsGrid(HomeLayoutPreset preset) {
-    return preset != HomeLayoutPreset::Carousel;
+    return !homeLayoutIsDynamicLine(preset);
 }

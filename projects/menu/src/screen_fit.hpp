@@ -25,4 +25,14 @@ bool initScreenFitLayer(std::uint64_t managedLayerId);
 // often stale inside a library applet — prefer the mode the daemon forwarded).
 bool applyScreenUnderscan(int operationMode = -1);
 
+// The menu's frame clock. The vsync event comes from the same default display
+// used for screen fit and signals once per real display refresh (60 Hz, 70 Hz,
+// 120 Hz, ...). The frame loop falls back to a swapchain-measured timer when
+// this is unavailable.
+bool initDisplayVsync();
+bool waitDisplayVsync();
+// Drop and reacquire the display/event after sleep or a window remount.
+void refreshDisplayVsync();
+void shutdownDisplayVsync();
+
 } // namespace switchu::menu

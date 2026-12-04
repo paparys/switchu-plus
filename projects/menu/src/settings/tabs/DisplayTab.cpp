@@ -3,6 +3,7 @@
 #include <nxui/core/I18n.hpp>
 #include <switch.h>
 #include <algorithm>
+#include <cmath>
 
 SettingsScreen::Tab settings::tabs::DisplayTab::build(SettingsScreen& screen) {
     using Tab = SettingsScreen::Tab;
@@ -65,6 +66,36 @@ SettingsScreen::Tab settings::tabs::DisplayTab::build(SettingsScreen& screen) {
                     bl.auto_brightness_flags &= ~1u;
                 setsysSetBacklightSettings(&bl);
             }
+        };
+        t.items.push_back(std::move(it));
+    }
+
+    {
+        // The menu's own pacing target. Auto follows the display vsync; a fixed
+        // rate matches a 70 Hz / 120 Hz output explicitly, or caps the loop when
+        // the panel runs faster than the menu needs.
+        SettingItem it;
+        it.label = i18n.tr("settings.display.refresh_rate", "Refresh Rate");
+        it.type = ItemType::Slider;
+        it.description = i18n.tr("settings.display.refresh_rate_desc",
+            "Frame pacing target for the menu. Auto follows the display; pick a rate to match a 70 Hz or 120 Hz output.");
+        it.valueLabels = {
+            i18n.tr("common.auto", "Auto"),
+            "60 Hz", "70 Hz", "72 Hz", "75 Hz", "90 Hz", "100 Hz", "120 Hz"
+        };
+        it.sliderSteps = SettingsScreen::kRefreshRateCount - 1;
+        const int idx = std::clamp(screen.m_refreshRate, 0,
+                                   SettingsScreen::kRefreshRateCount - 1);
+        it.floatVal = static_cast<float>(idx)
+                    / static_cast<float>(SettingsScreen::kRefreshRateCount - 1);
+        it.anim01 = it.floatVal;
+        it.onChange = [&screen](SettingItem& self) {
+            const int last = SettingsScreen::kRefreshRateCount - 1;
+            const int picked = std::clamp(
+                static_cast<int>(std::lround(self.floatVal * static_cast<float>(last))),
+                0, last);
+            screen.m_refreshRate = picked;
+            if (screen.m_refreshRateCb) screen.m_refreshRateCb(picked);
         };
         t.items.push_back(std::move(it));
     }

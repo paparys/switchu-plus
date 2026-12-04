@@ -305,6 +305,7 @@ bool AppConfig::load() {
     readJsonOpt(j, "showHudDate", showHudDate);
     readJsonOpt(j, "showHudBattery", showHudBattery);
     readJsonOpt(j, "showHudProfile", showHudProfile);
+    readJsonOpt(j, "showInfoCard", showInfoCard);
     readJsonOpt(j, "wallpaperBlurPx", wallpaperBlurPx);
     readJsonOpt(j, "wallpaperSaturationPct", wallpaperSaturationPct);
     readJsonOpt(j, "wallpaperSharpnessPct", wallpaperSharpnessPct);
@@ -420,6 +421,9 @@ bool AppConfig::load() {
     readJsonOpt(j, "homeOrientation", homeOrientation);
     readJsonOpt(j, "homeOrientationCycle", homeOrientationCycle);
     readJsonOpt(j, "homeOrientationButton", homeOrientationButton);
+    readJsonOpt(j, "refreshRate", refreshRate);
+    if (refreshRate != 0 && (refreshRate < 30 || refreshRate > 240))
+        refreshRate = 0;
     readJsonOpt(j, "steamGridDbHeroQuality", steamGridDbHeroQuality);
     readJsonOpt(j, "steamGridDbHeroBlur", steamGridDbHeroBlur);
     readJsonOpt(j, "steamGridDbScanHeroes", steamGridDbScanHeroes);
@@ -837,6 +841,7 @@ bool AppConfig::save(bool writeUserSettings) const {
     j["showHudDate"] = showHudDate;
     j["showHudBattery"] = showHudBattery;
     j["showHudProfile"] = showHudProfile;
+    j["showInfoCard"] = showInfoCard;
     j["wallpaperBlurPx"] = std::clamp(wallpaperBlurPx, 0, 16);
     j["wallpaperSaturationPct"] = std::clamp(wallpaperSaturationPct, 0, 150);
     j["wallpaperSharpnessPct"] = std::clamp(wallpaperSharpnessPct, 0, 100);
@@ -922,6 +927,7 @@ bool AppConfig::save(bool writeUserSettings) const {
     j["homeOrientation"] = homeOrientation;
     j["homeOrientationCycle"] = homeOrientationCycle;
     j["homeOrientationButton"] = homeOrientationButton;
+    j["refreshRate"] = refreshRate;
     j["steamGridDbHeroQuality"] = steamGridDbHeroQuality;
     j["steamGridDbHeroBlur"] = steamGridDbHeroBlur;
     j["steamGridDbScanHeroes"] = steamGridDbScanHeroes;

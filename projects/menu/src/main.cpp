@@ -54,11 +54,111 @@ extern "C" {
 
 namespace switchu::menu {
 
+namespace {
+// One default-display handle for both screen fit and vsync pacing. Screen fit
+// used to open and close its own handle for every settings change; reusing this
+// one keeps a single stable display so the vsync event stays valid.
+ViDisplay g_display{};
+Event g_displayVsync{};
+bool g_displayOpen = false;
+bool g_displayVsyncOpen = false;
+bool g_displayVsyncTried = false;
+}
+
+bool initDisplayVsync() {
+    if (!g_displayOpen) {
+        if (R_FAILED(viOpenDefaultDisplay(&g_display)))
+            return false;
+        g_displayOpen = true;
+        g_displayVsyncTried = false;
+    }
+    if (!g_displayVsyncOpen && !g_displayVsyncTried) {
+        g_displayVsyncTried = true;
+        if (R_SUCCEEDED(viGetDisplayVsyncEvent(&g_display, &g_displayVsync)))
+            g_displayVsyncOpen = true;
+    }
+    return g_displayVsyncOpen;
+}
+
+bool waitDisplayVsync() {
+    // The display/event is opened once at startup (and reacquired after wake
+    // or a remount). Do not retry vi here every frame on hosts where it is not
+    // available; the Application falls back to a swapchain-measured timer.
+    if (!g_displayVsyncOpen)
+        return false;
+    // One signal per display refresh: 60 Hz stays 60, 70/120 Hz run faster. A
+    // timeout only means the output stopped; the software pacer takes over
+    // rather than parking the menu on a dead event.
+    const Result rc = eventWait(&g_displayVsync, 50'000'000ULL);
+    if (R_SUCCEEDED(rc) || R_VALUE(rc) == KERNELRESULT(TimedOut)) {
+        // Report the measured refresh once so a 70 Hz output can be told
+        // apart from a 60 Hz event when diagnosing pacing.
+        static uint64_t s_lastVsyncTick = 0;
+        static uint64_t s_vsyncSum = 0;
+        static uint32_t s_vsyncCount = 0;
+        static bool s_vsyncRateLogged = false;
+        if (R_SUCCEEDED(rc) && !s_vsyncRateLogged) {
+            const uint64_t vsyncNow = armGetSystemTick();
+            if (s_lastVsyncTick != 0) {
+                s_vsyncSum += vsyncNow - s_lastVsyncTick;
+                if (++s_vsyncCount >= 300) {
+                    const uint64_t freq = armGetSystemTickFreq();
+                    DebugLog::log("[main] display vsync measured %.1f Hz",
+                                  freq > 0 ? 300.0 * static_cast<double>(freq)
+                                           / static_cast<double>(s_vsyncSum)
+                                         : 0.0);
+                    s_vsyncRateLogged = true;
+                }
+            }
+            s_lastVsyncTick = vsyncNow;
+        } else if (!R_SUCCEEDED(rc)) {
+            s_lastVsyncTick = 0;
+            s_vsyncSum = 0;
+            s_vsyncCount = 0;
+        }
+        return true;
+    }
+    eventClose(&g_displayVsync);
+    g_displayVsyncOpen = false;
+    g_displayVsyncTried = true;
+    return false;
+}
+
+void refreshDisplayVsync() {
+    if (g_displayVsyncOpen) {
+        eventClose(&g_displayVsync);
+        g_displayVsyncOpen = false;
+    }
+    if (g_displayOpen) {
+        viCloseDisplay(&g_display);
+        g_displayOpen = false;
+    }
+    g_displayVsyncTried = false;
+    initDisplayVsync();
+}
+
+void shutdownDisplayVsync() {
+    if (g_displayVsyncOpen) {
+        eventClose(&g_displayVsync);
+        g_displayVsyncOpen = false;
+    }
+    if (g_displayOpen) {
+        viCloseDisplay(&g_display);
+        g_displayOpen = false;
+    }
+    g_displayVsyncTried = false;
+}
+
 #ifdef SWITCHU_HOMEBREW
 bool initScreenFitLayer(std::uint64_t) { return false; }
 bool applyScreenUnderscan(int) { return true; }
 #else
 namespace {
+bool ensureDisplay() {
+    initDisplayVsync();
+    return g_displayOpen;
+}
+
 u64 g_managedLayerId = 0;
 // Daemon-forwarded Console/Handheld. Menu's appletGetOperationMode() cache is
 // often frozen (library applet) — prefer this when callers pass -1 (#214).
@@ -67,15 +167,13 @@ int g_lastKnownOperationMode = -1;
 // Stock "Adjust Screen Size" also updates display magnification so games and
 // other layers shrink/grow — setsys alone is not enough (#214).
 void applyTvDisplayMagnification(s32 fullW, s32 fullH, s32 w, s32 h) {
-    ViDisplay display{};
-    if (R_FAILED(viOpenDefaultDisplay(&display)))
+    if (!ensureDisplay())
         return;
     const s32 x = (fullW - w) / 2;
     const s32 y = (fullH - h) / 2;
-    const Result rc = viSetDisplayMagnification(&display, x, y, w, h);
+    const Result rc = viSetDisplayMagnification(&g_display, x, y, w, h);
     DebugLog::log("[menu] display magnification %dx%d @ (%d,%d) rc=0x%X",
                   w, h, x, y, rc);
-    viCloseDisplay(&display);
 }
 } // namespace
 
@@ -89,6 +187,11 @@ bool initScreenFitLayer(std::uint64_t managedLayerId) {
 bool applyScreenUnderscan(int operationMode) {
     if (g_managedLayerId == 0)
         return false;
+
+    // Open the display once here too: startup may be handheld, where the docked
+    // logical-resolution query below is skipped, but the vsync pacer still
+    // needs the event.
+    ensureDisplay();
 
     ViLayer layer{};
     layer.initialized = true;
@@ -123,16 +226,12 @@ bool applyScreenUnderscan(int operationMode) {
 
     s32 fullW = 1920;
     s32 fullH = 1080;
-    {
-        ViDisplay display{};
-        if (R_SUCCEEDED(viOpenDefaultDisplay(&display))) {
-            s32 lw = 0, lh = 0;
-            if (R_SUCCEEDED(viGetDisplayLogicalResolution(&display, &lw, &lh))
-                && lw > 0 && lh > 0) {
-                fullW = lw;
-                fullH = lh;
-            }
-            viCloseDisplay(&display);
+    if (g_displayOpen) {
+        s32 lw = 0, lh = 0;
+        if (R_SUCCEEDED(viGetDisplayLogicalResolution(&g_display, &lw, &lh))
+            && lw > 0 && lh > 0) {
+            fullW = lw;
+            fullH = lh;
         }
     }
 
@@ -532,8 +631,12 @@ int main(int argc, char* argv[]) {
         DebugLog::log("[main] TTF_Init FAILED: %s", TTF_GetError());
 
     DebugLog::log("[main] creating app...");
+    const bool displayVsync = switchu::menu::initDisplayVsync();
+    DebugLog::log("[main] display vsync pacing: %s",
+                  displayVsync ? "on" : "fallback auto");
     {
         nxui::Application app;
+        app.setFrameWaitCallback([]() { return switchu::menu::waitDisplayVsync(); });
 #ifdef SWITCHU_HOMEBREW
         auto makeMenuActivity = [](bool fromTutorial = false) -> std::unique_ptr<nxui::Activity> {
             auto activity = std::make_unique<WiiUMenuApp>();
@@ -591,6 +694,7 @@ int main(int argc, char* argv[]) {
 #endif
     }
 
+    switchu::menu::shutdownDisplayVsync();
     TTF_Quit();
     SDL_Quit();
 #ifdef SWITCHU_HOMEBREW

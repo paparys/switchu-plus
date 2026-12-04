@@ -625,6 +625,13 @@ void GlossyIcon::onFocusGained() {
     m_focused = true;
     // The lift is the resting focus size; overshoot controls the spring in the
     // arrival animation. Defaults reproduce the shipped 1.075 out-cubic pop.
+    if (!m_focusLiftEnabled) {
+        m_focusScale.setImmediate(1.f);
+        m_focusGlow.set(1.f, 0.16f, nxui::Easing::outCubic);
+        if (!m_motionPaused)
+            m_shineT = 0.f;
+        return;
+    }
     float lift = 0.075f * std::clamp(switchu::ui::style::focusLiftPct, 0, 150) / 100.f;
     const int overshoot = std::clamp(switchu::ui::style::focusOvershootPct, 0, 100);
     lift *= 1.f + 0.08f * static_cast<float>(overshoot) / 100.f;
@@ -751,6 +758,201 @@ void GlossyIcon::onContentUpdate(float dt) {
     }
 }
 
+void GlossyIcon::drawFlowTurnedTile(nxui::Renderer& ren, const nxui::Rect& r) {
+    // A turned cover is a trapezoid: the edge facing away from the focus is
+    // shorter, the edge facing the focus keeps its full height. Shrinking
+    // symmetrically keeps the tile's centreline on the shelf while the top and
+    // bottom edges converge towards the outer side.
+    const float shrink = r.height * 0.20f * m_flowTurn;
+    nxui::Vec2 q[4] = {
+        {r.x, r.y},
+        {r.right(), r.y},
+        {r.right(), r.bottom()},
+        {r.x, r.bottom()},
+    };
+    if (m_flowTurnLeft) {
+        q[0].y += shrink * 0.5f;
+        q[3].y -= shrink * 0.5f;
+    } else {
+        q[1].y += shrink * 0.5f;
+        q[2].y -= shrink * 0.5f;
+    }
+
+    // Map each point through the trapezoid's own top/bottom edges. This is the
+    // exact UV for a point inside the slanted face, so the texture no longer
+    // shears from interpolating between boundary-only UVs.
+    const auto baseUv = [&](const nxui::Vec2& p) {
+        const float u = std::clamp((p.x - r.x) /
+                                   std::max(1.f, r.width), 0.f, 1.f);
+        const float top = q[0].y + (q[1].y - q[0].y) * u;
+        const float bottom = q[3].y + (q[2].y - q[3].y) * u;
+        const float v = std::clamp((p.y - top) /
+                                   std::max(0.001f, bottom - top), 0.f, 1.f);
+        return nxui::Vec2{u, v};
+    };
+
+    // Cover-crop the source to the card aspect before mapping it. Mapping the
+    // full source into the turned face stretched any non-2:3 art; the crop
+    // keeps the image proportions and only trims the outer edges.
+    float texW = 1.f;
+    float texH = 1.f;
+    nxui::Rect src{0.f, 0.f, 1.f, 1.f};
+    if (m_tex && m_tex->valid()) {
+        texW = std::max(1.f, static_cast<float>(m_tex->width()));
+        texH = std::max(1.f, static_cast<float>(m_tex->height()));
+        // Crop against the fixed poster frame, not the live squashed tile.
+        // Using the narrowed width here changed the crop on every step, which
+        // made the artwork pan/zoom into view as the tile approached focus.
+        nxui::Rect cropTarget = r;
+        cropTarget.width = r.height * (2.f / 3.f);
+        src = centeredCoverSource(*m_tex, cropTarget);
+    }
+    const auto finalUv = [&](const nxui::Vec2& p) {
+        const nxui::Vec2 uv = baseUv(p);
+        return nxui::Vec2{
+            src.x / texW + uv.x * src.width / texW,
+            src.y / texH + uv.y * src.height / texH,
+        };
+    };
+
+    // Round the turned face to the same radius as the focused card. Each
+    // corner becomes a short quadratic arc; the straight runs between corners
+    // stay exact.
+    const float radius = cornerRadius();
+    nxui::Vec2 pts[29];
+    nxui::Vec2 uvs[29];
+    const nxui::Vec2 centre{r.center().x,
+                            (q[0].y + q[1].y + q[2].y + q[3].y) * 0.25f};
+    pts[0] = centre;
+    uvs[0] = finalUv(centre);
+    int count = 1;
+    if (radius > 0.5f) {
+        constexpr int kArcSegments = 5;
+        for (int i = 0; i < 4; ++i) {
+            const nxui::Vec2 p = q[i];
+            const nxui::Vec2 prev = q[(i + 3) & 3];
+            const nxui::Vec2 next = q[(i + 1) & 3];
+            const nxui::Vec2 a = prev - p;
+            const nxui::Vec2 b = next - p;
+            const float la = std::sqrt(a.x * a.x + a.y * a.y);
+            const float lb = std::sqrt(b.x * b.x + b.y * b.y);
+            if (la < 0.01f || lb < 0.01f) {
+                pts[count] = p;
+                uvs[count] = finalUv(p);
+                ++count;
+                continue;
+            }
+            const float rr = std::min(radius, std::min(la, lb) * 0.45f);
+            const nxui::Vec2 a0{p.x + a.x / la * rr, p.y + a.y / la * rr};
+            const nxui::Vec2 b0{p.x + b.x / lb * rr, p.y + b.y / lb * rr};
+            for (int s = 0; s <= kArcSegments; ++s) {
+                const float t = static_cast<float>(s) /
+                                static_cast<float>(kArcSegments);
+                const float it = 1.f - t;
+                const nxui::Vec2 v{
+                    it * it * a0.x + 2.f * it * t * p.x + t * t * b0.x,
+                    it * it * a0.y + 2.f * it * t * p.y + t * t * b0.y,
+                };
+                pts[count] = v;
+                uvs[count] = finalUv(v);
+                ++count;
+            }
+        }
+    } else {
+        for (int i = 0; i < 4; ++i) {
+            pts[count] = q[i];
+            uvs[count] = finalUv(q[i]);
+            ++count;
+        }
+    }
+
+    nxui::Color body = baseColor();
+    body.a = std::max(0.42f, body.a) * m_opacity;
+    ren.drawPolygon(pts, count, body);
+    if (m_entryKind == GridEntryKind::Application && m_tex && m_tex->valid()) {
+        // Fill the turned face with a tessellated perspective mesh. Every
+        // vertex carries the exact trapezoid UV, so the image follows the
+        // keystone instead of shearing across one large triangle fan. The
+        // rounded boundary is the clip.
+        constexpr int kRings = 10;
+        constexpr int kMaxBoundary = 28;
+        nxui::Vec2 ringPts[kRings][kMaxBoundary];
+        nxui::Vec2 ringUvs[kRings][kMaxBoundary];
+        const int boundary = std::min(count - 1, kMaxBoundary);
+        for (int i = 0; i < boundary; ++i) {
+            ringPts[0][i] = pts[i + 1];
+            ringUvs[0][i] = uvs[i + 1];
+        }
+        for (int r = 1; r < kRings; ++r) {
+            const float scale = 1.f - static_cast<float>(r) /
+                                      static_cast<float>(kRings);
+            for (int i = 0; i < boundary; ++i) {
+                const nxui::Vec2& b = pts[i + 1];
+                const nxui::Vec2 p{
+                    centre.x + (b.x - centre.x) * scale,
+                    centre.y + (b.y - centre.y) * scale};
+                ringPts[r][i] = p;
+                ringUvs[r][i] = finalUv(p);
+            }
+        }
+
+        nxui::Vec2 meshPts[1600];
+        nxui::Vec2 meshUvs[1600];
+        int meshCount = 0;
+        const auto tri = [&](const nxui::Vec2& a, const nxui::Vec2& ua,
+                             const nxui::Vec2& b, const nxui::Vec2& ub,
+                             const nxui::Vec2& c, const nxui::Vec2& uc) {
+            if (meshCount + 3 > 1600) return;
+            meshPts[meshCount] = a; meshUvs[meshCount] = ua; ++meshCount;
+            meshPts[meshCount] = b; meshUvs[meshCount] = ub; ++meshCount;
+            meshPts[meshCount] = c; meshUvs[meshCount] = uc; ++meshCount;
+        };
+        for (int i = 0; i < boundary; ++i) {
+            const int j = (i + 1) % boundary;
+            tri(centre, uvs[0],
+                ringPts[kRings - 1][i], ringUvs[kRings - 1][i],
+                ringPts[kRings - 1][j], ringUvs[kRings - 1][j]);
+        }
+        for (int r = kRings - 1; r >= 1; --r) {
+            for (int i = 0; i < boundary; ++i) {
+                const int j = (i + 1) % boundary;
+                tri(ringPts[r][i], ringUvs[r][i],
+                    ringPts[r][j], ringUvs[r][j],
+                    ringPts[r - 1][j], ringUvs[r - 1][j]);
+                tri(ringPts[r][i], ringUvs[r][i],
+                    ringPts[r - 1][j], ringUvs[r - 1][j],
+                    ringPts[r - 1][i], ringUvs[r - 1][i]);
+            }
+        }
+        ren.drawTextureTriangles(m_tex, meshPts, meshUvs, meshCount,
+                                 nxui::Color::white().withAlpha(m_opacity));
+    } else if (m_entryKind == GridEntryKind::Folder
+               || m_entryKind == GridEntryKind::Widget) {
+        // Folders and widgets are procedural faces, not one texture. Keep the
+        // same turned card silhouette, but inset their face so its rectangle
+        // stays inside the rounded, slanted outer edge.
+        const float pad = radius > 0.5f
+            ? std::min(radius * 0.40f + 2.f,
+                       std::min(r.width, r.height) * 0.16f)
+            : 2.f;
+        const nxui::Rect savedRect = m_rect;
+        const nxui::Rect face{r.x + pad,
+                              r.y + shrink * 0.5f + pad,
+                              std::max(1.f, r.width - pad * 2.f),
+                              std::max(1.f, r.height - shrink - pad * 2.f)};
+        m_rect = face;
+        onContentRender(ren);
+        m_rect = savedRect;
+    }
+
+    // A hairline keeps the turned card from melting into a dark backdrop.
+    const nxui::Color border(1.f, 1.f, 1.f, 0.09f * m_opacity);
+    for (int i = 1; i < count; ++i) {
+        const int next = (i + 1 < count) ? i + 1 : 1;
+        ren.drawLine(pts[i], pts[next], border, 1.f);
+    }
+}
+
 void GlossyIcon::onRender(nxui::Renderer& ren) {
     // One getter for every tile is cheaper than a tree walk in onContentUpdate.
     m_viewW = ren.layoutWidth();
@@ -825,14 +1027,29 @@ void GlossyIcon::onRender(nxui::Renderer& ren) {
     // difference is a pixel of edge shading that the fade already hides.
     m_lowDetail = m_scrollLowDetail || (m_opacity < 0.35f) || (drawRect.width < 132.f);
 
+    // Flow side cover: replace the rounded plate and contained artwork with a
+    // single turned trapezoid. The focused tile has no turn and keeps the
+    // normal rounded card.
+    if (m_flowTurn > 0.001f
+        && m_entryKind != GridEntryKind::Empty
+        && m_entryKind != GridEntryKind::WidgetContinuation) {
+        drawFlowTurnedTile(ren, drawRect);
+        m_rect = savedRect;
+        m_opacity = savedOp;
+        return;
+    }
+
     // Focus lift: the tile already scales up, so also deepen and spread the
     // shadow a touch. Without it the tile inflates but does not rise.
     const float focusLift = std::clamp((m_focusScale.value() - 1.f) / 0.075f, 0.f, 1.f);
     const float shadowStrength = (m_entryKind == GridEntryKind::Empty ? 0.6f : 1.f)
                                * m_shadowAlpha * m_opacity * (1.f + 0.45f * focusLift);
-    // Moving tiles skip the soft shadow too: it is a translucent fill behind
-    // every neighbour, and the eye cannot resolve it at carousel speed.
-    if (shadowStrength > 0.001f && !m_scrollLowDetail) {
+    // Moving tiles skip the soft shadow: it is a translucent fill behind
+    // every neighbour, and at speed it is not readable. The focused tile
+    // keeps the innermost layer, one quad, because that is the tile the
+    // eye follows while the row moves.
+    const bool focusedTile = m_focusScale.value() > 1.0005f;
+    if (shadowStrength > 0.001f && (!m_scrollLowDetail || focusedTile)) {
         // Three concentric layers: the tile covers their cores, so all that
         // shows around it is a soft falloff instead of a hard offset copy.
         constexpr float kSpread[3] = {7.f, 3.5f, 0.f};
@@ -842,8 +1059,7 @@ void GlossyIcon::onRender(nxui::Renderer& ren) {
         // Only the focused tile draws the full three-layer falloff. Unfocused
         // neighbours skip the outermost, widest layer; at rest its weight is
         // low enough to vanish under the two remaining layers.
-        const bool focused = m_focusScale.value() > 1.0005f;
-        const int firstShadowLayer = m_lowDetail ? 2 : (focused ? 0 : 1);
+        const int firstShadowLayer = m_lowDetail ? 2 : (focusedTile ? 0 : 1);
         for (int layer = firstShadowLayer; layer < 3; ++layer) {
             const float s = kSpread[layer] * (1.f + 0.22f * focusLift);
             ren.drawRoundedRect({drawRect.x - s * 0.55f,
@@ -862,8 +1078,14 @@ void GlossyIcon::onRender(nxui::Renderer& ren) {
             std::max(0.f, cornerRadius() - 0.5f), 1.f);
     }
 
+    // The focus glint stays in the motion tier. It is one band pass on the
+    // tile that holds focus (focus loss drops the sweep, so neighbours cannot
+    // pile bands up), and it is the detail that reads as motion: the row
+    // should still catch the light as it travels. Captions, rim steps and the
+    // outer shadow layers are what scrolling actually skips.
     if (m_entryKind != GridEntryKind::Empty
-        && m_entryKind != GridEntryKind::WidgetContinuation && !m_lowDetail)
+        && m_entryKind != GridEntryKind::WidgetContinuation
+        && (!m_lowDetail || (m_focused && m_shineT >= 0.f)))
         drawShine(ren, drawRect, cornerRadius());
 
     std::uint64_t playtimeSeconds = 0;
@@ -1137,7 +1359,10 @@ void GlossyIcon::drawIconOverlays(nxui::Renderer& ren, const nxui::Rect& r,
     // speed they are not readable and are the largest per-tile cost. Draw the
     // single rim and restore the full treatment on the first resting frame.
     if (m_scrollLowDetail) {
-        if (wantsRim) {
+        // Focused tile only. The plate's rounded face already draws every
+        // tile's silhouette, and this rim is eight quads plus a batch break
+        // per tile that nobody can resolve while the row is moving.
+        if (wantsRim && m_focused) {
             ren.drawRoundedRectOutline(
                 r.shrunk(0.5f),
                 highlightColor().withAlpha(highlightColor().a * 0.65f * m_opacity),
@@ -1691,6 +1916,45 @@ void GlossyIcon::onContentRender(nxui::Renderer& ren) {
         return;
     }
 
+    // HOME List: one wide row per title, square art on the left, name beside
+    // it. The aspect guard keeps reused square/folder tiles on their normal
+    // path if the flag is still set while a folder opens.
+    if (m_listRow && m_entryKind == GridEntryKind::Application
+        && r.width > r.height * 2.4f) {
+        const nxui::Rect card = r.shrunk(std::max(4.f, 6.f * s));
+        const float artSide = std::max(8.f,
+            std::min(card.height, card.width * 0.25f));
+        const nxui::Rect art{card.x, card.y + (card.height - artSide) * 0.5f,
+                             artSide, artSide};
+        const float contentRadius = std::max(4.f, rad - 5.f);
+        if (m_tex && m_tex->valid()) {
+            ren.drawTextureSubRounded(
+                m_tex, centeredCoverSource(*m_tex, art), art,
+                contentRadius, nxui::Color::white().withAlpha(m_opacity));
+        } else {
+            ren.drawRoundedRect(art,
+                m_loadingColor.withAlpha(0.20f * m_opacity), contentRadius);
+        }
+        if (m_font && !m_title.empty()) {
+            const nxui::Vec2 measured = cachedFontMeasure(m_font, m_title);
+            const float textX = art.right() + 14.f * s;
+            const float trail = (m_showPlaytimeBadge ? 86.f : 8.f) * s;
+            const float avail = std::max(24.f, card.right() - textX - trail);
+            float textScale = 0.78f * s;
+            if (measured.x > 0.f)
+                textScale = std::min(textScale, avail / measured.x);
+            const nxui::Color titleColor =
+                m_themeMode == nxui::ThemeMode::Light
+                ? nxui::Color(0.06f, 0.08f, 0.12f, 0.92f * m_opacity)
+                : nxui::Color(1.f, 1.f, 1.f, 0.96f * m_opacity);
+            ren.drawText(m_title,
+                {textX, card.y + (card.height - measured.y * textScale) * 0.5f},
+                m_font, titleColor, textScale);
+        }
+        drawIconOverlays(ren, art, contentRadius);
+        return;
+    }
+
     if (m_entryKind == GridEntryKind::Application && tallPosterTile) {
         const nxui::Rect card = r.shrunk(std::max(8.f, 10.f * s));
         const float contentRadius = std::max(8.f, rad - 5.f);
@@ -1789,12 +2053,13 @@ void GlossyIcon::onContentRender(nxui::Renderer& ren) {
         return;
     }
 
-    float inset = m_artworkFullBleed ? 0.f : 8.f * s;
+    float inset = (m_artworkFullBleed || m_artworkSquash) ? 0.f : 8.f * s;
     nxui::Rect texRect = r.shrunk(inset);
     // Contain-fit: square icons stay square inside tall Poster tiles instead
     // of stretching to fill the 2:3 cell. Full-bleed All Apps tiles skip this
     // and cover-crop below, so no glass rim can show around the artwork.
-    if (!m_artworkFullBleed && m_tex->width() > 0 && m_tex->height() > 0
+    if (!m_artworkFullBleed && !m_artworkSquash
+        && m_tex->width() > 0 && m_tex->height() > 0
         && texRect.width > 0.f && texRect.height > 0.f) {
         const float texAspect = (float)m_tex->width() / (float)m_tex->height();
         const float boxAspect = texRect.width / texRect.height;
@@ -1814,23 +2079,21 @@ void GlossyIcon::onContentRender(nxui::Renderer& ren) {
         iconTint.g = 0.80f;
         iconTint.b = 0.80f;
     }
-    // Motion tier: a square texture quad instead of a rounded, tessellated one.
-    // At scroll speed the corner radius is not resolvable, and this drops the
-    // per-tile corner geometry to two triangles for the whole visible row.
-    const bool squareQuad = m_scrollLowDetail;
-    if (m_artworkFullBleed) {
-        if (squareQuad)
-            ren.drawTextureSub(m_tex, centeredCoverSource(*m_tex, texRect),
-                               texRect, iconTint);
-        else
-            ren.drawTextureSubRounded(m_tex, centeredCoverSource(*m_tex, texRect),
-                                      texRect, rad, iconTint);
+    // The rounded edge is a fragment-shader mask on the same single quad the
+    // square fallback used: one distance test per pixel, no extra geometry,
+    // no extra draw. So the motion tier keeps the tile's real silhouette
+    // instead of turning the row into a sheet of square film-strip cards.
+    if (m_artworkSquash) {
+        // Full source into the narrowed card: vertical size is kept and the
+        // width is compressed, exactly the projection of a turned cover.
+        ren.drawTextureRounded(m_tex, texRect, rad, iconTint);
+        drawIconOverlays(ren, texRect, rad);
+    } else if (m_artworkFullBleed) {
+        ren.drawTextureSubRounded(m_tex, centeredCoverSource(*m_tex, texRect),
+                                  texRect, rad, iconTint);
         drawIconOverlays(ren, texRect, rad);
     } else {
-        if (squareQuad)
-            ren.drawTexture(m_tex, texRect, iconTint);
-        else
-            ren.drawTextureRounded(m_tex, texRect, rad - 3.f, iconTint);
+        ren.drawTextureRounded(m_tex, texRect, rad - 3.f, iconTint);
         drawIconOverlays(ren, texRect, std::max(0.f, rad - 3.f));
     }
 }

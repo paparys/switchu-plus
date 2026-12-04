@@ -41,6 +41,15 @@ constexpr int kPreviewCanvasH = 540;
 // long turns a drag into one rework instead of one per tick.
 constexpr float kSettingsReworkDelaySec = 0.22f;
 
+// Per-game hero fade curve. outCubic delivered most of the brightness in
+// the first fifth of the configured time, so a 3 s fade read as a 0.5 s pop
+// and moving the slider past ~2 s changed almost nothing. Smoothing both
+// ends makes the fade spend the time it was given.
+float heroFadeEase(float t) {
+    t = std::clamp(t, 0.f, 1.f);
+    return t * t * (3.f - 2.f * t);
+}
+
 // Hero blur runs on the decode worker, so a slider change never costs the
 // render thread a frame. The image is box-averaged down to a quarter, blurred
 // there with three sliding-window passes and scaled back up: a quarter canvas
@@ -185,7 +194,7 @@ SteamGridDbBackdrop::SteamGridDbBackdrop(nxui::GpuDevice& gpu,
     setRect({0.f, 0.f, 1280.f, 720.f});
     setFocusable(false);
     setFrameworkTouchEnabled(false);
-    m_fade.setImmediate(1.f);
+    snapFade(1.f);
 }
 
 void SteamGridDbBackdrop::setEnabled(bool enabled) {
@@ -322,7 +331,7 @@ bool SteamGridDbBackdrop::tryApplyOrientationCaches(std::uint64_t titleId) {
             m_showPreviousDuringCrossfade = true;
             beginCrossfade(i, titleId);
         } else {
-            m_fade.setImmediate(1.f);
+            snapFade(1.f);
             m_artworkOpacity.setImmediate(1.f);
         }
         DebugLog::log("[steamgriddb-ui] orientation gpu hit title=%016llX portrait=%d",
@@ -453,7 +462,7 @@ void SteamGridDbBackdrop::showArtwork(std::uint64_t heroTitleId,
                 set.heroLuminance = -1.f;
             }
             m_artworkOpacity.setImmediate(0.f);
-            m_fade.setImmediate(1.f);
+            snapFade(1.f);
         } else {
             m_artworkOpacity.set(0.f, 0.22f, nxui::Easing::outCubic);
         }
@@ -682,7 +691,7 @@ bool SteamGridDbBackdrop::coversWallpaper() const {
     // that animated layer.
     if (!useFullHeroOpacity() || !hasDisplayedHero())
         return false;
-    return m_fade.value() >= 0.98f && m_artworkOpacity.value() >= 0.98f;
+    return m_fadeValue >= 0.98f && m_artworkOpacity.value() >= 0.98f;
 }
 
 float SteamGridDbBackdrop::displayedHeroLuminance() const {
@@ -811,6 +820,18 @@ void SteamGridDbBackdrop::setHeroFadeIn(float seconds) {
     if (value == m_heroFadeInSec)
         return;
     m_heroFadeInSec = value;
+    // Retime a fade that is still on screen. Dragging the slider is the
+    // only moment it has something visible to change, and leaving the old
+    // rate running made 1 s and 10 s finish exactly alike.
+    if (m_fadeDuration > 0.f && m_fadeValue < 0.999f) {
+        m_fadeFrom = m_fadeValue;
+        m_fadeElapsed = 0.f;
+        m_fadeDuration = value * (1.f - m_fadeValue);
+        if (m_fadeDuration <= 0.0001f) {
+            m_fadeValue = m_fadeFrom = 1.f;
+            m_fadeDuration = 0.f;
+        }
+    }
     DebugLog::log("[steamgriddb-ui] hero fade-in %.2fs", m_heroFadeInSec);
 }
 
@@ -829,11 +850,29 @@ void SteamGridDbBackdrop::setHeroOffset(int xPercent, int yPercent) {
     }
 }
 
+void SteamGridDbBackdrop::snapFade(float value) {
+    m_fadeFrom = m_fadeValue = std::clamp(value, 0.f, 1.f);
+    m_fadeElapsed = 0.f;
+    m_fadeDuration = 0.f;
+}
+
+void SteamGridDbBackdrop::startFade(float from) {
+    m_fadeFrom = std::clamp(from, 0.f, 1.f);
+    m_fadeValue = m_fadeFrom;
+    m_fadeElapsed = 0.f;
+    // Only the remaining alpha is animated, at the configured rate, so a
+    // fade resumed part-way (preview canvas -> full canvas) still ends when
+    // the setting says it should.
+    m_fadeDuration = m_heroFadeInSec * (1.f - m_fadeFrom);
+    // 0 s really is instant. The old path floored the tween at 50 ms, so the
+    // bottom of the slider still animated.
+    if (m_fadeDuration <= 0.0001f) {
+        m_fadeValue = m_fadeFrom = 1.f;
+        m_fadeDuration = 0.f;
+    }
+}
+
 void SteamGridDbBackdrop::beginCrossfade(int nextSet, std::uint64_t titleId) {
-    // The backdrop is the largest surface on screen; cutting to a new hero on the
-    // frame it finishes uploading reads as a pop even when the frame time is fine.
-    // Ease it in over the chosen fade-in instead.
-    const float kHeroFadeInSec = std::max(0.001f, m_heroFadeInSec);
     // A same-title change is the preview canvas being replaced by the full-size
     // decode: keep the alpha already reached instead of restarting the fade.
     // Preserve the fade only while the same title's art is actually visible.
@@ -841,7 +880,7 @@ void SteamGridDbBackdrop::beginCrossfade(int nextSet, std::uint64_t titleId) {
     // zero, so the cached set must start the next fade from the beginning.
     const bool sameTitle = (m_sets[m_current].titleId == titleId)
         && m_artworkOpacity.value() > 0.002f;
-    const float from = sameTitle ? std::clamp(m_fade.value(), 0.f, 1.f) : 0.f;
+    const float from = sameTitle ? std::clamp(m_fadeValue, 0.f, 1.f) : 0.f;
     if (sameTitle)
         m_showPreviousDuringCrossfade = false;
 
@@ -849,11 +888,12 @@ void SteamGridDbBackdrop::beginCrossfade(int nextSet, std::uint64_t titleId) {
     m_sets[nextSet].offsetX = m_heroOffsetX;
     m_sets[nextSet].offsetY = m_heroOffsetY;
     m_current = nextSet;
-    m_fade.setImmediate(from);
-    // Constant fade rate: a resume part-way through finishes proportionally sooner.
-    m_fade.set(1.f, std::max(0.05f, kHeroFadeInSec * (1.f - from)),
-               nxui::Easing::outCubic);
-    m_artworkOpacity.set(1.f, 0.14f, nxui::Easing::outCubic);
+    // The backdrop is the largest surface on screen; cutting to a new hero on
+    // the frame it finishes uploading reads as a pop even when the frame time
+    // is fine, so it dissolves in over the configured fade.
+    startFade(from);
+    if (m_artworkOpacity.value() < 0.999f)
+        m_artworkOpacity.set(1.f, 0.14f, nxui::Easing::outCubic);
 }
 
 nxui::Rect SteamGridDbBackdrop::fillRect(const nxui::Texture& texture,
@@ -951,7 +991,19 @@ void SteamGridDbBackdrop::onUpdate(float dt) {
         if (m_driftPhase > 6.2831853f)
             m_driftPhase -= 6.2831853f;
     }
-    m_fade.update(std::min(dt, 0.04f));
+    // Hero fade is timed in real seconds here. An AnimatedFloat tween would
+    // be stepped twice per frame (once by its owner, once by AnimationManager),
+    // which halved every configured duration and made the setting look inert.
+    if (m_fadeDuration > 0.f && m_fadeValue < 1.f) {
+        m_fadeElapsed = std::min(m_fadeElapsed + std::min(dt, 0.04f),
+                                 m_fadeDuration);
+        const float u = std::clamp(m_fadeElapsed / m_fadeDuration, 0.f, 1.f);
+        m_fadeValue = m_fadeFrom + (1.f - m_fadeFrom) * heroFadeEase(u);
+        if (u >= 1.f) {
+            m_fadeValue = 1.f;
+            m_fadeDuration = 0.f;
+        }
+    }
     m_artworkOpacity.update(std::min(dt, 0.04f));
     if (m_preloadGapSec > 0.f)
         m_preloadGapSec = std::max(0.f, m_preloadGapSec - dt);
@@ -1086,7 +1138,7 @@ void SteamGridDbBackdrop::onUpdate(float dt) {
                 m_uploadStage = 0;
                 m_showPreviousDuringCrossfade = false;
                 m_holdDisplayedHero = false;
-                m_fade.setImmediate(1.f);
+                snapFade(1.f);
                 m_artworkOpacity.setImmediate(1.f);
             }
             return;
@@ -1183,20 +1235,24 @@ void SteamGridDbBackdrop::onUpdate(float dt) {
 
 void SteamGridDbBackdrop::onRender(nxui::Renderer& renderer) {
     if (!m_enabled || opacity() <= 0.002f) return;
-    const float t = std::clamp(m_fade.value(), 0.f, 1.f);
+    const float t = std::clamp(m_fadeValue, 0.f, 1.f);
     const float artworkOpacity = std::clamp(m_artworkOpacity.value(), 0.f, 1.f)
                                * opacity();
-    if (m_showPreviousDuringCrossfade) {
-        // The outgoing hero is gone within ~0.5 s of the fade starting, so a three
-        // second fade never pays for two full-screen quads for three seconds.
-        const float previous = std::clamp(1.f - t * 6.f, 0.f, 1.f);
-        if (previous * artworkOpacity > 0.002f) {
-            // The outgoing hero may belong to another game. Never carry its
-            // logo across the fade: a title without a logo would otherwise
-            // briefly wear the previous title's mark.
-            drawSet(renderer, m_sets[1 - m_current], previous * artworkOpacity,
-                    false);
-        }
+    // True crossfade: the outgoing hero stays fully opaque under the incoming
+    // one for the whole fade, so straight-alpha blending leaves
+    // old*(1-t) + new*t on screen and the backdrop never dips to the wallpaper
+    // between two games. Cut the previous set early instead and a long fade
+    // reads as a hole; this only costs the second quad while a fade runs,
+    // and a held hero (orientation change) never leaks a stale slot because
+    // it needs m_fadeDuration to be non-zero.
+    const bool crossfading = m_showPreviousDuringCrossfade
+                          && m_fadeDuration > 0.f
+                          && t < 0.999f;
+    if (crossfading && artworkOpacity > 0.002f) {
+        // The outgoing hero may belong to another game. Never carry its
+        // logo across the fade: a title without a logo would otherwise
+        // briefly wear the previous title's mark.
+        drawSet(renderer, m_sets[1 - m_current], artworkOpacity, false);
     }
     if (t * artworkOpacity > 0.002f)
         drawSet(renderer, m_sets[m_current], t * artworkOpacity);

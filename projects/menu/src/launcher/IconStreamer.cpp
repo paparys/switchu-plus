@@ -421,7 +421,9 @@ std::size_t IconStreamer::pendingDecodeBytes() const {
 // Decode a single compressed icon to RGBA, downscaling to kIconSize if needed.
 // ---------------------------------------------------------------------------
 IconStreamer::DecodedIcon IconStreamer::decodeIconData(const std::vector<uint8_t>& data,
-                                                       bool poster) {
+                                                       bool poster,
+                                                       int maxW,
+                                                       int maxH) {
     DecodedIcon out{};
     if (data.empty()) return out;
 
@@ -431,12 +433,16 @@ IconStreamer::DecodedIcon IconStreamer::decodeIconData(const std::vector<uint8_t
     if (!raw) return out;
     std::unique_ptr<uint8_t, decltype(&stbi_image_free)> full(raw, &stbi_image_free);
 
-    // Preserve aspect. Square art is drawn at kIconSize, so scale it on the
-    // CPU: a 256×256 control icon becomes 160×160 (102 KB) instead of uploading
-    // 262 KB and letting the GPU sample detail that never reaches the screen.
-    // Poster art keeps room for a 2× single-row poster (300×450 focused).
-    const int kMaxW = poster ? kIconSize * 2 : kIconSize;   // 320 / 160
-    const int kMaxH = poster ? kIconSize * 3 : kIconSize;   // 480 / 160
+    // Preserve aspect. A 256×256 control icon now decodes 1:1 (262 KB)
+    // instead of being softened down to 160×160: the focused tile is
+    // 204–265 logical pixels before the docked 1.5×, so the old cap was
+    // always sampled up. Posters keep their own, smaller cap so single-row
+    // art does not cost a poster at twice the icon size per neighbour.
+    // maxW / maxH force caps for both kinds; scrolling uses them to keep its
+    // proxy decodes small while preserving the poster shape.
+    const int kMaxW = maxW > 0 ? maxW : (poster ? kPosterMaxW : kIconSize);
+    const int kMaxH = maxH > 0 ? maxH
+                               : (maxW > 0 ? maxW : (poster ? kPosterMaxH : kIconSize));
     if (w > kMaxW || h > kMaxH) {
         const float scale = std::min((float)kMaxW / (float)w, (float)kMaxH / (float)h);
         const int dstW = std::max(1, (int)((float)w * scale + 0.5f));
@@ -1062,7 +1068,8 @@ void IconStreamer::onPageChanged(int currentPage, int iconsPerPage,
             });
         if (!hasReusableTexture &&
             gpu.imageMemoryAvailable() <= kGpuImageReserve +
-                                              (kIconSize * 2) * (kIconSize * 3) * 4u) {
+                                              static_cast<std::size_t>(kPosterMaxW) *
+                                              kPosterMaxH * 4u) {
             ++pendingIndex;
             continue;
         }
@@ -1262,10 +1269,13 @@ void IconStreamer::onPageChanged(int currentPage, int iconsPerPage,
         // drains two uploads per frame. Always admit the first entry so one
         // oversized tile can never stall the page.
         const std::size_t estimatedBytes = preferPoster
-            ? static_cast<std::size_t>(kIconSize * 2) *
-                  static_cast<std::size_t>(kIconSize * 3) * 4u
-            : static_cast<std::size_t>(kIconSize) *
-                  static_cast<std::size_t>(kIconSize) * 4u;
+            ? static_cast<std::size_t>(kPosterMaxW) *
+                  static_cast<std::size_t>(kPosterMaxH) * 4u
+            : proxyArt
+                ? static_cast<std::size_t>(kProxyPosterMaxW) *
+                      static_cast<std::size_t>(kProxyPosterMaxH) * 4u
+                : static_cast<std::size_t>(kIconSize) *
+                      static_cast<std::size_t>(kIconSize) * 4u;
         if (!m_pendingDecodes.empty() &&
             pendingDecodeBytes() + estimatedBytes > decodeAheadBytes())
             break;
@@ -1304,7 +1314,7 @@ void IconStreamer::onPageChanged(int currentPage, int iconsPerPage,
         auto state = std::make_shared<DecodeState>();
         IconDataLoader loader = m_iconLoader;
         IconDataLoaderInto intoLoader = m_iconLoaderInto;
-        auto work = [state, titleId, loader, intoLoader, preferPoster,
+        auto work = [state, titleId, loader, intoLoader, preferPoster, proxyArt,
                      compressed = std::move(compressed)]() mutable {
             if (state->cancelled.load())
                 return;
@@ -1323,8 +1333,10 @@ void IconStreamer::onPageChanged(int currentPage, int iconsPerPage,
                     if (intoLoader(titleId, scratch) && !scratch.empty()) {
                         if (state->cancelled.load())
                             return;
-                        state->decoded =
-                            IconStreamer::decodeIconData(scratch, preferPoster);
+                        state->decoded = IconStreamer::decodeIconData(
+                            scratch, preferPoster,
+                            proxyArt ? kProxyPosterMaxW : 0,
+                            proxyArt ? kProxyPosterMaxH : 0);
                         state->decodedBytes.store(state->decoded.rgba.size());
                         state->failed = state->decoded.rgba.empty();
                         return;
@@ -1339,8 +1351,10 @@ void IconStreamer::onPageChanged(int currentPage, int iconsPerPage,
                 state->failed = true;
                 return;
             }
-            state->decoded =
-                IconStreamer::decodeIconData(compressed, preferPoster);
+            state->decoded = IconStreamer::decodeIconData(
+                compressed, preferPoster,
+                proxyArt ? kProxyPosterMaxW : 0,
+                proxyArt ? kProxyPosterMaxH : 0);
             state->decodedBytes.store(state->decoded.rgba.size());
             state->failed = state->decoded.rgba.empty();
         };

@@ -115,7 +115,8 @@ void Input::initialize() {
     padConfigureInput(8, kSupportedNpadStyles);
     // Fresh LibraryApplet ARUIDs default to Dual + Vertical. Stock HOME applies
     // system Npad policy and Horizontal hold so Change Grip/Order single Joy-Cons
-    // show up as JoyLeft/JoyRight (#218); the sideways remap only runs then.
+    // show up as JoyLeft/JoyRight (#218); the sideways remap only runs for a
+    // lone half so a Joy-Con pair in a grip stays upright while docked.
     hidSetNpadJoyHoldType(HidNpadJoyHoldType_Horizontal);
     hidsysApplyNpadSystemCommonPolicy();
     // Policy can narrow styles; keep Gc / SystemExt for HOME.
@@ -143,6 +144,36 @@ void Input::update() {
         if (stick.x != 0 || stick.y != 0)
             out = stick;
     };
+    // Horizontal hold splits a Joy-Con grip into a JoyLeft and a JoyRight
+    // pad. A connected pair is still one upright controller: remapping both
+    // halves turns the grip's stick a quarter and swaps its face buttons,
+    // which is the "controls break while docked" case. Only a lone half is
+    // actually held sideways, so only that one gets the #218 remap below.
+    bool leftJoyPad = false;
+    bool rightJoyPad = false;
+    for (const HidNpadIdType id : kNpadIds) {
+        const uint32_t style = hidGetNpadStyleSet(id);
+        if (style == 0)
+            continue;
+        HidNpadCommonState state{};
+        if (readNpadState(id, style, state) == 0
+            || !(state.attributes & HidNpadAttribute_IsConnected))
+            continue;
+        if (style & HidNpadStyleTag_NpadJoyDual) {
+            if ((state.attributes & HidNpadAttribute_IsLeftConnected)
+                && (state.attributes & HidNpadAttribute_IsRightConnected))
+                leftJoyPad = rightJoyPad = true;
+        } else if (!(style & (HidNpadStyleTag_NpadFullKey
+                              | HidNpadStyleTag_NpadHandheld
+                              | HidNpadStyleTag_NpadGc
+                              | HidNpadStyleTag_NpadSystemExt))) {
+            if (style & HidNpadStyleTag_NpadJoyLeft)
+                leftJoyPad = true;
+            if (style & HidNpadStyleTag_NpadJoyRight)
+                rightJoyPad = true;
+        }
+    }
+    const bool uprightJoyPair = leftJoyPad && rightJoyPad;
     for (const HidNpadIdType id : kNpadIds) {
         const uint32_t style = hidGetNpadStyleSet(id);
         if (style == 0)
@@ -169,7 +200,7 @@ void Input::update() {
             else if (rightOn && !leftOn)
                 rightJoyCon = true;
         }
-        if (leftJoyCon || rightJoyCon) {
+        if ((leftJoyCon || rightJoyCon) && !uprightJoyPair) {
             const uint32_t bit = id == HidNpadIdType_Handheld
                 ? (1u << 9) : (1u << static_cast<uint32_t>(id));
             if (!(m_loggedSingleJoyCons & bit)) {

@@ -53,13 +53,6 @@ std::string accountUidToHex(const AccountUid& uid) {
     return std::string(buf);
 }
 
-// The dock state last acted on can lag a real dock/undock by a frame, and the
-// settings callbacks used to trust that cached value. Read the mode at the
-// edit itself so a docked-size change always lands on the sizes in use.
-bool dockedNow() {
-    return appletGetOperationMode() == AppletOperationMode_Console;
-}
-
 bool removeDirectoryRecursive(const std::string& path) {
     std::error_code ec;
     std::filesystem::remove_all(path, ec);
@@ -340,6 +333,16 @@ void WiiUMenuApp::createSettings() {
     m_settings->setCanvasSize(m_layoutMetrics.logicalW(), m_layoutMetrics.logicalH());
     m_settings->setInstantCursorMotion(m_config.cursorMotionMode == 1);
     m_settings->setWireframeState(m_showWireframe);
+    m_settings->setRefreshRateState(
+        SettingsScreen::refreshRateIndex(m_config.refreshRate));
+    m_settings->onRefreshRateChange([this](int index) {
+        const int hz = SettingsScreen::refreshRateHz(index);
+        if (m_config.refreshRate == hz)
+            return;
+        m_config.refreshRate = hz;
+        app().setTargetRefreshRate(hz);
+        m_config.save();
+    });
     m_settings->setHomeLayoutState(m_config.homeLayout);
     m_settings->setGridLayoutState(m_config.gridColumns, m_config.gridRows);
     m_settings->onHomeLayoutChange([this](HomeLayoutPreset preset) {
@@ -490,7 +493,7 @@ void WiiUMenuApp::createSettings() {
     m_settings->setDockedCarouselState(m_config.dockedCarouselX, m_config.dockedCarouselY);
     m_settings->setDockedOutputProvider([this]() {
         const auto& gpu = app().gpu();
-        const bool docked = dockedNow();
+        const bool docked = m_dockedNow;
         return SettingsScreen::DockedOutputState{
             gpu.framebufferWidth(), gpu.framebufferHeight(), gpu.displayScale(),
             docked};
@@ -695,6 +698,7 @@ void WiiUMenuApp::createSettings() {
         m_config.showHudDate = m_settings->showHudDate();
         m_config.showHudBattery = m_settings->showHudBattery();
         m_config.showHudProfile = m_settings->showHudProfile();
+        m_config.showInfoCard = m_settings->showInfoCard();
         m_config.wallpaperBlurPx = m_settings->wallpaperBlurPx();
         m_config.wallpaperSaturationPct = m_settings->wallpaperSaturationPct();
         m_config.wallpaperSharpnessPct = m_settings->wallpaperSharpnessPct();
@@ -775,7 +779,7 @@ void WiiUMenuApp::createSettings() {
         // This control is the undocked size. While the dock overrides are on it
         // is stored for undocking but must not fight the docked value live.
         m_config.handheldIconScale = scale;
-        if (dockedNow() && m_config.dockedSizeOverrides) {
+        if (m_dockedNow && m_config.dockedSizeOverrides) {
             m_config.save();
             return;
         }
@@ -790,15 +794,15 @@ void WiiUMenuApp::createSettings() {
     m_settings->onDockedSizeOverridesChange([this](bool enabled) {
         m_config.dockedSizeOverrides = enabled;
         // applyDockedMode writes the resolved handheld/docked pair once.
-        applyDockedMode(dockedNow());
+        applyDockedMode(m_dockedNow);
     });
     m_settings->onDockedIconScaleChange([this](int pct) {
         m_config.dockedIconScale = std::clamp(pct, 70, 130);
-        applyDockedMode(dockedNow());
+        applyDockedMode(m_dockedNow);
     });
     m_settings->onDockedShortcutScaleChange([this](int pct) {
         m_config.dockedShortcutScale = std::clamp(pct, 70, 150);
-        applyDockedMode(dockedNow());
+        applyDockedMode(m_dockedNow);
     });
     m_settings->onDockedCarouselXChange([this](int nudge) {
         nudge = std::clamp(nudge, -25, 25);
@@ -806,7 +810,7 @@ void WiiUMenuApp::createSettings() {
             return;
         m_config.dockedCarouselX = nudge;
         m_config.save();
-        if (dockedNow() && m_config.dockedSizeOverrides)
+        if (m_dockedNow && m_config.dockedSizeOverrides)
             applyIconPresentation();
     });
     m_settings->onDockedCarouselYChange([this](int nudge) {
@@ -815,7 +819,7 @@ void WiiUMenuApp::createSettings() {
             return;
         m_config.dockedCarouselY = nudge;
         m_config.save();
-        if (dockedNow() && m_config.dockedSizeOverrides)
+        if (m_dockedNow && m_config.dockedSizeOverrides)
             applyIconPresentation();
     });
     m_settings->onSortModeChange([this](int mode) {
@@ -890,7 +894,7 @@ void WiiUMenuApp::createSettings() {
     m_settings->onSidebarScaleChange([this](int scale) {
         scale = std::clamp(scale, 70, 150);
         m_config.handheldShortcutScale = scale;
-        if (dockedNow() && m_config.dockedSizeOverrides) {
+        if (m_dockedNow && m_config.dockedSizeOverrides) {
             m_config.save();
             return;
         }
@@ -941,6 +945,7 @@ void WiiUMenuApp::createSettings() {
         m_config.shortcutStrip = on;
         m_config.save();
         applySidebarPresentation();
+        applyHomeChrome();
     });
     m_settings->onShortcutGradientChange([this](bool on) {
         if (m_config.shortcutGradient == on)
@@ -948,6 +953,7 @@ void WiiUMenuApp::createSettings() {
         m_config.shortcutGradient = on;
         m_config.save();
         applySidebarPresentation();
+        applyHomeChrome();
     });
     m_settings->onShortcutGradientColorAChange([this](int color) {
         color = std::clamp(color, 1, 9);
@@ -956,6 +962,7 @@ void WiiUMenuApp::createSettings() {
         m_config.shortcutGradientA = color;
         m_config.save();
         applySidebarPresentation();
+        applyHomeChrome();
     });
     m_settings->onShortcutGradientColorBChange([this](int color) {
         color = std::clamp(color, 1, 9);
@@ -964,6 +971,7 @@ void WiiUMenuApp::createSettings() {
         m_config.shortcutGradientB = color;
         m_config.save();
         applySidebarPresentation();
+        applyHomeChrome();
     });
     m_settings->onShortcutFlushTopChange([this](bool on) {
         if (m_config.shortcutFlushTop == on)
@@ -4666,6 +4674,11 @@ void WiiUMenuApp::applyStyleSettings() {
         m_titlePill->setCornerStyle(m_config.titleCornerStyle);
         m_titlePill->setBackgroundStrength(m_config.titleBackgroundPct);
     }
+    if (m_infoCard) {
+        m_infoCard->setPanelOpacity(
+            static_cast<float>(std::clamp(m_config.titleBackgroundPct, 0, 100)) / 100.f);
+        m_infoCard->setCornerRadius(m_theme.panelCornerRadius * uiRadiusScale());
+    }
     if (m_topHud) {
         m_topHud->setGap(static_cast<float>(m_config.hudGapPx));
         m_topHud->layout();
@@ -4688,6 +4701,25 @@ void WiiUMenuApp::applyStyleSettings() {
                                    m_config.wallpaperVibrancePct,
                                    m_config.wallpaperNoisePct,
                                    m_theme.backgroundAccent);
+    if (m_infoCard) {
+        layoutHomeInfoCard();
+        // Toggling the card changes the grid band and the play-time badges, so
+        // rebuild the metrics once per toggle instead of on every style drag.
+        if (m_config.showInfoCard != m_infoCardApplied) {
+            m_infoCardApplied = m_config.showInfoCard;
+            applyIconPresentation();
+            if (m_grid) {
+                m_grid->setRect(homeGridRect());
+                if (m_appLayoutMode == AppLayoutMode::Grid)
+                    reflowHomeGrid();
+                else
+                    m_grid->refreshLayout();
+            }
+            // Only the toggle changes who owns the title; other style drags
+            // must not resurrect a capsule the focus logic has hidden.
+            applyTitlePillVisibility();
+        }
+    }
     configureDynamicLineNavigation();
 }
 
@@ -4710,7 +4742,7 @@ void WiiUMenuApp::syncStyleSettingsToScreen() {
         m_config.wallpaperBlurPx, m_config.wallpaperSaturationPct,
         m_config.wallpaperSharpnessPct, m_config.wallpaperVibrancePct,
         m_config.wallpaperNoisePct, m_config.backdropTintPct,
-        m_config.pageSlideMs);
+        m_config.pageSlideMs, m_config.showInfoCard);
     for (int slot = 0; slot < 3; ++slot) {
         const auto& preset = m_config.lookPresets[slot];
         m_settings->setLookPresetState(slot, preset.name, preset.filled);
@@ -5564,6 +5596,60 @@ void WiiUMenuApp::applyHomeChrome() {
     }
     if (m_folderHeaderLabel)
         m_folderHeaderLabel->setTextColor(chrome.textPrimary);
+    if (m_infoCard) {
+        nxui::Color base = chrome.panelBase;
+        nxui::Color border = chrome.panelBorder;
+        nxui::Color accent = chrome.cursorNormal;
+        auto& ren = app().renderer();
+        if (ren.opacityTintEnabled()) {
+            const nxui::Color& tint = ren.opacityTint();
+            const auto mix = [&tint](const nxui::Color& c, float amount) {
+                return nxui::Color(c.r + (tint.r - c.r) * amount,
+                                   c.g + (tint.g - c.g) * amount,
+                                   c.b + (tint.b - c.b) * amount,
+                                   c.a);
+            };
+            base = mix(base, 0.55f);
+            border = mix(border, 0.70f);
+            accent = mix(accent, 0.35f);
+        }
+        m_infoCard->setBaseColor(base.withAlpha(
+            chrome.mode == nxui::ThemeMode::Dark ? 0.80f : 0.74f));
+        // Carry the shortcut bar's moving gradient onto the card. It is only a
+        // gradient when the shortcuts actually have their continuous plate;
+        // otherwise the card keeps its flat chrome fill. The stops go through
+        // the same opacity-tint mix the strip uses so both surfaces match.
+        const bool cardGradient = m_config.shortcutStrip
+            && m_config.shortcutGradient;
+        nxui::Color gradA = switchu::ui::accent::colorFor(
+            std::clamp(m_config.shortcutGradientA, 1, 9));
+        nxui::Color gradB = switchu::ui::accent::colorFor(
+            std::clamp(m_config.shortcutGradientB, 1, 9));
+        if (ren.opacityTintEnabled()) {
+            const nxui::Color& tint = ren.opacityTint();
+            const auto mixStop = [&tint](const nxui::Color& c, float amount) {
+                return nxui::Color(c.r + (tint.r - c.r) * amount,
+                                   c.g + (tint.g - c.g) * amount,
+                                   c.b + (tint.b - c.b) * amount,
+                                   c.a);
+            };
+            gradA = mixStop(gradA, 0.42f);
+            gradB = mixStop(gradB, 0.42f);
+        }
+        m_infoCard->setGradientFill(cardGradient, gradA, gradB);
+        m_infoCard->setGradientPhase(m_sidebar.stripGradientPhase());
+        m_infoCard->setBorderColor(border.withAlpha(0.82f));
+        m_infoCard->setHighlightColor(chrome.panelHighlight.withAlpha(0.42f));
+        m_infoCard->setTextColor(chrome.textPrimary);
+        m_infoCard->setSecondaryTextColor(chrome.textSecondary);
+        m_infoCard->setAccentColor(accent);
+        // The card replaces the title capsule, so the capsule-strength slider is
+        // its opacity control too; the Opacity tab's colour and solid mode are
+        // resolved by GlassPanel on top of this.
+        m_infoCard->setPanelOpacity(
+            static_cast<float>(std::clamp(m_config.titleBackgroundPct, 0, 100)) / 100.f);
+        m_infoCard->setCornerRadius(m_theme.panelCornerRadius * uiRadiusScale());
+    }
     if (m_profileLock)
         m_profileLock->setTheme(&m_homeChrome);
     if (m_layoutFlip)
@@ -6143,8 +6229,23 @@ void WiiUMenuApp::applyIconPresentation() {
     applyMotionStyle();
     if (!m_grid)
         return;
-    m_grid->setIconScale(
-        static_cast<float>(std::clamp(m_config.iconScale, 70, 130)) / 100.f);
+    const bool cardOnHome = m_config.showInfoCard && m_openFolderId == 0;
+    float iconScale =
+        static_cast<float>(std::clamp(m_config.iconScale, 70, 130)) / 100.f;
+    // The bottom card takes the strip the title capsule used to occupy. On the
+    // single-row presets the row is lifted toward the shortcuts bar to clear
+    // it, so the cover only needs a light cap: keep the focused 2:3 poster below
+    // the card without making the whole row look shrunken. Grid presets instead
+    // shrink their band (homeGridRect).
+    float flowCardBottom = 0.f;
+    if (cardOnHome && m_appLayoutMode == AppLayoutMode::DynamicLine) {
+        iconScale = std::min(iconScale, 0.915f);
+        // Leave room under the tile rect for its soft drop shadow, which is
+        // drawn outside the rect and was the last visible overlap at the card.
+        flowCardBottom = homeInfoCardTop() - 18.f;
+    }
+    m_grid->setFlowCardBottom(flowCardBottom);
+    m_grid->setIconScale(iconScale);
     m_grid->setCarouselShrink(
         static_cast<float>(std::clamp(m_config.carouselShrink, 0, 100)) / 100.f);
     m_grid->setCarouselFade(
@@ -6184,9 +6285,32 @@ void WiiUMenuApp::applyIconPresentation() {
     for (const auto& icon : m_grid->allIcons()) {
         if (!icon)
             continue;
+        const bool listRow = m_openFolderId == 0
+            && m_appLayoutMode == AppLayoutMode::Grid
+            && m_homeLayout == HomeLayoutPreset::List
+            && !m_layoutMetrics.isPortrait();
+        icon->setListRow(listRow);
+        icon->setInnerHairline(listRow);
+        const bool lineHome = m_openFolderId == 0
+            && m_appLayoutMode == AppLayoutMode::DynamicLine;
+        const bool flowHome = lineHome && m_homeLayout == HomeLayoutPreset::Flow;
+        // Flow already scales the row. When the info card is present, drop the
+        // extra per-tile focus pop too: it grew the rendered rect past the
+        // layout rect and pushed carousel covers into the card. The row's own
+        // carousel scale still carries the focus emphasis.
+        icon->setFocusLiftEnabled(!flowHome && !(cardOnHome && lineHome));
+        const bool flowTile = flowHome
+            && icon->entryKind() == GridEntryKind::Application;
+        if (flowTile)
+            icon->setPosterFrame(true);
+        icon->setArtworkFullBleed(flowTile
+            && SteamGridDbManager::hasPoster(icon->titleId()));
         icon->setCornerRadius(radius);
         icon->setVignette(vignette);
         icon->setHighlight(highlight);
+        // The card owns the play-time readout while it is on HOME; the tile
+        // keeps a clean cover instead of showing the same number twice.
+        icon->setShowPlaytimeBadge(!cardOnHome);
     }
     m_grid->invalidateLineLayout();
     // Nudges and scale change existing tile rects; without this the grid keeps
@@ -7085,8 +7209,11 @@ void WiiUMenuApp::syncGridShortcutInsets() {
 void WiiUMenuApp::applyTitlePillVisibility() {
     if (!m_titlePill)
         return;
-    m_titlePill->setSuppressed(m_config.hideGameTitle);
-    if (m_config.hideGameTitle || !m_grid)
+    // The bottom card carries the game name, so the capsule must not float
+    // over it (or over the tiles above it) while the card is enabled.
+    const bool cardOwnsTitle = m_config.showInfoCard;
+    m_titlePill->setSuppressed(m_config.hideGameTitle || cardOwnsTitle);
+    if (m_config.hideGameTitle || cardOwnsTitle || !m_grid)
         return;
     // Bring the capsule back on the spot rather than waiting for the next focus
     // move, which could be a page away.
@@ -7122,5 +7249,5 @@ void WiiUMenuApp::applyTitlePillLayout() {
     const float maxY = portrait ? canvasH - 60.f : 660.f;
     m_titlePill->setPosition(current.x, std::clamp(baseY + dy, 260.f, maxY));
     m_titlePill->relayoutForCanvas();
-    m_titlePill->setSuppressed(m_config.hideGameTitle);
+    m_titlePill->setSuppressed(m_config.hideGameTitle || m_config.showInfoCard);
 }

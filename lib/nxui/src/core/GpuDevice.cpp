@@ -157,6 +157,10 @@ bool GpuDevice::rebuildSwapchain() {
         logGpu("[GpuDevice] swapchain creation failed for %dx%d", m_fbWidth, m_fbHeight);
         return false;
     }
+    // nwindow defaults to interval 1, but apply it explicitly so every rebuilt
+    // chain (wake, capture remount) presents once per display refresh instead
+    // of relying on a library default.
+    m_swapchain.setSwapInterval(m_swapInterval);
     u32 winW = 0, winH = 0;
     if (R_SUCCEEDED(nwindowGetDimensions(nwindowGetDefault(), &winW, &winH))) {
         logGpu("[GpuDevice] swapchain %dx%d (window %ux%u)",

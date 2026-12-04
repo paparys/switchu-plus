@@ -76,9 +76,21 @@ public:
         m_frameStatsSink = std::move(sink);
     }
 
+    /// Blocks until the display's next vblank. Return false when the host has
+    /// no vsync source and the built-in timer should pace instead.
+    void setFrameWaitCallback(std::function<bool()> callback) {
+        m_frameWait = std::move(callback);
+    }
+
+    /// Fixed frame-pacing target in Hz. 0 follows the display's vsync event;
+    /// a non-zero rate ticks the software timer at that rate instead, so the
+    /// menu can hold e.g. 70 Hz without depending on the vi clock.
+    void setTargetRefreshRate(int hz);
+
 private:
     std::function<void(const FrameStats&)> m_frameStatsSink;
-    void dispatchInput();
+    std::function<bool()> m_frameWait;
+    void dispatchInput(float dt);
     bool applyPendingActivity();
     void pumpAppletMessages();
     void paceFrame();
@@ -92,13 +104,26 @@ private:
     bool m_running = true;
     bool m_renderEnabled = true;
     bool m_sleeping = false;
-    // Loop pacing against the panel's 60 Hz cadence.
+    // Loop pacing. The display vsync callback, when present, paces at the
+    // panel's real refresh; this timer is only the fallback.
     uint64_t m_nextFrameTick = 0;
     uint64_t m_frameTicks = 0;
+    // Fallback pacing: five blocked swapchain acquires reveal the real display
+    // period, so a 70 Hz output is not clamped to 60 when the vi event is
+    // unavailable.
+    float m_periodSamples[5] = {};
+    int m_periodSampleCount = 0;
+    float m_displayPeriodSec = 0.f;
+    // True when the user pinned a rate: the vsync wait and the probe are
+    // skipped and the timer holds m_displayPeriodSec.
+    bool  m_manualPacing = false;
+    uint64_t m_lastAcquireTick = 0;
+    uint64_t m_probeStartTick = 0;
+    // Navigation repeat is time-based so 120 Hz does not double its speed.
     uint64_t m_navHeldMask = 0;
-    int m_navHeldFrames = 0;
-    int m_navRepeatCountdown = 0;
-    int m_navSinceStepFrames = 1000;
+    float m_navHeldSec = 0.f;
+    float m_navRepeatSec = 0.f;
+    float m_navSinceStepSec = 1000.f;
 };
 
 } // namespace nxui

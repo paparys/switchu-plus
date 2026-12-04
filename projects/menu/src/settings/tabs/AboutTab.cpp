@@ -106,5 +106,14 @@ SettingsScreen::Tab settings::tabs::AboutTab::build(SettingsScreen& /* screen */
         t.items.push_back(std::move(it));
     }
 
+    {
+        // The bottom HOME card follows the box-art card language of CardsNX.
+        SettingItem it;
+        it.label = i18n.tr("settings.about.card_design", "Home card design");
+        it.type  = ItemType::Info;
+        it.infoText = "CardsNX by ad3333m";
+        t.items.push_back(std::move(it));
+    }
+
     return t;
 }

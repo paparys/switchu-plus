@@ -8,6 +8,51 @@ All notable changes to **SwitchU Plus** (the `paparys/switchu-plus` fork of
 > broken — rails, chrome, overlays and tiles can be misaligned, overlapping or
 > clipped. Treat every non-landscape orientation as experimental.
 
+## 1.4.2-plus.2 — 2026-12-04
+
+Release asset: `SwitchU-sd.zip` (SD-root layout: `atmosphere/`, `switch/`,
+`optional/`, `nsp/`).
+
+### Added
+
+- **Bottom game card.** The focused game’s cover, play time, version and a Play
+  button now sit in a card under the cover row, with a “...” shortcut to the
+  per-game options. It replaces the title capsule and the per-tile play-time
+  badge while enabled, and can be turned off in **Settings → Style → Home
+  card**. The card design is inspired by
+  [CardsNX](https://github.com/ad3333m/CardsNX) by
+  [ad3333m](https://github.com/ad3333m).
+- **Ten HOME layouts.** Deck, Cover, Metro, Grid, Flow (poster coverflow) and
+  List join Carousel, Shelf, Showcase and Poster Wall. **Minus** or **Change
+  View** cycles them; All Apps remains in the sidebar.
+- **Refresh Rate target** in Display settings: Auto, 60, 70, 72, 75, 90, 100 or
+  120 Hz. The frame pacer follows the display vsync when set to Auto and the
+  measured period otherwise.
+
+### Changed
+
+- **The card adopts the shortcut bar’s moving gradient**, using the same stops,
+  opacity-tint mix and animation phase as the continuous shortcut plate.
+- **Navigation repeat timing is frame-rate independent**, so held-direction
+  repeat feels the same at 60 Hz and on a 120 Hz output.
+- **Minus** now cycles the HOME layouts instead of opening All Apps.
+
+### Fixed
+
+- **Carousel covers no longer overlap the bottom card** in any single-row
+  preset: the row’s shared centreline/shelf is lifted, the focus pop is
+  suppressed while the card is on, and tile shadows keep clearance.
+- **The card stays put when focus moves to the shortcut strip, profile, clock
+  or battery**, instead of disappearing with the game row’s focus.
+- **The card no longer hitches the carousel.** During motion it only follows the
+  cover pointer; title, play time, version and accessibility strings rebuild
+  once the row settles, and ellipsized text is cached.
+
+### Credits
+
+- Bottom game card design inspired by **CardsNX** by **ad3333m**
+  ([github.com/ad3333m/CardsNX](https://github.com/ad3333m/CardsNX)).
+
 ## 1.4.2-plus.1 — 2026-11-22
 
 The fork is renamed to **SwitchU Plus** and rebased on upstream SwitchU v1.4.2.

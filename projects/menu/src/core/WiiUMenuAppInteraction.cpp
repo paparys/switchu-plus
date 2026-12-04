@@ -148,10 +148,10 @@ std::string WiiUMenuApp::accessibilityActionsFor(nxui::Widget* w) const {
     if (w->tag() == "glossy_icon") {
         auto* icon = static_cast<GlossyIcon*>(w);
         if (icon->titleId() == 0)
-            return i18n.tr("accessibility.actions.empty_slot", "Directional pad to navigate. Plus for options. Minus for All Apps.");
+            return i18n.tr("accessibility.actions.empty_slot", "Directional pad to navigate. Plus for options. Minus to change the layout.");
         const int index = findTitleIndex(icon->titleId());
         if (index >= 0 && m_model.at(index).isFolder())
-            return i18n.tr("folder.open_hint", "A to open. Plus for folder options. Y to move. Minus for All Apps.");
+            return i18n.tr("folder.open_hint", "A to open. Plus for folder options. Y to move. Minus to change the layout.");
         if (index >= 0 && m_model.at(index).isWidget() &&
             m_model.at(index).widgetType == switchu::widgets::WidgetType::RecentlyPlayed &&
             m_widgetStore.recentActivity().titleId != 0)
@@ -159,10 +159,10 @@ std::string WiiUMenuApp::accessibilityActionsFor(nxui::Widget* w) const {
                            "A to launch the recently played game. Plus for widget options. Y to move.");
         if (index >= 0 && m_model.at(index).isWidget())
             return i18n.tr("accessibility.hints.widget",
-                           "Plus for widget options. Y to move. Minus for All Apps.");
+                           "Plus for widget options. Y to move. Minus to change the layout.");
         return icon->isNotLaunchable()
-            ? i18n.tr("accessibility.actions.game_blocked", "A to show the reason. Plus for options. Y to move. Minus for All Apps.")
-            : i18n.tr("accessibility.actions.game_launchable", "A to launch. Plus for options. Y to move. Minus for All Apps.");
+            ? i18n.tr("accessibility.actions.game_blocked", "A to show the reason. Plus for options. Y to move. Minus to change the layout.")
+            : i18n.tr("accessibility.actions.game_launchable", "A to launch. Plus for options. Y to move. Minus to change the layout.");
     }
     if (m_settings && w == m_settings.get())
         return i18n.tr("accessibility.actions.settings", "Up and down to choose a category. A or right to enter. B to close.");
@@ -1629,6 +1629,7 @@ bool WiiUMenuApp::isCurrentFocusableWidget(nxui::Widget* w) const {
     if (m_layoutFlip && m_layoutFlip.get() == w) return w->isFocusable();
     if (m_orientationBtn && m_orientationBtn.get() == w) return w->isFocusable();
     if (m_battery && m_battery.get() == w) return w->isFocusable();
+    if (m_infoCard && m_infoCard.get() == w) return w->isFocusable();
     if (m_grid)
         for (const auto& icon : m_grid->allIcons())
             if (icon.get() == w) return w->isFocusable();
@@ -1979,6 +1980,11 @@ void WiiUMenuApp::openFocusedSelectionProperties() {
         (m_userSelect && m_userSelect->isActive()))
         return;
 
+    if (m_infoCard && focusManager().current() == m_infoCard.get()) {
+        openInfoCardGameOptions();
+        return;
+    }
+
     auto* current = focusManager().current();
     if (!current || current->tag() != "glossy_icon" || !m_grid)
         return;
@@ -2148,7 +2154,7 @@ void WiiUMenuApp::tickHomeChordShortcutGuards(float dt) {
             (m_profileCarousel && m_profileCarousel->isActive()) ||
             (m_userSelect && m_userSelect->isActive()))
             return;
-        openAllApps();
+        toggleAppLayoutMode();
     });
     settleTapOnly(HomeChordShortcut::Orientation, nxui::Button::LStick, [this]() {
         if (m_navigator.route() == switchu::navigation::Route::ControllerTest)
@@ -2414,6 +2420,20 @@ void WiiUMenuApp::wireGlobalActions() {
         );
         focusManager().setFocus(m_dialog.get());
     });
+#endif
+}
+
+void WiiUMenuApp::openInfoCardGameOptions() {
+#ifdef SWITCHU_MENU
+    if (!m_infoCard || !m_infoCard->isVisible() || !m_grid)
+        return;
+    auto* current = m_grid->focusManager().current();
+    if (!current || current->tag() != "glossy_icon")
+        return;
+    auto* icon = static_cast<GlossyIcon*>(current);
+    if (icon->entryKind() != GridEntryKind::Application || icon->titleId() == 0)
+        return;
+    showGameContextMenu(icon);
 #endif
 }
 
@@ -3055,6 +3075,8 @@ void WiiUMenuApp::handleTouch(float dt) {
 
         m_touchDeletePage = false;
         m_touchBattery = false;
+        m_touchInfoCard = false;
+        m_touchInfoCardMore = false;
         m_touchLayoutFlip = false;
         if (m_deletePageShow > 0.5f && deletePageButtonRect().expanded(10.f).contains(tx, ty)) {
             m_touchDeletePage = true;
@@ -3067,6 +3089,28 @@ void WiiUMenuApp::handleTouch(float dt) {
             && m_topHud && m_topHud->isVisible()) {
             m_touchBattery = true;
             m_touchHitIndex = -1;
+            return;
+        }
+
+        // The card's Play pill is a direct launch target. Claim the tap so the
+        // grid does not start a drag or a page flip under the card.
+        if (m_infoCard && m_infoCard->isVisible()
+            && m_infoCard->playButtonContains(tx, ty)) {
+            m_touchInfoCard = true;
+            // Keep the card's highlighted action in sync with the tapped one:
+            // if the framework also activates the focused card on release, it
+            // must not run the other action.
+            m_infoCard->setMoreSelected(false);
+            m_touchHitIndex = -1;
+            m_touchOnFocused = false;
+            return;
+        }
+        if (m_infoCard && m_infoCard->isVisible()
+            && m_infoCard->moreButtonContains(tx, ty)) {
+            m_touchInfoCardMore = true;
+            m_infoCard->setMoreSelected(true);
+            m_touchHitIndex = -1;
+            m_touchOnFocused = false;
             return;
         }
 
@@ -3187,6 +3231,33 @@ void WiiUMenuApp::handleTouch(float dt) {
             if (deletePageAvailable() &&
                 deletePageButtonRect().expanded(10.f).contains(input.touchX(), input.touchY()))
                 showDeletePageDialog();
+            return;
+        }
+
+        if (m_touchInfoCardMore) {
+            m_touchInfoCardMore = false;
+            const float dx = input.touchDeltaX();
+            const float dy = input.touchDeltaY();
+            if (std::abs(dx) < 20.f && std::abs(dy) < 20.f
+                && m_infoCard && m_infoCard->isVisible()
+                && m_infoCard->moreButtonContains(input.touchX(), input.touchY()))
+                openInfoCardGameOptions();
+            return;
+        }
+
+        if (m_touchInfoCard) {
+            m_touchInfoCard = false;
+            const float dx = input.touchDeltaX();
+            const float dy = input.touchDeltaY();
+            if (std::abs(dx) < 20.f && std::abs(dy) < 20.f
+                && m_infoCard && m_infoCard->isVisible()
+                && m_infoCard->playButtonContains(input.touchX(), input.touchY())) {
+                // The card itself can own focus; the game is still the row's
+                // focused tile, not the app-level focus widget.
+                if (auto* cur = m_grid ? m_grid->focusManager().current() : nullptr;
+                    cur && cur->tag() == "glossy_icon")
+                    static_cast<GlossyIcon*>(cur)->activate();
+            }
             return;
         }
 
@@ -3349,6 +3420,10 @@ void WiiUMenuApp::handleSystemAction(SysAction a) {
             DebugLog::log("[display] OperationModeChanged -> apply layer fit mode=%d",
                           m_lastOperationMode);
             switchu::menu::applyScreenUnderscan(m_lastOperationMode);
+            if (m_lastOperationMode >= 0) {
+                applyDockedMode(m_lastOperationMode ==
+                                static_cast<int>(AppletOperationMode_Console));
+            }
             applyHomeOrientationState(false);
             break;
         }
@@ -3423,6 +3498,13 @@ void WiiUMenuApp::updateCursor() {
         (m_progressDialog && m_progressDialog->isActive()) ||
         (m_userSelect && m_userSelect->isActive()))
         return;
+
+    // The info card draws its own panel outline while focused; the tile ring
+    // would frame the whole bar and read as a second selection.
+    if (focusManager().current() == m_infoCard.get()) {
+        m_cursor->setVisible(false);
+        return;
+    }
 
     auto* cur = focusManager().current();
     if (cur) {

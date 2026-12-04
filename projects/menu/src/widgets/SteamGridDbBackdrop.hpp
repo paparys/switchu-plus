@@ -159,6 +159,12 @@ private:
     // Sliders fire on every step, so the work waits for the value to settle.
     void applyPendingSettingsRework();
     void beginCrossfade(int nextSet, std::uint64_t titleId);
+    // Hero fade, advanced from real elapsed seconds instead of an
+    // AnimatedFloat: an AnimatedFloat tween is also stepped by
+    // AnimationManager every frame, which ran the fade at twice the
+    // configured speed and made the fade-in slider look inert.
+    void startFade(float from);
+    void snapFade(float value);
     bool hasGpuArtwork(std::uint64_t titleId) const;
     bool hasGpuArtwork(std::uint64_t titleId, bool portrait) const;
     bool hasDecodedArtwork(std::uint64_t titleId, bool portrait) const;
@@ -222,7 +228,10 @@ private:
     bool m_holdDisplayedHero = false;
     int m_heroW = 640;
     int m_heroH = 360;
-    nxui::AnimatedFloat m_fade{1.f};
+    float m_fadeValue = 1.f;
+    float m_fadeFrom = 1.f;
+    float m_fadeElapsed = 0.f;
+    float m_fadeDuration = 0.f;
     nxui::AnimatedFloat m_artworkOpacity{1.f};
     // One prefetched neighbour at 1280x720 (~3.5 MiB) instead of two at
     // 640x360. The two uploaded slots plus this entry are the whole budget.

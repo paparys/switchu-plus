@@ -38,6 +38,14 @@ std::string itemValueText(const TabbedOverlayScreen::SettingItem& item) {
         case TabbedOverlayScreen::ItemType::Slider: {
             if (!item.infoText.empty())
                 return item.infoText;
+            if (!item.valueLabels.empty()) {
+                const int last = static_cast<int>(item.valueLabels.size()) - 1;
+                const int idx = std::clamp(
+                    static_cast<int>(std::lround(
+                        std::clamp(item.floatVal, 0.f, 1.f) * static_cast<float>(last))),
+                    0, last);
+                return item.valueLabels[static_cast<std::size_t>(idx)];
+            }
             int pct = (int)std::round(std::clamp(item.floatVal, 0.f, 1.f) * 100.f);
             return std::to_string(pct) + " " + i18n.tr("accessibility.value.percent", "percent");
         }

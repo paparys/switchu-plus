@@ -14,8 +14,8 @@
          same configuration, xmake is not started at all.
 
     The sysmodule build is installed to sd_out/ in the SD card layout after
-    every build (skipped when it is already up to date). Copy sd_out/ to the
-    root of the SD card.
+    every build (skipped when it is already up to date) and mirrored to
+    Downloads\SwitchU-SD, which can be copied to the root of the SD card.
 
 .EXAMPLE
     .\build.ps1                          # sysmodule, release, installed to sd_out/
@@ -311,10 +311,28 @@ try {
         }
     }
 
+    # --- Mirror to Downloads ------------------------------------------------
+    # The SD card layout is mirrored into Downloads after every install, so the
+    # newest build can be copied to the card straight from there.
+    if ($DoInstall) {
+        $MirrorDir = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'Downloads\SwitchU-SD'
+        Write-Step "Mirroring to $MirrorDir"
+        New-Item -ItemType Directory -Force $MirrorDir | Out-Null
+        $robocopy = Join-Path $env:SystemRoot 'System32\robocopy.exe'
+        & $robocopy $InstallDir $MirrorDir /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+        # robocopy reports 0-7 on success; 8 and above are failures.
+        if ($LASTEXITCODE -ge 8) {
+            throw "robocopy to $MirrorDir failed with exit code $LASTEXITCODE"
+        }
+        $LASTEXITCODE = 0
+    }
+
     $stopwatch.Stop()
     $summary = "Done in {0:N1}s. Outputs: build\{1}\cross\aarch64\{2}" -f `
         $stopwatch.Elapsed.TotalSeconds, $Variant, $Mode
-    if ($DoInstall) { $summary += ", SD card layout: $InstallRelative" }
+    if ($DoInstall) {
+        $summary += ", SD card layout: $InstallRelative, mirrored to $MirrorDir"
+    }
     Write-Host $summary -ForegroundColor Green
 } finally {
     Pop-Location

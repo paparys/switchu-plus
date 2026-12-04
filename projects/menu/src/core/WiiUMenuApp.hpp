@@ -16,6 +16,7 @@
 #include "widgets/OrientationButton.hpp"
 #include "widgets/BatteryWidget.hpp"
 #include "widgets/TitlePillWidget.hpp"
+#include "widgets/HomeInfoCard.hpp"
 #include "core/AudioManager.hpp"
 #include "core/AccessibilityManager.hpp"
 #include "widgets/LaunchAnimation.hpp"
@@ -681,7 +682,8 @@ private:
 
     void toggleAppLayoutMode();
     void setAppLayoutMode(AppLayoutMode mode);
-    // User-facing HOME presets: Carousel, Shelf, Showcase and Poster Wall.
+    // User-facing HOME presets: Carousel, Shelf, Showcase, Poster Wall,
+    // Deck, Cover and Metro.
     void setHomeLayoutPreset(HomeLayoutPreset preset);
     HomeLayoutPreset homeLayoutPreset() const { return m_homeLayout; }
     void applyHomeLayoutTilePresentation();
@@ -737,6 +739,8 @@ private:
     void handleSystemAction(SysAction a);
     void showGameContextMenu(GlossyIcon* icon);
 #endif
+    // Opens the same per-game screen from the HOME info card's "..." circle.
+    void openInfoCardGameOptions();
 
     nxui::Font  m_fontNormal;
     nxui::Font  m_fontSmall;
@@ -824,6 +828,7 @@ private:
     std::shared_ptr<OrientationButton> m_orientationBtn;
     std::shared_ptr<BatteryWidget>     m_battery;
     std::shared_ptr<TitlePillWidget>   m_titlePill;
+    std::shared_ptr<HomeInfoCard>      m_infoCard;
     std::shared_ptr<LaunchAnimation>   m_launchAnim;
     std::shared_ptr<OverlayDialog>     m_userSelect;
     std::shared_ptr<OverlayDialog>     m_dialog;
@@ -901,8 +906,11 @@ private:
     bool m_bootProfileEnterLock = true;
     std::optional<AccountUid> m_bootProfileUid;
     nxui::Widget* m_lockEntryReturnFocus = nullptr;
+    // Daemon-forwarded Console/Handheld. Authoritative: a library applet's
+    // appletGetOperationMode() cache can stay frozen on its launch mode.
     int m_lastOperationMode = -1;
-    bool m_dockedNow = false;
+    int m_lastAppletOperationMode = -1;
+    bool m_dockedNow = false;   // resolved docked layout currently applied
     bool m_dockedReflowPending = false;
     int m_baseIconScale = 100;
     int m_baseShortcutScale = 100;
@@ -1216,6 +1224,8 @@ private:
     float m_returnPreloadPaceSec = 0.f;
 
     int  m_touchHitIndex     = -1;
+    bool m_touchInfoCard     = false;
+    bool m_touchInfoCardMore = false;
     bool m_touchOnFocused    = false;
     bool m_touchEditDragActive = false;
     bool m_touchProfileLock = false;
@@ -1280,6 +1290,24 @@ private:
     void applyHudTravel();
     // Push the strip reserve into the grid so tiles never sit under it.
     void syncGridShortcutInsets();
+    // Bottom HOME card: position it on the live canvas and feed it the focused
+    // game (cover, play time, version). Called every frame; it stays pinned to
+    // the row's game while focus visits the surrounding HOME chrome.
+    void layoutHomeInfoCard();
+    void syncHomeInfoCard();
+    float homeInfoCardTop() const;
+    // Last value pushed into the grid band / play-time badges, so toggling the
+    // Show game card setting rebuilds metrics once instead of every frame.
+    bool m_infoCardApplied = true;
+    std::uint64_t m_infoCardVersionTitleId = 0;
+    std::string m_infoCardVersion;
+    // Last content pushed into the card. Rebuilding its strings/accessibility
+    // text every frame caused hitching while the carousel moved.
+    bool m_infoCardInfoValid = false;
+    std::uint64_t m_infoCardInfoTitleId = 0;
+    std::uint64_t m_infoCardInfoSeconds = 0;
+    nxui::Texture* m_infoCardInfoCover = nullptr;
+    bool m_infoCardInfoMore = false;
     // Applies the Show game name preference to the title capsule.
     void applyTitlePillVisibility();
     // Pushes both title nudges, the strip clearance and visibility at once.

@@ -34,11 +34,16 @@ public:
     };
 
     // CPU-only helper. Safe on a ThreadPool worker; upload stays on the UI thread.
-    // `poster` keeps room for a 2× single-row poster (320×480); square art is
+    // `poster` keeps room for a single-row poster (384×576); square art is
     // scaled to kIconSize on the CPU so the GPU uploads and samples a much
     // smaller texture.
+    // `maxW` / `maxH` (0 = the poster / icon default) override the cap.
+    // Scrolling passes the proxy caps so a moving row decodes a smaller
+    // stand-in that still fills its tile without a visible upscale.
     static DecodedIcon decodeIconData(const std::vector<uint8_t>& data,
-                                      bool poster = false);
+                                      bool poster = false,
+                                      int maxW = 0,
+                                      int maxH = 0);
 
     // Prepare icon metadata for all apps after the app list has been fetched.
     void init(int appCount);
@@ -354,8 +359,26 @@ private:
     static constexpr int kPageCacheRadius = 4;
     static constexpr int kGridPageCacheRadius = 1;
     static constexpr int kFastPageCacheRadius = 6;
-    // Base decode cap per side; portraits may use up to 2× / 3× (see decodeIconData).
-    static constexpr int kIconSize        = 160;
+    // Square art keeps the 256×256 resolution the system icons are authored
+    // at. The old 160 cap was below what the focused carousel tile draws
+    // (150 px base × 1.36 focus × up to 130% icon scale, and ×1.5 again on
+    // a 1080p docked output), so the most looked-at art on screen was
+    // always an upscaled texture.
+    static constexpr int kIconSize        = 256;
+    // Single-row posters are the largest tiles in the menu (284 px base
+    // × 1.12 focus, about 477 px wide docked). Their own cap keeps one
+    // poster from costing a 2× icon-sized allocation per neighbour.
+    static constexpr int kPosterMaxW      = 384;
+    static constexpr int kPosterMaxH      = 576;
+    // Scroll proxies keep the poster's 2:3 shape at the 320x480 the resting
+    // poster path already decodes. The old square 160 cap fitted a 2:3 poster
+    // into 107x160, which the ~318 px carousel tile stretched about 3x, so
+    // posters went soft the moment the row moved. Matching the resting size
+    // makes moving art identical to settled art: the JPEG source decode costs
+    // the same at any cap, so only the downscale output grows, and the 384x576
+    // loader path stays off the scroll frames.
+    static constexpr int kProxyPosterMaxW = 320;
+    static constexpr int kProxyPosterMaxH = 480;
     // Icon-sized uploads no longer drain the GPU (Texture defers the previous
     // image/slot instead), so two can share a frame while the page fills. A
     // large upload still ends the frame's budget in onPageChanged().

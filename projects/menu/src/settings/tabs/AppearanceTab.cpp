@@ -59,17 +59,27 @@ SettingsScreen::Tab settings::tabs::AppearanceTab::build(SettingsScreen& screen)
     homeLayout.label = i18n.tr("settings.appearance.home_layout", "Home layout");
     homeLayout.description = i18n.tr("settings.appearance.home_layout_desc",
         "Carousel is the single row. Shelf is a 5x2 grid, Showcase a 3x2 grid of "
-        "large square tiles, and Poster Wall a 6x2 grid of portrait posters.");
+        "large square tiles, Poster Wall a 6x2 grid of portrait posters, Deck a "
+        "3x2 grid of wide cards, Cover a 2x2 grid of large covers, Metro a 4x3 "
+        "grid of wide live tiles, Grid a classic 5x3 page, Flow a poster "
+        "coverflow, and List full-width rows.");
     homeLayout.options = {
         i18n.tr("settings.appearance.home_layout_carousel", "Carousel"),
         i18n.tr("settings.appearance.home_layout_shelf", "Shelf (5x2)"),
         i18n.tr("settings.appearance.home_layout_showcase", "Showcase (3x2)"),
         i18n.tr("settings.appearance.home_layout_poster", "Poster Wall (6x2)"),
+        i18n.tr("settings.appearance.home_layout_deck", "Deck (3x2 wide)"),
+        i18n.tr("settings.appearance.home_layout_cover", "Cover (2x2)"),
+        i18n.tr("settings.appearance.home_layout_metro", "Metro (4x3)"),
+        i18n.tr("settings.appearance.home_layout_grid", "Grid (5x3)"),
+        i18n.tr("settings.appearance.home_layout_flow", "Flow (coverflow)"),
+        i18n.tr("settings.appearance.home_layout_list", "List (rows)"),
     };
-    homeLayout.intVal = std::clamp(static_cast<int>(screen.m_homeLayout), 0, 3);
+    homeLayout.intVal = std::clamp(static_cast<int>(screen.m_homeLayout), 0,
+                                   kHomeLayoutPresetCount - 1);
     homeLayout.onChange = [&screen](SettingItem& self) {
         const auto preset = static_cast<HomeLayoutPreset>(
-            std::clamp(self.intVal, 0, 3));
+            std::clamp(self.intVal, 0, kHomeLayoutPresetCount - 1));
         if (screen.m_homeLayout == preset)
             return;
         screen.m_homeLayout = preset;

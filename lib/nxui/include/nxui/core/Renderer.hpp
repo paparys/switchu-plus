@@ -81,6 +81,22 @@ public:
     // Horizontal counterpart: left colour at r.x, right colour at r.right().
     void drawGradientRectH(const Rect& r, const Color& left, const Color& right);
     void drawTexture(const Texture* tex, const Rect& dest, const Color& tint = Color::white());
+    /// Four-point quad, corners in TL, TR, BR, BL order. Used by the Flow
+    /// carousel to foreshorten a turned cover's outer edge.
+    void drawQuad(const Vec2* corners, const Color& c);
+    void drawTextureQuad(const Texture* tex, const Vec2* corners,
+                         const Color& tint = Color::white());
+    /// Convex polygon fan. Used by the Flow row to keep the turned card's
+    /// rounded corners instead of drawing a sharp trapezoid.
+    void drawPolygon(const Vec2* points, int count, const Color& c);
+    void drawTexturePolygon(const Texture* tex, const Vec2* points,
+                            const Vec2* uvs, int count,
+                            const Color& tint = Color::white());
+    /// Batched textured triangles. `points`/`uvs` hold three vertices per
+    /// triangle; used for the densely tessellated Flow perspective mesh.
+    void drawTextureTriangles(const Texture* tex, const Vec2* points,
+                              const Vec2* uvs, int count,
+                              const Color& tint = Color::white());
     void drawTextureSub(const Texture* tex, const Rect& src, const Rect& dest, const Color& tint = Color::white());
     /// Draw an already framebuffer-shaped capture so it covers the panel under
     /// the current layout projection (wallpaper / leave splash in portrait).

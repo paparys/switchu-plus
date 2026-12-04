@@ -167,6 +167,12 @@ SettingsScreen::Tab settings::tabs::StyleTab::build(SettingsScreen& screen) {
             &screen.m_showHudProfile,
             i18n.tr("settings.style.hud_profile_desc", "Show the profile button in the top bar."));
 
+    addSection(i18n.tr("settings.style.home_card", "Home card"));
+    addBool(i18n.tr("settings.style.home_card_show", "Show game card"),
+            &screen.m_showInfoCard,
+            i18n.tr("settings.style.home_card_show_desc",
+                    "Shows the focused game's cover, play time and version in a card at the bottom of HOME. It replaces the title capsule and the play-time badge on the tiles, and shrinks the icons so nothing overlaps. Turn it off to remove the card."));
+
     addSection(i18n.tr("settings.style.wallpaper", "Wallpaper"));
     addInt(i18n.tr("settings.style.wallpaper_blur", "Soften"),
            &screen.m_wallpaperBlurPx, 0, 16, "px",

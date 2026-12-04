@@ -300,6 +300,8 @@
       "auto_brightness_desc": "Adjust brightness automatically based on ambient light.",
       "burn_in": "Screen Burn-In Reduction",
       "burn_in_desc": "Reduce screen burn-in during long usage.",
+      "refresh_rate": "Refresh Rate",
+      "refresh_rate_desc": "Frame pacing target for the menu. Auto follows the display; pick a rate to match a 70 Hz or 120 Hz output.",
       "tv_screen_size": "TV Screen Size",
       "tv_screen_size_desc": "Adjust overscan so the full image is visible.",
       "album_storage": "Primary Album Storage",
@@ -525,6 +527,7 @@
       "license_value": "GPL-3.0",
       "acknowledgements": "Acknowledgements",
       "acknowledgements_desc": "Thanks to xortroll for your help with your project uLaunch and for your support and advice during development.",
+      "card_design": "Home card design",
       "source_code": "Source Code",
       "source_code_value": "github.com/PoloNX/SwitchU"
     }

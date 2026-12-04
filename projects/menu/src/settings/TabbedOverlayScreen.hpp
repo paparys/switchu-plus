@@ -206,6 +206,9 @@ public:
         // Same order as `options`; empty means a plain text selector.
         std::vector<nxui::Color> swatches;
         std::string              infoText;
+        // Optional text for each slider position (Auto / 60 Hz / 70 Hz ...).
+        // When set, it replaces the numeric readout.
+        std::vector<std::string> valueLabels;
         // Honest readout. valueSpan == 0 keeps the stock "travel %" label;
         // otherwise the label shows valueBase..valueBase+valueSpan in the real
         // unit, so a size slider at stock reads 100 % instead of 50 %.

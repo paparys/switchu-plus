@@ -1109,6 +1109,163 @@ void Renderer::drawTexture(const Texture* tex, const Rect& dest, const Color& ti
     addQuad(dest.x, dest.y, dest.right(), dest.bottom(), 0, 0, 1, 1, tint);
 }
 
+namespace {
+Rect polygonBounds(const Vec2* p, int count) {
+    float minX = p[0].x, maxX = p[0].x;
+    float minY = p[0].y, maxY = p[0].y;
+    for (int i = 1; i < count; ++i) {
+        minX = std::min(minX, p[i].x);
+        maxX = std::max(maxX, p[i].x);
+        minY = std::min(minY, p[i].y);
+        maxY = std::max(maxY, p[i].y);
+    }
+    return {minX, minY, maxX - minX, maxY - minY};
+}
+} // namespace
+
+void Renderer::drawQuad(const Vec2* corners, const Color& c) {
+    if (!corners || c.a <= 0.0005f) return;
+    if (fullyClipped(polygonBounds(corners, 4))) return;
+    if (m_vtxCount + 6 > GpuDevice::MAX_VERTICES) flush();
+    const Vec2 savedCentre = m_shapeCentre;
+    const Vec2 savedHalf = m_shapeHalf;
+    const float savedRadius = m_shapeRadius;
+    const float savedThickness = m_shapeThickness;
+    m_shapeCentre = {0.f, 0.f};
+    m_shapeHalf = {0.f, 0.f};
+    m_shapeRadius = 0.f;
+    m_shapeThickness = 0.f;
+    bindTexture(-1);
+    addVertex(corners[0].x, corners[0].y, 0.f, 0.f, c);
+    addVertex(corners[1].x, corners[1].y, 0.f, 0.f, c);
+    addVertex(corners[2].x, corners[2].y, 0.f, 0.f, c);
+    addVertex(corners[0].x, corners[0].y, 0.f, 0.f, c);
+    addVertex(corners[2].x, corners[2].y, 0.f, 0.f, c);
+    addVertex(corners[3].x, corners[3].y, 0.f, 0.f, c);
+    m_shapeCentre = savedCentre;
+    m_shapeHalf = savedHalf;
+    m_shapeRadius = savedRadius;
+    m_shapeThickness = savedThickness;
+}
+
+void Renderer::drawTextureQuad(const Texture* tex, const Vec2* corners, const Color& tint) {
+    if (!tex || !corners || tint.a <= 0.0005f) return;
+    if (fullyClipped(polygonBounds(corners, 4))) return;
+    if (m_vtxCount + 6 > GpuDevice::MAX_VERTICES) flush();
+    const Vec2 savedCentre = m_shapeCentre;
+    const Vec2 savedHalf = m_shapeHalf;
+    const float savedRadius = m_shapeRadius;
+    const float savedThickness = m_shapeThickness;
+    m_shapeCentre = {0.f, 0.f};
+    m_shapeHalf = {0.f, 0.f};
+    m_shapeRadius = 0.f;
+    m_shapeThickness = 0.f;
+    bindTexture(tex->descriptorSlot());
+    addVertex(corners[0].x, corners[0].y, 0.f, 0.f, tint);
+    addVertex(corners[1].x, corners[1].y, 1.f, 0.f, tint);
+    addVertex(corners[2].x, corners[2].y, 1.f, 1.f, tint);
+    addVertex(corners[0].x, corners[0].y, 0.f, 0.f, tint);
+    addVertex(corners[2].x, corners[2].y, 1.f, 1.f, tint);
+    addVertex(corners[3].x, corners[3].y, 0.f, 1.f, tint);
+    m_shapeCentre = savedCentre;
+    m_shapeHalf = savedHalf;
+    m_shapeRadius = savedRadius;
+    m_shapeThickness = savedThickness;
+}
+
+void Renderer::drawPolygon(const Vec2* points, int count, const Color& c) {
+    if (!points || count < 3 || c.a <= 0.0005f) return;
+    if (fullyClipped(polygonBounds(points, count))) return;
+    const Vec2 savedCentre = m_shapeCentre;
+    const Vec2 savedHalf = m_shapeHalf;
+    const float savedRadius = m_shapeRadius;
+    const float savedThickness = m_shapeThickness;
+    m_shapeCentre = {0.f, 0.f};
+    m_shapeHalf = {0.f, 0.f};
+    m_shapeRadius = 0.f;
+    m_shapeThickness = 0.f;
+    bindTexture(-1);
+    for (int i = 1; i + 1 < count; ++i) {
+        if (m_vtxCount + 3 > GpuDevice::MAX_VERTICES) flush();
+        addVertex(points[0].x, points[0].y, 0.f, 0.f, c);
+        addVertex(points[i].x, points[i].y, 0.f, 0.f, c);
+        addVertex(points[i + 1].x, points[i + 1].y, 0.f, 0.f, c);
+    }
+    // The fan starts at an interior centre, so the wedge between the last
+    // boundary point and the first one is a separate closing triangle.
+    if (count > 4) {
+        if (m_vtxCount + 3 > GpuDevice::MAX_VERTICES) flush();
+        addVertex(points[0].x, points[0].y, 0.f, 0.f, c);
+        addVertex(points[count - 1].x, points[count - 1].y, 0.f, 0.f, c);
+        addVertex(points[1].x, points[1].y, 0.f, 0.f, c);
+    }
+    m_shapeCentre = savedCentre;
+    m_shapeHalf = savedHalf;
+    m_shapeRadius = savedRadius;
+    m_shapeThickness = savedThickness;
+}
+
+void Renderer::drawTexturePolygon(const Texture* tex, const Vec2* points,
+                                  const Vec2* uvs, int count, const Color& tint) {
+    if (!tex || !points || !uvs || count < 3 || tint.a <= 0.0005f) return;
+    if (fullyClipped(polygonBounds(points, count))) return;
+    const Vec2 savedCentre = m_shapeCentre;
+    const Vec2 savedHalf = m_shapeHalf;
+    const float savedRadius = m_shapeRadius;
+    const float savedThickness = m_shapeThickness;
+    m_shapeCentre = {0.f, 0.f};
+    m_shapeHalf = {0.f, 0.f};
+    m_shapeRadius = 0.f;
+    m_shapeThickness = 0.f;
+    bindTexture(tex->descriptorSlot());
+    for (int i = 1; i + 1 < count; ++i) {
+        if (m_vtxCount + 3 > GpuDevice::MAX_VERTICES) flush();
+        addVertex(points[0].x, points[0].y, uvs[0].x, uvs[0].y, tint);
+        addVertex(points[i].x, points[i].y, uvs[i].x, uvs[i].y, tint);
+        addVertex(points[i + 1].x, points[i + 1].y,
+                  uvs[i + 1].x, uvs[i + 1].y, tint);
+    }
+    if (count > 4) {
+        if (m_vtxCount + 3 > GpuDevice::MAX_VERTICES) flush();
+        addVertex(points[0].x, points[0].y, uvs[0].x, uvs[0].y, tint);
+        addVertex(points[count - 1].x, points[count - 1].y,
+                  uvs[count - 1].x, uvs[count - 1].y, tint);
+        addVertex(points[1].x, points[1].y, uvs[1].x, uvs[1].y, tint);
+    }
+    m_shapeCentre = savedCentre;
+    m_shapeHalf = savedHalf;
+    m_shapeRadius = savedRadius;
+    m_shapeThickness = savedThickness;
+}
+
+void Renderer::drawTextureTriangles(const Texture* tex, const Vec2* points,
+                                    const Vec2* uvs, int count,
+                                    const Color& tint) {
+    if (!tex || !points || !uvs || count < 3 || tint.a <= 0.0005f) return;
+    if (fullyClipped(polygonBounds(points, count))) return;
+    const Vec2 savedCentre = m_shapeCentre;
+    const Vec2 savedHalf = m_shapeHalf;
+    const float savedRadius = m_shapeRadius;
+    const float savedThickness = m_shapeThickness;
+    m_shapeCentre = {0.f, 0.f};
+    m_shapeHalf = {0.f, 0.f};
+    m_shapeRadius = 0.f;
+    m_shapeThickness = 0.f;
+    bindTexture(tex->descriptorSlot());
+    for (int i = 0; i + 2 < count; i += 3) {
+        if (m_vtxCount + 3 > GpuDevice::MAX_VERTICES) flush();
+        addVertex(points[i].x, points[i].y, uvs[i].x, uvs[i].y, tint);
+        addVertex(points[i + 1].x, points[i + 1].y,
+                  uvs[i + 1].x, uvs[i + 1].y, tint);
+        addVertex(points[i + 2].x, points[i + 2].y,
+                  uvs[i + 2].x, uvs[i + 2].y, tint);
+    }
+    m_shapeCentre = savedCentre;
+    m_shapeHalf = savedHalf;
+    m_shapeRadius = savedRadius;
+    m_shapeThickness = savedThickness;
+}
+
 void Renderer::drawTextureFramebufferCover(const Texture* tex, const Color& tint, float scale) {
     if (!tex) return;
     const float fbW = static_cast<float>(m_gpu.width());

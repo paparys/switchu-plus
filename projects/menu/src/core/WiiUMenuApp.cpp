@@ -4,7 +4,10 @@
 #include "icons/IconPackManager.hpp"
 #include <switchu/sd_commit.hpp>
 #include "widgets/GlossyIcon.hpp"
+#include "widgets/HomeInfoCard.hpp"
 #include "widgets/FolderPalette.hpp"
+#include "PlaytimeStore.hpp"
+#include <switchu/control_cache.hpp>
 #include "widgets/LockClockFonts.hpp"
 #include "themeshop/ThemeHttp.hpp"
 #include <nxui/core/Animation.hpp>
@@ -97,6 +100,12 @@ static constexpr float kGridRectX = 0.f;
 static constexpr float kGridRectY = 90.f;
 static constexpr float kGridRectW = 1280.f;
 static constexpr float kGridRectH = 540.f;
+// Bottom HOME game card. Its height and gap also drive the grid band shrink
+// and the Flow icon-size cap, so the tiles never sit under it.
+static constexpr float kInfoCardW = 920.f;
+static constexpr float kInfoCardH = 148.f;
+static constexpr float kInfoCardBottom = 12.f;
+static constexpr float kInfoCardGap = 10.f;
 // The profile tile keeps the clock / battery height but stays square, so the
 // HUD row reads as one set of chips while the avatar is not stretched.
 static constexpr float kProfileLockWidth = 62.f;
@@ -1132,6 +1141,9 @@ bool WiiUMenuApp::onCreate() {
     }
     m_homeLayout = m_config.homeLayout;
     m_appLayoutMode = m_config.appLayoutMode;
+    // Saved pacing target: 0 follows the display; a fixed rate replaces the
+    // vsync wait with the software timer before the first frame.
+    app().setTargetRefreshRate(m_config.refreshRate);
     loadMenuLayout();
     if (!m_folderStore.load())
         DebugLog::log("[folders] store unavailable; continuing with an empty folder list");
@@ -2008,11 +2020,18 @@ float WiiUMenuApp::homeGridRectW() const {
 }
 
 float WiiUMenuApp::homeGridRectH() const {
-    if (!m_layoutMetrics.isPortrait())
-        return kGridRectH;
-    // TATE: the HUD keeps its strip at the top and the page indicator sits at
-    // the bottom, so the band spans what is left of the 1280-tall canvas.
-    return std::max(1.f, m_layoutMetrics.logicalH() - kGridRectY - 60.f);
+    float height = m_layoutMetrics.isPortrait()
+        ? std::max(1.f, m_layoutMetrics.logicalH() - kGridRectY - 60.f)
+        : kGridRectH;
+    // Grid presets fill their band edge to edge, so lift the bottom above the
+    // info card. Single-row presets keep the band and cap the tile scale in
+    // applyIconPresentation instead, which keeps the coverflow centred.
+    if (m_config.showInfoCard && m_openFolderId == 0
+        && m_appLayoutMode == AppLayoutMode::Grid) {
+        const float limit = homeInfoCardTop() - kInfoCardGap;
+        height = std::min(height, std::max(1.f, limit - kGridRectY));
+    }
+    return height;
 }
 
 WiiUMenuApp::GridLayoutMetrics WiiUMenuApp::computeGridLayoutMetrics() const {
@@ -2045,9 +2064,33 @@ WiiUMenuApp::GridLayoutMetrics WiiUMenuApp::computeGridLayoutMetrics(int cols,
     const float safeW = std::max(1.f, gridRectW - (sideMargin * 2.f));
     const float safeH = std::max(1.f, gridRectH - (kGridSafeTopBottomMargin * 2.f));
 
+    // List spends the whole band on five wide rows instead of square cells.
+    // IconGrid::setRowLayout makes each 1x1 tile fill its slot; this only has
+    // to divide the safe area into bands.
+    if (m_appLayoutMode == AppLayoutMode::Grid && m_openFolderId == 0
+        && m_homeLayout == HomeLayoutPreset::List
+        && !m_layoutMetrics.isPortrait()) {
+        GridLayoutMetrics list;
+        list.padX = std::max(6.f, kGridBasePadX * 0.7f);
+        list.padY = std::max(6.f, kGridBasePadY * 0.7f);
+        list.cellW = std::max(88.f, (safeW - (cols - 1) * list.padX) / cols);
+        list.cellH = std::max(56.f, (safeH - (rows - 1) * list.padY) / rows);
+        return list;
+    }
+
     const float scaleW = safeW / baseGridW;
     const float scaleH = safeH / baseGridH;
-    const float scale = std::min(1.f, std::min(scaleW, scaleH));
+    // The newer sparse presets have far fewer cells than the 5x3 baseline;
+    // let them grow past 1.0 so their tiles fill the band instead of sitting
+    // small in the middle of it. Clamping below still keeps them inside it.
+    float maxScale = 1.f;
+    switch (m_homeLayout) {
+        case HomeLayoutPreset::Deck:
+        case HomeLayoutPreset::Cover: maxScale = 1.35f; break;
+        case HomeLayoutPreset::Metro: maxScale = 1.15f; break;
+        default: break;
+    }
+    const float scale = std::min(maxScale, std::min(scaleW, scaleH));
 
     GridLayoutMetrics m;
     // User tile size. 100% keeps the density-fitted cells; above 100% grows
@@ -2570,10 +2613,15 @@ std::vector<int> WiiUMenuApp::homeTileSizeIndices() const {
     // Canonical order matches GameOptionsScreen: 1x1, 2x1, 4x2, 2x2, 2x3.
     switch (m_homeLayout) {
         case HomeLayoutPreset::Shelf:
+        case HomeLayoutPreset::Grid:
             return {0, 1, 2, 3};
         case HomeLayoutPreset::Showcase:
+        case HomeLayoutPreset::Deck:
             return {0, 1, 3};
+        case HomeLayoutPreset::Metro:
+            return {0, 1, 2, 3};
         case HomeLayoutPreset::PosterWall:
+        case HomeLayoutPreset::Cover:
         case HomeLayoutPreset::Carousel:
         default:
             return {0};
@@ -2582,12 +2630,18 @@ std::vector<int> WiiUMenuApp::homeTileSizeIndices() const {
 
 bool WiiUMenuApp::homeLayoutSupportsLargeTiles() const {
     return m_homeLayout == HomeLayoutPreset::Shelf
-        || m_homeLayout == HomeLayoutPreset::Showcase;
+        || m_homeLayout == HomeLayoutPreset::Grid
+        || m_homeLayout == HomeLayoutPreset::Showcase
+        || m_homeLayout == HomeLayoutPreset::Deck
+        || m_homeLayout == HomeLayoutPreset::Metro;
 }
 
 switchu::widgets::WidgetSize WiiUMenuApp::gameGridSize(
     std::uint64_t titleId, AppLayoutMode mode) const {
     if (mode == AppLayoutMode::DynamicLine) return {1, 1};
+    // A list reads as rows, so per-game large spans would break the column.
+    if (m_openFolderId == 0 && m_homeLayout == HomeLayoutPreset::List)
+        return {1, 1};
 
     const auto found = m_gameSizes.find(titleId);
     auto size = found == m_gameSizes.end() ? switchu::widgets::WidgetSize{1, 1}
@@ -2605,7 +2659,8 @@ switchu::widgets::WidgetSize WiiUMenuApp::gameGridSize(
     // Wall stays uniform 1x1 so its portrait rhythm is never broken.
     if (m_appLayoutMode == AppLayoutMode::Grid
         && m_homeLayout != HomeLayoutPreset::Carousel) {
-        if (m_homeLayout == HomeLayoutPreset::PosterWall)
+        if (m_homeLayout == HomeLayoutPreset::PosterWall
+            || m_homeLayout == HomeLayoutPreset::Cover)
             return {1, 1};
         const HomeLayoutGeometry geometry = homeLayoutGeometry(m_homeLayout);
         if (size.columns > geometry.columns || size.rows > geometry.rows)
@@ -2643,6 +2698,12 @@ float WiiUMenuApp::homeTileAspectFor(std::uint64_t titleId) const {
         case HomeLayoutPreset::Shelf:      return 1.f;
         case HomeLayoutPreset::Showcase:   return 1.f;
         case HomeLayoutPreset::PosterWall: return 2.f / 3.f;
+        case HomeLayoutPreset::Cover:      return 2.f / 3.f;
+        case HomeLayoutPreset::Deck:
+        case HomeLayoutPreset::Metro:
+        case HomeLayoutPreset::List:       return 16.f / 9.f;
+        case HomeLayoutPreset::Flow:       return 2.f / 3.f;
+        case HomeLayoutPreset::Grid:       return 1.f;
         case HomeLayoutPreset::Carousel:
         default:                           return gameAspectRatioFor(titleId);
     }
@@ -3526,6 +3587,13 @@ void WiiUMenuApp::completeDisplayModelApply(
     const IconAppearOptions& appear, bool instantFocus, bool morphLayout) {
     if (!m_grid)
         return;
+
+    m_grid->setFlowPreset(m_openFolderId == 0
+        && m_homeLayout == HomeLayoutPreset::Flow);
+    m_grid->setRowLayout(m_openFolderId == 0
+        && m_appLayoutMode == AppLayoutMode::Grid
+        && m_homeLayout == HomeLayoutPreset::List
+        && !m_layoutMetrics.isPortrait());
 
     const bool preferPoster = preferSingleRowPosters();
     m_iconStreamer.setIconDataLoaderInto(
@@ -5138,8 +5206,8 @@ void WiiUMenuApp::toggleAppLayoutMode() {
         return;
     }
 
-    constexpr int kPresetCount = 4;
-    const int next = (static_cast<int>(m_homeLayout) + 1) % kPresetCount;
+    const int next = (static_cast<int>(m_homeLayout) + 1)
+                   % kHomeLayoutPresetCount;
     setHomeLayoutPreset(static_cast<HomeLayoutPreset>(next));
 }
 
@@ -5209,7 +5277,11 @@ void WiiUMenuApp::configureDynamicLineNavigation(bool animateSidebar) {
         else if (!inFolder && m_profileLock)
             chromeUp = m_profileLock.get();
         m_grid->setDynamicLineUpTarget(chromeUp);
-        m_grid->setDynamicLineDownTarget(nullptr);
+        // DOWN from the row lands on the info card when it is available. If the
+        // focused tile is a folder/widget the card hides itself and FocusManager
+        // falls back to spatial navigation.
+        const bool cardDown = m_config.showInfoCard && m_infoCard && !inFolder;
+        m_grid->setDynamicLineDownTarget(cardDown ? m_infoCard.get() : nullptr);
     }
 
     if (inFolder) {
@@ -5299,11 +5371,14 @@ void WiiUMenuApp::configureDynamicLineNavigation(bool animateSidebar) {
 
 bool WiiUMenuApp::preferPosterForMode(AppLayoutMode mode) const {
     if (mode == AppLayoutMode::DynamicLine) {
+        if (m_openFolderId == 0 && m_homeLayout == HomeLayoutPreset::Flow)
+            return true;
         return m_config.steamGridDbEnabled
             && m_config.steamGridDbShowPosterInDynamicLine;
     }
     return m_openFolderId == 0
-        && m_homeLayout == HomeLayoutPreset::PosterWall
+        && (m_homeLayout == HomeLayoutPreset::PosterWall
+            || m_homeLayout == HomeLayoutPreset::Cover)
         && m_config.steamGridDbEnabled
         && m_config.steamGridDbShowInGrid;
 }
@@ -5862,6 +5937,13 @@ void WiiUMenuApp::applyHomeLayoutTilePresentation() {
     const bool posterWall = !inFolder
         && m_appLayoutMode == AppLayoutMode::Grid
         && m_homeLayout == HomeLayoutPreset::PosterWall;
+    const bool posterCover = !inFolder
+        && m_appLayoutMode == AppLayoutMode::Grid
+        && m_homeLayout == HomeLayoutPreset::Cover;
+    const bool listRows = !inFolder
+        && m_appLayoutMode == AppLayoutMode::Grid
+        && m_homeLayout == HomeLayoutPreset::List
+        && !m_layoutMetrics.isPortrait();
 
     const auto& icons = m_grid->allIcons();
     const auto& entries = m_model.entries();
@@ -5869,6 +5951,14 @@ void WiiUMenuApp::applyHomeLayoutTilePresentation() {
         const auto& icon = icons[index];
         if (!icon)
             continue;
+        // HOME tiles are reused across presets; reset row chrome before the
+        // preset-specific presentation below.
+        icon->setListRow(listRows);
+        icon->setInnerHairline(listRows);
+        icon->setArtworkFullBleed(false);
+        icon->setTitleOverlay(false);
+        icon->setFocusLiftEnabled(!(line && !inFolder
+            && m_homeLayout == HomeLayoutPreset::Flow));
         // Reused widgets can still carry a span from the previous preset.
         if (index < entries.size()) {
             const auto& entry = entries[index];
@@ -5886,14 +5976,22 @@ void WiiUMenuApp::applyHomeLayoutTilePresentation() {
             const bool tallPosterTile =
                 (icon->gridSpanColumns() == 2 && icon->gridSpanRows() == 3)
                 || (icon->gridSpanColumns() == 1 && icon->gridSpanRows() == 2);
-            icon->setPosterFrame(
-                hasPoster
-                && (posterWall || (line && preferSingleRowPosters())
-                    || tallPosterTile));
+            // Flow is a uniform 2:3 cover row: every app gets the tall frame,
+            // poster art where available and its square icon otherwise.
+            const bool flowTile = line && m_homeLayout == HomeLayoutPreset::Flow;
+            icon->setPosterFrame(flowTile
+                || (hasPoster
+                    && (posterWall || posterCover
+                        || (line && preferSingleRowPosters())
+                        || tallPosterTile)));
+            // Fill a real poster edge-to-edge. Icon fallbacks stay contained:
+            // cover-cropping a square icon into 2:3 would cut a third of it.
+            icon->setArtworkFullBleed(flowTile && hasPoster);
             icon->setAspectRatio(homeTileAspectFor(titleId));
         } else if (icon->entryKind() == GridEntryKind::Folder) {
-            icon->setPosterFrame(posterWall || (line && preferSingleRowPosters()));
-            icon->setAspectRatio(posterWall ? 2.f / 3.f : 1.f);
+            icon->setPosterFrame(posterWall || posterCover
+                                 || (line && preferSingleRowPosters()));
+            icon->setAspectRatio((posterWall || posterCover) ? 2.f / 3.f : 1.f);
         }
     }
 
@@ -5932,6 +6030,9 @@ void WiiUMenuApp::setHomeLayoutPreset(HomeLayoutPreset preset) {
 
     if (m_grid) {
         m_grid->setLayoutMode(mode, false);
+        m_grid->setFlowPreset(preset == HomeLayoutPreset::Flow);
+        m_grid->setRowLayout(preset == HomeLayoutPreset::List
+                             && !m_layoutMetrics.isPortrait());
         // Reuse the existing tiles: only geometry, aspect and poster selection
         // change here, never a new render path or extra per-frame effect.
         reflowHomeGrid();
@@ -5981,6 +6082,30 @@ void WiiUMenuApp::setHomeLayoutPreset(HomeLayoutPreset preset) {
             key = "accessibility.layout.poster_wall";
             fallback = "Poster wall layout";
             break;
+        case HomeLayoutPreset::Deck:
+            key = "accessibility.layout.deck";
+            fallback = "Deck layout";
+            break;
+        case HomeLayoutPreset::Cover:
+            key = "accessibility.layout.cover";
+            fallback = "Cover layout";
+            break;
+        case HomeLayoutPreset::Metro:
+            key = "accessibility.layout.metro";
+            fallback = "Metro layout";
+            break;
+        case HomeLayoutPreset::Grid:
+            key = "accessibility.layout.grid";
+            fallback = "Grid layout";
+            break;
+        case HomeLayoutPreset::Flow:
+            key = "accessibility.layout.flow";
+            fallback = "Flow layout";
+            break;
+        case HomeLayoutPreset::List:
+            key = "accessibility.layout.list";
+            fallback = "List layout";
+            break;
         case HomeLayoutPreset::Carousel:
         default:
             break;
@@ -6001,7 +6126,8 @@ bool WiiUMenuApp::preferPosterIconData(std::uint64_t titleId) const {
     // Poster Wall wants portrait art for every application; the folder grid and
     // the other grid presets keep their square/landscape sources.
     if (m_openFolderId == 0 && m_appLayoutMode == AppLayoutMode::Grid
-        && m_homeLayout == HomeLayoutPreset::PosterWall) {
+        && (m_homeLayout == HomeLayoutPreset::PosterWall
+            || m_homeLayout == HomeLayoutPreset::Cover)) {
         return preferPosterForMode(AppLayoutMode::Grid)
             && SteamGridDbManager::hasPoster(titleId);
     }
@@ -7899,6 +8025,10 @@ void WiiUMenuApp::buildGrid() {
     // Snap to the saved layout immediately — morphing Grid→Line on HOME return
     // briefly showed the grid under/after the leave splash.
     m_grid->setLayoutMode(m_appLayoutMode, false);
+    m_grid->setFlowPreset(m_homeLayout == HomeLayoutPreset::Flow);
+    m_grid->setRowLayout(m_appLayoutMode == AppLayoutMode::Grid
+                         && m_homeLayout == HomeLayoutPreset::List
+                         && !m_layoutMetrics.isPortrait());
     // The grid starts from IconGrid's own default (teleport), so the configured
     // mode has to be applied here too: without it the first page changes after
     // boot ignored the Translate setting until a rebuild happened to fix it.
@@ -8009,6 +8139,42 @@ void WiiUMenuApp::buildGrid() {
     // Seed both nudges and visibility before the first title so the capsule
     // never starts centred and jumps.
     applyTitlePillLayout();
+
+    m_infoCard = std::make_shared<HomeInfoCard>();
+    m_infoCard->setFont(&m_fontNormal);
+    m_infoCard->setSmallFont(&m_fontSmall);
+    m_infoCard->setCornerRadius(m_theme.panelCornerRadius * uiRadiusScale());
+    m_infoCard->setTag("home_info_card");
+    m_infoCard->setAccessibilityHint("Press A to play");
+    // The card is large enough to draw the shared three-layer chrome shadow;
+    // over animated wallpaper that extra full-width overdraw showed up as
+    // stutter. Its rim already separates it from the background.
+    m_infoCard->setPanelShadowEnabled(false);
+    m_infoCard->setOnActivate([this]() {
+        if (!m_infoCard || !m_infoCard->isVisible() || !m_grid)
+            return;
+        if (m_infoCard->moreSelected()) {
+            openInfoCardGameOptions();
+            return;
+        }
+        if (auto* icon = m_grid->focusManager().current();
+            icon && icon->tag() == "glossy_icon")
+            icon->activate();
+    });
+    // While the card owns focus, LEFT/RIGHT picks Play or the "..." circle.
+    // These actions run before spatial navigation, so the focus stays on the
+    // card and A dispatches the highlighted action.
+    m_infoCard->addDirectionAction(nxui::FocusDirection::LEFT, [this]() {
+        if (m_infoCard)
+            m_infoCard->setMoreSelected(false);
+    });
+    m_infoCard->addDirectionAction(nxui::FocusDirection::RIGHT, [this]() {
+        if (m_infoCard)
+            m_infoCard->setMoreSelected(true);
+    });
+    m_infoCard->setVisible(false);
+    layoutHomeInfoCard();
+    m_infoCardApplied = m_config.showInfoCard;
 
     m_launchAnim = std::make_shared<LaunchAnimation>();
 
@@ -8518,6 +8684,8 @@ void WiiUMenuApp::buildGrid() {
     if (m_orientationBtn)
         m_contentLayer->addChild(m_orientationBtn);
     m_contentLayer->addChild(m_titlePill);
+    if (m_infoCard)
+        m_contentLayer->addChild(m_infoCard);
 
     m_overlayLayer = std::make_shared<nxui::Box>();
     m_overlayLayer->setRect({0, 0, 1280, 720});
@@ -9229,6 +9397,9 @@ void WiiUMenuApp::leaveSystemSleep() {
     // then never reached "console awake" (likely blocked in a follow-up call).
     DebugLog::log("[power] wake: recreating swapchain");
     app().gpu().recreateSwapchain();
+    // The shared display handle is stale across sleep; reacquire it so the
+    // vsync pacer and the deferred docked underscan use a live display.
+    switchu::menu::refreshDisplayVsync();
     DebugLog::log("[power] wake: swapchain done");
 
     m_wakePostSwapchainFrames = 3;
@@ -9976,6 +10147,9 @@ void WiiUMenuApp::tickFrameTap(float dt) {
             }
         }
         app().gpu().remountDisplayForCaptureMitm();
+        // __nx_win_exit/init also invalidates the display handle used by the
+        // vsync pacer; reacquire it before the next presented frame.
+        switchu::menu::refreshDisplayVsync();
         std::remove("sdmc:/config/switch-frame-tap/need_capture_remount");
         m_ftAsksRemountFile = false;
         m_wakePostSwapchainFrames = std::max(m_wakePostSwapchainFrames, 2);
@@ -10192,6 +10366,7 @@ void WiiUMenuApp::onUpdateAwake(float dt) {
         pollGameArtworkAssets();
     }
     syncFolderHeader();
+    syncHomeInfoCard();
 
 #ifdef NXUI_BACKEND_DEKO3D
     // Text is cached as GPU textures. Keep a reserved image-memory margin for
@@ -10527,8 +10702,8 @@ void WiiUMenuApp::onUpdateAwake(float dt) {
             } else {
                 if (m_deletePageMinusArmed && app().input().isUp(nxui::Button::Minus)
                     && m_deletePageHold < 0.35f) {
-                    // Short tap: same as normal Minus — open All Apps.
-                    openAllApps();
+                    // Short tap: same as normal Minus — cycle the HOME layout.
+                    toggleAppLayoutMode();
                 }
                 m_deletePageHold = std::max(0.f,
                     m_deletePageHold - dt / (kAddPageHoldDur * 0.4f));
@@ -10976,6 +11151,10 @@ void WiiUMenuApp::onUpdateAwake(float dt) {
                 DebugLog::log("[display] daemon operation mode -> %d (was %d)",
                               mode, m_lastOperationMode);
                 m_lastOperationMode = mode;
+                // The daemon is the authoritative mode source; the applet's
+                // own cache can stay stale. Drive the docked layout from it
+                // too, so the Docked settings and tiles match the TV.
+                applyDockedMode(mode == static_cast<int>(AppletOperationMode_Console));
                 switchu::menu::applyScreenUnderscan(mode);
                 applyHomeOrientationState(false);
                 break;
@@ -11189,13 +11368,22 @@ void WiiUMenuApp::onUpdateAwake(float dt) {
     }
 
     {
-        const int mode = static_cast<int>(appletGetOperationMode());
-        if (mode != m_lastOperationMode) {
-            m_lastOperationMode = mode;
-            applyDockedMode(mode == static_cast<int>(AppletOperationMode_Console));
+        // Live dock/undock fallback: the daemon forwards the authoritative
+        // Console/Handheld mode, while this applet's own mode cache can stay
+        // frozen on its launch mode. Let the cache drive a change only before
+        // the daemon has reported or when it really moved; otherwise a stale
+        // Handheld would undo the docked layout on every frame.
+        const int appletMode = static_cast<int>(appletGetOperationMode());
+        const bool appletFirstSeen = m_lastAppletOperationMode < 0;
+        const bool appletChanged = appletMode != m_lastAppletOperationMode;
+        m_lastAppletOperationMode = appletMode;
+        if (appletMode != m_lastOperationMode
+            && (m_lastOperationMode < 0 || (!appletFirstSeen && appletChanged))) {
+            m_lastOperationMode = appletMode;
+            applyDockedMode(appletMode == static_cast<int>(AppletOperationMode_Console));
             // Follow the console between the TV (underscan-sized layer +
             // magnification) and handheld without relaunching (#214).
-            switchu::menu::applyScreenUnderscan(mode);
+            switchu::menu::applyScreenUnderscan(appletMode);
         }
     }
     m_sidebar.update(dt, focusManager().current());
@@ -12943,6 +13131,144 @@ std::vector<std::uint64_t> WiiUMenuApp::packDenseLayout(
     return out;
 }
 
+static std::string formatCardPlaytime(std::uint64_t seconds) {
+    if (seconds >= 86400ULL)
+        return std::to_string(seconds / 86400ULL) + "d";
+    if (seconds >= 3600ULL) {
+        const std::uint64_t hours = seconds / 3600ULL;
+        const std::uint64_t mins = (seconds % 3600ULL) / 60ULL;
+        std::string label = std::to_string(hours) + "h";
+        if (mins != 0)
+            label += " " + std::to_string(mins) + "m";
+        return label;
+    }
+    return std::to_string(seconds / 60ULL) + "m";
+}
+
+float WiiUMenuApp::homeInfoCardTop() const {
+    return m_layoutMetrics.logicalH() - kInfoCardBottom - kInfoCardH;
+}
+
+void WiiUMenuApp::layoutHomeInfoCard() {
+    if (!m_infoCard)
+        return;
+    const float canvasW = m_layoutMetrics.logicalW();
+    const float width = std::min(kInfoCardW, std::max(320.f, canvasW - 56.f));
+    m_infoCard->setRect({(canvasW - width) * 0.5f,
+                         homeInfoCardTop(), width, kInfoCardH});
+}
+
+void WiiUMenuApp::syncHomeInfoCard() {
+    if (!m_infoCard)
+        return;
+    layoutHomeInfoCard();
+
+    auto* current = focusManager().current();
+    const bool cardFocused = current == m_infoCard.get();
+    const bool allowed = m_config.showInfoCard
+        && m_openFolderId == 0
+        && !m_editMode
+        && !m_lockViewActive
+        && !hasActiveLeaveCaptureOverlay()
+        && m_navigator.route() == switchu::navigation::Route::Home;
+
+    // The card shares the shortcut plate's moving gradient. The sidebar owns
+    // the phase, so both surfaces sweep together instead of drifting apart.
+    if (m_config.shortcutStrip && m_config.shortcutGradient)
+        m_infoCard->setGradientPhase(m_sidebar.stripGradientPhase());
+
+    // The card belongs to the cover row, not to app-level focus. It must stay
+    // put while focus visits the shortcut strip, profile or clock, and only
+    // hide when the row itself has no game (folder/empty page) or an overlay
+    // owns HOME.
+    GlossyIcon* icon = nullptr;
+    if (allowed) {
+        nxui::Widget* gridCurrent = m_grid ? m_grid->focusManager().current()
+                                           : nullptr;
+        if (gridCurrent && gridCurrent->tag() == "glossy_icon")
+            icon = static_cast<GlossyIcon*>(gridCurrent);
+    }
+
+    if (!icon || icon->entryKind() != GridEntryKind::Application
+        || icon->titleId() == 0) {
+        if (cardFocused) {
+            nxui::Widget* target = m_grid ? m_grid->focusManager().current() : nullptr;
+            if (target && target->isFocusable() && target->isVisible())
+                focusManager().setFocus(target);
+        }
+        m_infoCard->setVisible(false);
+        m_infoCard->setFocusable(false);
+        return;
+    }
+
+    nxui::Texture* cover = icon->tallGamePoster();
+    if (!cover)
+        cover = icon->texture();
+
+    // Keep the plate on screen while the row moves, and follow its artwork so
+    // the preview is not stale, but defer every string, accessibility and
+    // play-time rebuild until the row settles. Those rebuilds were the hitch
+    // users saw on each crossed tile; the cover pointer alone is free.
+    const bool rowMoving = m_grid && m_grid->isDynamicLine()
+        && m_grid->lineMotionSpeed() > 0.02f;
+    if (allowed && rowMoving && !cardFocused) {
+        m_infoCard->setFocusable(false);
+        if (m_infoCard->isVisible())
+            m_infoCard->setCover(cover);
+        return;
+    }
+
+    const std::uint64_t titleId = icon->titleId();
+    if (titleId != m_infoCardVersionTitleId) {
+        m_infoCardVersionTitleId = titleId;
+        m_infoCardVersion.clear();
+#ifdef SWITCHU_MENU
+        switchu::control_cache::Meta meta{};
+        if (switchu::control_cache::readMeta(titleId, meta)
+            && meta.display_version[0] != '\0')
+            m_infoCardVersion = std::string("v") + meta.display_version;
+#endif
+    }
+
+    const std::uint64_t seconds = switchu::playtime::secondsFor(titleId);
+    const bool moreSelected = m_infoCard->moreSelected();
+    if (!m_infoCardInfoValid
+        || titleId != m_infoCardInfoTitleId
+        || seconds != m_infoCardInfoSeconds
+        || cover != m_infoCardInfoCover
+        || moreSelected != m_infoCardInfoMore) {
+        auto& i18n = nxui::I18n::instance();
+        const std::string playtime = formatCardPlaytime(seconds);
+        const std::string state = seconds >= 60ULL
+            ? i18n.tr("home.info.played", "Played")
+            : i18n.tr("home.info.never_played", "Never played");
+        m_infoCard->setInfo(cover, icon->title(), playtime, state,
+                            m_infoCardVersion, i18n.tr("home.info.play", "Play"));
+        m_infoCard->setAccessibilityLabel(icon->title());
+        m_infoCard->setAccessibilityHint(moreSelected
+            ? i18n.tr("home.info.options_hint", "Press A for game options")
+            : i18n.tr("home.info.play_hint", "Press A to play"));
+        m_infoCardInfoTitleId = titleId;
+        m_infoCardInfoSeconds = seconds;
+        m_infoCardInfoCover = cover;
+        m_infoCardInfoMore = moreSelected;
+        m_infoCardInfoValid = true;
+    }
+    m_infoCard->setVisible(true);
+    m_infoCard->setFocusable(true);
+
+    // UP returns to the row's focused tile; the other directions stay put so
+    // the card cannot throw focus into the sidebars.
+    nxui::Widget* gridTarget = m_grid ? m_grid->focusManager().current() : nullptr;
+    if (gridTarget && gridTarget->tag() == "glossy_icon")
+        m_infoCard->setCustomNavigation(nxui::FocusDirection::UP, gridTarget);
+    else
+        m_infoCard->setCustomNavigation(nxui::FocusDirection::UP, nullptr);
+    m_infoCard->setCustomNavigation(nxui::FocusDirection::DOWN, m_infoCard.get());
+    m_infoCard->setCustomNavigation(nxui::FocusDirection::LEFT, m_infoCard.get());
+    m_infoCard->setCustomNavigation(nxui::FocusDirection::RIGHT, m_infoCard.get());
+}
+
 nxui::Rect WiiUMenuApp::homeGridRect() const {
     if (!m_layoutMetrics.isPortrait()) {
         if (m_openFolderId != 0)
@@ -12951,7 +13277,14 @@ nxui::Rect WiiUMenuApp::homeGridRect() const {
     }
     const bool singleRowStrip = m_appLayoutMode == AppLayoutMode::DynamicLine
         && m_openFolderId == 0;
-    return m_layoutMetrics.gridBand(m_openFolderId != 0, singleRowStrip);
+    nxui::Rect band = m_layoutMetrics.gridBand(m_openFolderId != 0, singleRowStrip);
+    if (m_config.showInfoCard && m_openFolderId == 0
+        && m_appLayoutMode == AppLayoutMode::Grid) {
+        const float limit = homeInfoCardTop() - kInfoCardGap;
+        if (band.bottom() > limit)
+            band.height = std::max(1.f, limit - band.y);
+    }
+    return band;
 }
 
 void WiiUMenuApp::syncLockAuthToThemeShop() {

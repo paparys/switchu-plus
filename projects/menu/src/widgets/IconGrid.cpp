@@ -98,6 +98,9 @@ nxui::Rect IconGrid::fitGridRect(int globalIndex, const nxui::Rect& slot) const 
     const auto& icon = m_allIcons[static_cast<std::size_t>(globalIndex)];
     if (!icon || icon->gridSpanColumns() != 1 || icon->gridSpanRows() != 1)
         return slot;
+    // List rows fill their whole cell; GlossyIcon draws the square art inset.
+    if (m_rowLayout)
+        return slot;
     return fitAspectRect(slot, iconAspectAt(globalIndex));
 }
 
@@ -152,6 +155,20 @@ void IconGrid::setLayoutMode(AppLayoutMode mode, bool animate) {
                       motion::inOutEase(m_motionStyle));
 }
 
+void IconGrid::setFlowPreset(bool flow) {
+    if (m_flowPreset == flow)
+        return;
+    m_flowPreset = flow;
+    invalidateLineLayout();
+}
+
+void IconGrid::setRowLayout(bool row) {
+    if (m_rowLayout == row)
+        return;
+    m_rowLayout = row;
+    invalidateLineLayout();
+}
+
 void IconGrid::rebindLayoutMorphAnchor() {
     if (!m_layoutMorphing)
         return;
@@ -183,7 +200,35 @@ bool IconGrid::isDynamicLineScrolling() const {
 float IconGrid::lineItemSpacing() const {
     // Base pitch only spaces the drag and gap maths; the per-tile widths carry
     // the distance shrink, so every adjacent pair keeps the same gap.
-    return kLineIconBase * m_iconScale + std::max(8.f, m_padX * 0.4f);
+    const float gap = std::max(8.f, m_padX * 0.4f)
+        * (m_flowPreset ? 0.72f : 1.f);
+    return kLineIconBase * m_iconScale + gap;
+}
+
+float IconGrid::lineGap() const {
+    const float gap = std::max(6.f,
+        lineItemSpacing() - kLineIconBase * m_iconScale);
+    if (!m_flowPreset)
+        return gap;
+    // Flow keeps a tight row, but the turned cards must not cut into each
+    // other: the old negative tuck made adjacent rounded trapezoids overlap.
+    // Track the spacing slider and keep the result at or above zero, so stock
+    // spacing is a small 3 px breath and wider spacing opens it up.
+    return std::max(0.f, m_padX * 0.288f - 2.3f * m_iconScale);
+}
+
+float IconGrid::lineSquashAt(float absDist) const {
+    if (!m_flowPreset || absDist <= 0.001f)
+        return 1.f;
+    // Ease the turn instead of running it linearly: the cover starts rotating
+    // gently as it leaves the focus, then foreshortens faster. Height is
+    // untouched, which is the projection of a cover rotated about its edge.
+    const float t = std::min(1.f, absDist);
+    const float turn = t * t * (3.f - 2.f * t);
+    const float side = 1.f - 0.28f * turn;
+    const float farT = std::clamp((absDist - 1.f) / 2.f, 0.f, 1.f);
+    const float far = farT * farT * (3.f - 2.f * farT) * 0.10f;
+    return std::max(0.55f, side - far);
 }
 
 void IconGrid::clearLineEdgeArrival() {
@@ -215,7 +260,11 @@ void IconGrid::dragLineToTouchDelta(float touchDeltaX, float dt) {
     // The resisted offset is also what velocity is sampled from, so a fling
     // into the stop cannot build up an artificial full-speed release.
     const float rawOffset = m_lineDragStartOffset - touchDeltaX / spacing;
-    const float offset = resistLineEdge(rawOffset, maxIdx);
+    // Flow has no edge rubber band: a drag stops at the first/last title and
+    // the row never rebounds, so the neighbours only ever glide with it.
+    const float offset = m_flowPreset
+        ? std::clamp(rawOffset, 0.f, maxIdx)
+        : resistLineEdge(rawOffset, maxIdx);
 
     if (dt > 0.f) {
         // Offset change per second is the carousel's actual speed; sampling the
@@ -295,7 +344,7 @@ int IconGrid::endLineDrag() {
     const bool atHighEdge = offset >= maxIdx - 0.0001f;
     const bool pushPastLow = atLowEdge && releaseVelocity < 0.f;
     const bool pushPastHigh = atHighEdge && releaseVelocity > 0.f;
-    if (pushPastLow || pushPastHigh) {
+    if (!m_flowPreset && (pushPastLow || pushPastHigh)) {
         const float bounceSpeed = std::min(std::abs(releaseVelocity),
                                            kEdgeBounceMaxVelocity);
         if (bounceSpeed >= kEdgeBounceMinVelocity) {
@@ -312,7 +361,7 @@ int IconGrid::endLineDrag() {
 
     const bool flung = std::abs(releaseVelocity) >= kFlingMinVelocity;
     int target = nearest;
-    if (flung) {
+    if (flung && !m_flowPreset) {
         // Project the release a short way, then snap to the focusable tile
         // nearest that landing point. The cap keeps a hard flick to roughly
         // two tiles instead of throwing the row across the library.
@@ -363,7 +412,7 @@ int IconGrid::endLineDrag() {
         ? kFlingSettleDuration : kDragSettleDuration;
     if (!focusGlobalIndex(target, false, duration))
         return -1;
-    if (armArrival) {
+    if (armArrival && !m_flowPreset) {
         m_lineEdgeArrivalPending = true;
         m_lineEdgeArrivalVelocity = arrivalVelocity;
     }
@@ -537,6 +586,9 @@ void IconGrid::bindGridNavigation(int start, int end) {
         // to the user tile via spatial search.
         if (!destination && gridDirection == GridNavigationDirection::Up)
             destination = m_lineUpTarget;
+        // Last row: DOWN hands off to the HOME info card (null elsewhere).
+        if (!destination && gridDirection == GridNavigationDirection::Down)
+            destination = m_lineDownTarget;
         source.setCustomNavigation(focusDirection,
                                    destination);
     };
@@ -576,7 +628,8 @@ nxui::Rect IconGrid::gridSpanRect(int globalIndex, int columns, int rows) const 
                           m_originY + row * (m_cellH + m_padY),
                           m_cellW * spanColumns + m_padX * (spanColumns - 1),
                           m_cellH * spanRows + m_padY * (spanRows - 1)};
-    const nxui::Rect gridRect = (spanColumns == 1 && spanRows == 1)
+    const nxui::Rect gridRect =
+        (spanColumns == 1 && spanRows == 1 && !m_rowLayout)
         ? fitAspectRect(slot, iconAspectAt(globalIndex))
         : slot;
     // still travelling
@@ -653,7 +706,7 @@ void IconGrid::layoutLine() {
                                   right >= 0 ? m_allIcons[(size_t)right].get()
                                              : icon.get());
         icon->setCustomNavigation(nxui::FocusDirection::UP, m_lineUpTarget);
-        icon->setCustomNavigation(nxui::FocusDirection::DOWN, nullptr);
+        icon->setCustomNavigation(nxui::FocusDirection::DOWN, m_lineDownTarget);
         addChild(icon);
         if (icon->isFocusable())
             fItems.push_back(icon.get());
@@ -763,12 +816,18 @@ float IconGrid::lineScaleAt(float absDist, bool poster) const {
     // Shrink runs 0..1 with the shipped row at 0.5. Below that the row flattens
     // out until every tile matches the focused one; above it the neighbours ease
     // away, stopping at a maximum that still leaves them legible.
+    // Flow reads the same slider as the stock carousel. The 1.7x curve keeps
+    // the default 50% at the old tuned shrink (0.85) while 0% now really is a
+    // flat row and 100% reaches the strongest falloff.
+    const float shrink = m_flowPreset
+        ? std::min(1.f, m_carouselShrink * 1.7f)
+        : m_carouselShrink;
     const float sideStock = poster ? 0.72f : 0.82f;
     const float focusStock = poster ? 1.12f : 1.36f;
     const float farStock = 0.46f;
     float side, focus, shrinkTo;
-    if (m_carouselShrink <= 0.5f) {
-        const float t = m_carouselShrink / 0.5f;
+    if (shrink <= 0.5f) {
+        const float t = shrink / 0.5f;
         focus    = 1.f + (focusStock - 1.f) * t;
         side     = 1.f + (sideStock - 1.f) * t;
         shrinkTo = 1.f + (farStock - 1.f) * t;
@@ -776,24 +835,40 @@ float IconGrid::lineScaleAt(float absDist, bool poster) const {
         // Ease into the maximum instead of running linear. The first half of
         // the travel stays gentle and the top end tops out while the neighbours
         // are still large enough to read at a glance.
-        const float raw = (m_carouselShrink - 0.5f) / 0.5f;
+        const float raw = (shrink - 0.5f) / 0.5f;
         const float t = raw * raw * (3.f - 2.f * raw);
         focus    = focusStock + 0.06f * t;
         side     = sideStock - 0.16f * t;
         shrinkTo = farStock - 0.08f * t;
     }
+    float scale;
     if (absDist <= 1.f) {
         const float cb = 1.f - absDist;
-        return side + cb * cb * (3.f - 2.f * cb) * (focus - side);
+        scale = side + cb * cb * (3.f - 2.f * cb) * (focus - side);
+    } else {
+        const float far = absDist - 1.f;
+        const float soften = 1.f - std::exp(-far * 1.1f);
+        scale = std::max(shrinkTo, side - (side - shrinkTo) * soften);
     }
-    const float far = absDist - 1.f;
-    const float soften = 1.f - std::exp(-far * 1.1f);
-    return std::max(shrinkTo, side - (side - shrinkTo) * soften);
+    if (m_flowPreset) {
+        // Flow keeps shrinking with distance instead of flattening out after
+        // the first neighbour. The smooth falloff has zero slope at the focus,
+        // so the landing has no size snap. The extra falloff is scaled by the
+        // shrink slider, so 0% leaves every cover the same size.
+        const float falloff = 1.f / (1.f + 0.15f * shrink * absDist * absDist);
+        scale *= std::max(0.55f, falloff);
+    }
+    return scale;
 }
 
 bool IconGrid::linePosterAt(int index) const {
-    if (!m_linePosterAspect || index < 0
-        || index >= static_cast<int>(m_allIcons.size()))
+    if (index < 0 || index >= static_cast<int>(m_allIcons.size()))
+        return false;
+    // Flow is always a 2:3 cover row, even before any SteamGridDB art exists;
+    // the tile falls back to its square icon inside the tall cover.
+    if (m_flowPreset)
+        return true;
+    if (!m_linePosterAspect)
         return false;
     const auto& icon = m_allIcons[static_cast<std::size_t>(index)];
     return icon && icon->usesPosterFrame();
@@ -802,8 +877,17 @@ bool IconGrid::linePosterAt(int index) const {
 float IconGrid::lineFadeSpan() const {
     // Stronger shrink keeps more neighbours readable, so the fade run
     // stretches a little; a flat row fades sooner.
-    const float span = (1.8f + 5.2f * (1.f - m_carouselFade))
-                     * (0.78f + 0.44f * m_carouselShrink);
+    // Same slider mapping as the scale curve: the default 50% keeps Flow's
+    // tuned fade, while the ends now reach a fully lit row and the shortest
+    // run instead of being clamped by a fixed boost.
+    const float fade = m_flowPreset
+        ? std::min(1.f, m_carouselFade * 1.44f)
+        : m_carouselFade;
+    const float shrink = m_flowPreset
+        ? std::min(1.f, m_carouselShrink * 1.7f)
+        : m_carouselShrink;
+    const float span = (1.8f + 5.2f * (1.f - fade))
+                     * (0.78f + 0.44f * shrink);
     return 1.f + std::max(0.25f, span);
 }
 
@@ -822,7 +906,7 @@ const std::vector<float>& IconGrid::lineGapPrefix() const {
 
     m_lineGapPrefix.assign(count, 0.f);
     if (count > 1) {
-        const float gap = std::max(6.f, spacing - kLineIconBase * m_iconScale);
+        const float gap = lineGap();
         auto widthAt = [&](int j) { return lineWidthAt(j); };
         float width = widthAt(0);
         for (std::size_t j = 1; j < count; ++j) {
@@ -875,8 +959,9 @@ float IconGrid::lineWidthAt(int index) const {
 
     const bool poster = linePosterAt(index);
     const float base = (poster ? kPosterBaseW : kLineIconBase) * m_iconScale;
-    const float width = base * lineScaleAt(
-        std::abs(static_cast<float>(index) - offset), poster);
+    const float absDist = std::abs(static_cast<float>(index) - offset);
+    const float width = base * lineScaleAt(absDist, poster)
+        * lineSquashAt(absDist);
     if (cachedIndex) {
         const std::size_t slot = static_cast<std::size_t>(index);
         m_lineWidthCache[slot] = width;
@@ -899,20 +984,13 @@ nxui::Rect IconGrid::dynamicIconRect(int index, float* outScale,
     const float offset = m_lineScrollOffset.value();
     // Carousel sizing is independent of grid density. Square icons stay square;
     // apps with a Poster and folders (when posters are enabled) use tall 2:3.
-    bool poster = false;
-    if (m_linePosterAspect && index >= 0 && index < (int)m_allIcons.size()) {
-        const auto& icon = m_allIcons[(std::size_t)index];
-        poster = icon && icon->usesPosterFrame();
-    }
+    const bool poster = linePosterAt(index);
     // Icon size applies to the carousel too; spacing scales with it so larger
     // tiles keep a steady gap instead of overlapping.
     const float baseCellW = (poster ? kPosterBaseW : kLineIconBase) * m_iconScale;
     const float baseCellH = poster
         ? (kPosterBaseW * 1.5f * m_iconScale)
         : (kLineIconBase * m_iconScale / iconAspectAt(index));
-    // Scroll pitch stays icon-sized so posters can hero-overlap neighbours.
-    const float lineSpacing = lineItemSpacing();
-
     float d = static_cast<float>(index) - offset;
     const float absD = std::abs(d);
     // Distance shrink: the focused tile stays large while every step away from
@@ -940,15 +1018,16 @@ nxui::Rect IconGrid::dynamicIconRect(int index, float* outScale,
         // the screen edge, heavy keeps only the next tile or two), and a stronger
         // shrink stretches it so its extra visible tiles stay readable.
         const float far = absD - 1.f;
-        const float span = (1.8f + 5.2f * (1.f - m_carouselFade))
-                         * (0.78f + 0.44f * m_carouselShrink);
+        // Same run the frame window uses, so Flow's tuned fade cannot cut a
+        // tile out before its alpha reaches zero.
+        const float span = std::max(0.25f, lineFadeSpan() - 1.f);
         const float fadeT = std::clamp(1.f - far / std::max(0.25f, span),
                                        0.f, 1.f);
         const float curve = fadeT * fadeT * (3.f - 2.f * fadeT);
         a = 0.76f * curve;
     }
 
-    const float w = baseCellW * s;
+    const float w = baseCellW * s * lineSquashAt(absD);
     const float h = baseCellH * s;
     // Equal gaps: walk out from the tile under the focus one step at a time,
     // charging each step the widths of the two tiles it joins plus one shared
@@ -960,7 +1039,7 @@ nxui::Rect IconGrid::dynamicIconRect(int index, float* outScale,
     const float anchorF = std::floor(offset);
     const int anchor = static_cast<int>(anchorF);
     const float frac = offset - anchorF;
-    const float gap = std::max(6.f, lineSpacing - kLineIconBase * m_iconScale);
+    const float gap = lineGap();
     float shift = 0.f;
     const int lineCount = static_cast<int>(m_allIcons.size());
     // The low-edge anchor can be -1. Keep the shelf/vertical metrics on the
@@ -1010,10 +1089,31 @@ nxui::Rect IconGrid::dynamicIconRect(int index, float* outScale,
     constexpr float kBottomPad = 128.f;
     const float bandTop = m_rect.y + m_insetTop + kTopPad;
     const float bandBottom = m_rect.y + m_rect.height - m_insetBottom - kBottomPad;
-    const float anchorCenterY =
+    float anchorCenterY =
         (anchorPoster ? (bandTop + bandBottom) * 0.5f : lineCenterY) + m_lineNudgeY;
-    const float baseline = anchorCenterY + anchorBaseH * anchorScale * 0.5f;
-    const float y = baseline - h;
+    float baseline = anchorCenterY + anchorBaseH * anchorScale * 0.5f;
+    const float topGuard = m_rect.y - 4.f;
+    if (m_flowPreset && m_flowCardBottom > 0.f) {
+        // Flow shares one centreline. Lift that centreline (not just the
+        // focused tile) so the whole coverflow clears the info card while the
+        // neighbours keep their symmetric turn around it.
+        const float anchorH = anchorBaseH * anchorScale;
+        const float minCenter = topGuard + anchorH * 0.5f;
+        const float maxCenter = m_flowCardBottom - anchorH * 0.5f;
+        anchorCenterY = std::clamp(anchorCenterY, minCenter,
+                                   std::max(minCenter, maxCenter));
+        baseline = anchorCenterY + anchorH * 0.5f;
+    }
+    // Flow is a centred coverflow: every cover shares the focused tile's
+    // centreline, so the shorter neighbours do not sit above or below it.
+    // The trapezoid keeps its symmetric turn; only the row's level changes.
+    float y = m_flowPreset ? anchorCenterY - h * 0.5f : baseline - h;
+    if (!m_flowPreset && m_flowCardBottom > 0.f) {
+        // Shelf-aligned presets share a bottom baseline; move it above the
+        // card and leave room for the tile shadow.
+        y = std::min(y, m_flowCardBottom - h);
+        y = std::max(y, topGuard);
+    }
 
     if (outScale) *outScale = s;
     if (outOpacity) *outOpacity = a;
@@ -1170,13 +1270,17 @@ bool IconGrid::focusGlobalIndex(int idx, bool instant, float durationSec) {
             // keep the existing travel timing.
             if (durationSec <= 0.f && std::abs(delta) <= 1.25f)
                 dur *= 0.80f;
+            // Flow turns and shrinks each cover while it travels; a longer,
+            // softer settle gives that motion time to read instead of snapping.
+            if (m_flowPreset && durationSec <= 0.f)
+                dur *= 1.25f;
             m_lineScrollOmega = 5.5f / std::max(0.05f, dur);
             // A critically damped spring leaves from rest, so ramping the launch
             // velocity makes the first ~100 ms of a single tap cover almost no
             // distance and read as input lag. A tap from rest has no velocity to
             // preserve, so seed the spring directly on that first step. Held
             // repeats and direction changes still ramp, keeping their glide.
-            if (std::abs(delta) > 0.01f) {
+            if (std::abs(delta) > 0.01f && !m_flowPreset) {
                 const float dir = delta > 0.f ? 1.f : -1.f;
                 const float kick = std::min(std::abs(delta) * 3.f, 2.f);
                 if (std::abs(m_lineScrollVel) < 0.05f) {
@@ -1511,7 +1615,9 @@ void IconGrid::stepLineSpringStep(float dt) {
     else if (m_motionStyle == 2) omega *= 0.85f;  // Springy, slower but softer
     // Crisp and Smooth land dead; Springy is deliberately underdamped and is the
     // only style that overshoots, which is what its name promises.
-    const float zeta = m_motionStyle == 2 ? 0.72f : 1.f;
+    // Flow never overshoots: Springy's deliberate bounce is for the grid and
+    // the other carousel layouts, not the turned cover row.
+    const float zeta = (m_motionStyle == 2 && !m_flowPreset) ? 0.72f : 1.f;
 
     // Build into the launch velocity over a short ramp instead of assigning it
     // in one frame. Only ever accelerates towards the target: once the spring
@@ -1560,6 +1666,17 @@ void IconGrid::stepLineSpringStep(float dt) {
         }
     }
 
+    // A carried velocity can still cross the target even with critical
+    // damping. Flow stops on the target instead of passing it and easing back.
+    if (m_flowPreset && !m_lineDragActive && !m_lineEdgeArrivalPending) {
+        const float before = x0 - m_lineScrollGoal;
+        const float after = x - m_lineScrollGoal;
+        if (before * after < 0.f) {
+            x = m_lineScrollGoal;
+            v = 0.f;
+        }
+    }
+
     // When a fling reaches an end, transfer the armed arrival speed into the
     // rubber band instead of letting the critically damped spring stop there.
     if (m_lineEdgeArrivalPending) {
@@ -1583,13 +1700,26 @@ void IconGrid::stepLineSpringStep(float dt) {
     // Let the row carry a little past either end while the same spring pulls
     // it back. The rubber-band bound is a hard stop only for a runaway spring,
     // not for the initial pull or the short release bounce.
-    if (x < -kLineEdgeOverscroll) {
-        x = -kLineEdgeOverscroll;
-        if (v < 0.f) v = 0.f;
-    }
-    if (x > maxIdx + kLineEdgeOverscroll) {
-        x = maxIdx + kLineEdgeOverscroll;
-        if (v > 0.f) v = 0.f;
+    if (m_flowPreset) {
+        // Hard ends for Flow. A spring that reaches an end simply stops there
+        // instead of pulling past it and rebounding into the neighbours.
+        if (x < 0.f) {
+            x = 0.f;
+            if (v < 0.f) v = 0.f;
+        }
+        if (x > maxIdx) {
+            x = maxIdx;
+            if (v > 0.f) v = 0.f;
+        }
+    } else {
+        if (x < -kLineEdgeOverscroll) {
+            x = -kLineEdgeOverscroll;
+            if (v < 0.f) v = 0.f;
+        }
+        if (x > maxIdx + kLineEdgeOverscroll) {
+            x = maxIdx + kLineEdgeOverscroll;
+            if (v > 0.f) v = 0.f;
+        }
     }
     if (std::abs(m_lineScrollGoal - x) < 0.0005f && std::abs(v) < 0.002f) {
         x = m_lineScrollGoal;
@@ -1828,7 +1958,11 @@ void IconGrid::renderDynamicLine(nxui::Renderer& ren) {
         // captions, glass face and stepped overlays are unreadable anyway, and
         // keeping them on the focused tile cost the most fill rate of any single
         // tile on screen.
-        const bool scrollLowDetail = fastScroll;
+        // Flow neighbours must not change face while they travel: dropping to
+        // the flat scroll face and restoring it at rest made every glide end
+        // with a visible pop of the turned card. Keep their glass/turn detail
+        // for the whole sweep; the Flow row is short enough to afford it.
+        const bool scrollLowDetail = fastScroll && !m_flowPreset;
         if (scrollLowDetail) {
             icon->setScrollLowDetail(true);
             icon->setSlideFlatFace(true);
@@ -1844,7 +1978,21 @@ void IconGrid::renderDynamicLine(nxui::Renderer& ren) {
         if (rectMoved)
             icon->setRect(c.rect);
         icon->setOpacity(savedOp * c.a);
+        // Every Flow tile turns as a trapezoid around the focus: the edge
+        // facing away is foreshortened, the edge facing the focus stays full.
+        // Apps, folders and widgets all share the same turned card. The focused
+        // tile has no turn, so it keeps its normal rounded card.
+        const bool flowTile = m_flowPreset
+            && icon->entryKind() != GridEntryKind::Empty
+            && icon->entryKind() != GridEntryKind::WidgetContinuation;
+        if (flowTile) {
+            const bool outerLeft = c.rect.center().x <
+                m_rect.center().x + m_lineNudgeX;
+            icon->setFlowTurn(std::min(1.f, c.absD), outerLeft);
+        }
         icon->render(ren);
+        if (flowTile)
+            icon->setFlowTurn(0.f, false);
 
         if (scrollLowDetail) {
             icon->setSlideFlatFace(false);

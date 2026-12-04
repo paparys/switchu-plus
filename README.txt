@@ -1,8 +1,8 @@
 ================================================================================
  SWITCHU
  A Wii U-style custom HOME menu replacement for Nintendo Switch
- Version 1.4.0-fork.1
- Fork of SwitchU by PoloNX, based on upstream v1.4.0.
+ Version 1.4.2-plus.2
+ Fork of SwitchU by PoloNX, based on upstream v1.4.2.
  Independently maintained by paparys; not an official upstream release.
 ================================================================================
 
@@ -129,14 +129,16 @@ packs and music are stored on the SD card.
   * B goes back or closes an overlay.
   * + on a game opens its per-game options.
   * Touch works throughout the UI, including scrolling and sliders.
-  * Minus opens All Apps. On an empty HOME page, hold Minus to remove that
-    page.
+  * Minus cycles the HOME layouts. On an empty HOME page, hold Minus to
+    remove that page.
   * In All Apps, A launches, X opens game options, Y opens the sort and
     favourites menu, L/R change pages, and B closes the screen.
   * Search is a field in the Carousel shortcut strip. Type part of a game
     name, then pick a result to jump to its HOME tile.
-  * Change View cycles Carousel, Shelf (5x2), Showcase (3x2) and Poster Wall
-    (6x2). Inside a folder it toggles the folder's grid and single-row views.
+  * Minus or Change View cycles Carousel, Shelf (5x2), Showcase (3x2),
+    Poster Wall (6x2), Deck (3x2 wide), Cover (2x2), Metro (4x3), Grid (5x3),
+    Flow (poster coverflow) and List (rows). Inside a folder it toggles the
+    folder's grid and single-row views.
   * Quick Settings opens from the battery widget and provides brightness,
     volume, network, music and power controls.
   * Theme Shop in the sidebar opens the installed and community theme store.
@@ -149,8 +151,23 @@ packs and music are stored on the SD card.
  FORK CHANGES
 ================================================================================
 
-This fork is based on upstream SwitchU v1.4.0 and has not been merged with
-upstream v1.4.1. Compared with that base:
+This fork is SwitchU Plus, based on upstream SwitchU v1.4.2.
+
+This update (1.4.2-plus.2)
+--------------------------
+  * Bottom game card with the focused game's cover, play time, version and
+    Play/options actions. It follows the shortcut bar's moving gradient, stays
+    put while focus visits the shortcuts or HUD, and is inspired by CardsNX
+    by ad3333m (github.com/ad3333m/CardsNX). Toggle it in Style > Home card.
+  * Ten HOME layouts: Carousel, Shelf, Showcase, Poster Wall, Deck, Cover,
+    Metro, Grid, Flow (poster coverflow) and List. Minus or Change View
+    cycles them; All Apps remains in the sidebar.
+  * Refresh Rate target in Display settings (Auto, 60, 70, 72, 75, 90, 100 or
+    120 Hz), with frame-rate-independent navigation repeat timing.
+  * The bottom card no longer lets carousel covers overlap it and no longer
+    rebuilds its text on every crossed tile while the row moves.
+
+Compared with the v1.4.0 base the fork started from:
 
 Added
 -----
@@ -160,12 +177,13 @@ Added
     jumps focus to the matching HOME tile.
   * Playtime tracking (sdmc:/config/SwitchU/playtime.json) and Recent game
     ordering.
-  * Four HOME layouts: Carousel, Shelf (5x2), Showcase (3x2) and Poster Wall
-    (6x2).
+  * Ten HOME layouts: Carousel, Shelf (5x2), Showcase (3x2), Poster Wall
+    (6x2), Deck, Cover, Metro, Grid, Flow (poster coverflow) and List.
   * Local wallpapers, including a preview-before-apply picker, an
     animated-wallpaper toggle and a 5-30 fps cap.
   * Style settings tab, including chrome, focus, title capsule, top bar,
-    wallpaper and motion controls plus three Look presets.
+    bottom game-card toggle, wallpaper and motion controls plus three Look
+    presets.
   * All Apps grid controls in Icons & Wallpaper: 3-8 columns and 2-5 rows.
   * Frame Tap-aware memory handling when a connected viewer needs capture
     headroom.
@@ -175,8 +193,8 @@ Added
 
 Changed
 -------
-  * Change View now cycles the four HOME layouts instead of switching only
-    between grid and single-row.
+  * Minus or Change View now cycles the ten HOME layouts instead of switching
+    only between grid and single-row. All Apps remains in the sidebar.
   * The sidebar exposes seven applet shortcuts, including All Apps.
   * Game order offers My order, A-Z and Recent.
   * Layout presets and All Apps grid controls sit at the bottom of Icons &
@@ -194,7 +212,7 @@ Removed or retired
     page-arrow icons and the liquid-glass shader. Panels now use themed
     translucent or flat plates.
 
-Everything else from upstream v1.4.0 remains, including Theme Shop, folders,
+Everything else from upstream v1.4.2 remains, including Theme Shop, folders,
 SteamGridDB artwork, Manager, MTP, themes, music and accessibility.
 
 
@@ -208,8 +226,12 @@ A complete HOME-menu replacement
     than a separate app.
   * Wii U-inspired focus movement, tile depth, page transitions and launch
     animations.
-  * Four HOME layouts: Carousel (single row), Shelf (5x2), Showcase (3x2) and
-    Poster Wall (6x2), with an animated switch between them.
+  * Optional bottom game card with the focused game's cover, play time,
+    version and Play/options actions, inspired by CardsNX.
+  * Ten HOME layouts: Carousel (single row), Shelf (5x2), Showcase (3x2),
+    Poster Wall (6x2), Deck (wide cards), Cover (large covers), Metro (wide
+    live tiles), Grid (5x3), Flow (poster coverflow) and List (full-width
+    rows), with an animated switch between them.
   * Page and row navigation designed for both controllers and touch.
   * Multiple user profiles, each with their own saved settings, plus an
     optional default profile.
@@ -220,7 +242,7 @@ Game library
 ------------
   * Shows installed games, game cards and folders on HOME.
   * All Apps lists the installed applications in a paged grid, opened from
-    the sidebar or with Minus:
+    the sidebar:
       - Sort by A-Z, Recently played or Favourites with Y.
       - Add or remove the focused app from Favourites from the same menu.
       - Launch with A, open game options with X, and page with L/R.
@@ -326,8 +348,11 @@ themes and icon packs are kept on the SD card.
 
 Personalization
 ---------------
-  * Home layouts: Carousel, Shelf, Showcase and Poster Wall. Change View
-    cycles them; folders keep their own grid/single-row layout.
+  * Home layouts: Carousel, Shelf, Showcase, Poster Wall, Deck, Cover,
+    Metro, Grid, Flow and List. Minus or Change View cycles them; folders keep
+    their own grid/single-row layout.
+  * Home card: show or hide the focused game's bottom card in Style. Its card
+    design is inspired by CardsNX by ad3333m.
   * Icons & Wallpaper: game order, HOME layout, icon corners, corner
     roundness, icon size, spacing, vignette, highlight and horizontal nudges.
     The bottom of the tab contains three save/load layout preset slots, a
@@ -338,8 +363,9 @@ Personalization
   * Style: panel tint mix, border and rim, panel grain and shadow; focus ring
     thickness, glow, lift and overshoot; title-capsule text scale, corner
     style and strength; top-bar gap and clock/date/battery/profile
-    visibility; wallpaper soften, saturation, sharpness, vibrance, noise and
-    tint; page slide timing; and three Look presets.
+    visibility; bottom game-card visibility; wallpaper soften, saturation,
+    sharpness, vibrance, noise and tint; page slide timing; and three Look
+    presets.
   * Carousel settings: scroll speed, icon shrink, carousel fade-out, vertical
     position and motion preset.
   * Display: brightness, TV output and the docked layout, with its own icon
@@ -446,7 +472,8 @@ Backgrounds
 
 Icons & Wallpaper
   Game order (My order/A-Z/Recent), HOME layout (Carousel/Shelf/Showcase/
-  Poster Wall), icon corners, roundness, size, spacing, vignette, highlight
+  Poster Wall/Deck/Cover/Metro/Grid/Flow/List), icon corners, roundness, size,
+  spacing, vignette, highlight
   and nudges; three layout preset slots with reset; All Apps columns (3-8)
   and rows (2-5).
 
@@ -459,8 +486,8 @@ Screen treatment
 
 Style
   Panel tint, border/rim, grain and shadow; focus ring, glow, lift and
-  overshoot; title capsule; top bar; wallpaper soften/saturation/sharpness/
-  vibrance/noise/tint; page slide; three Look presets.
+  overshoot; title capsule; top bar; Home card; wallpaper soften/saturation/
+  sharpness/vibrance/noise/tint; page slide; three Look presets.
 
 Shortcuts
   Shortcut size, position, single-strip background, moving gradient colours,
@@ -720,6 +747,8 @@ upstream project's licensing.
     the upstream project.
   * paparys - maintenance of this fork and fork-specific UI, cleanup and build
     changes.
+  * ad3333m - CardsNX (github.com/ad3333m/CardsNX), the box-art card HOME
+    design that inspired the bottom game card.
 
 
 ================================================================================

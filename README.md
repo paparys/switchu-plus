@@ -8,7 +8,7 @@
     <img src="https://img.shields.io/static/v1?label=license&message=GPLV3&labelColor=111111&color=0057da&style=for-the-badge" alt="License">
   </a>
   <a rel="VERSION" href="https://github.com/paparys/switchu-plus/releases">
-    <img src="https://img.shields.io/static/v1?label=version&message=1.4.2--plus.1&labelColor=111111&color=06f&style=for-the-badge" alt="Version">
+    <img src="https://img.shields.io/static/v1?label=version&message=1.4.2--plus.2&labelColor=111111&color=06f&style=for-the-badge" alt="Version">
   </a>
   <a rel="BUILD" href="https://github.com/paparys/switchu-plus/actions">
       <img src="https://img.shields.io/github/actions/workflow/status/paparys/switchu-plus/switch.yml?branch=master&labelColor=111111&color=06f&style=for-the-badge" alt="Build">
@@ -26,7 +26,7 @@ included manager.
 > [SwitchU by PoloNX](https://github.com/PoloNX/SwitchU), published as
 > **SwitchU Plus** in [`paparys/switchu-plus`](https://github.com/paparys/switchu-plus)
 > and based on upstream v1.4.2. Fork work lives on the `master` branch and is
-> released as `1.4.2-plus.1`. The original project, design and code remain
+> released as `1.4.2-plus.2`. The original project, design and code remain
 > credited to PoloNX and the upstream contributors. Fork-specific changes are
 > maintained by [@paparys](https://github.com/paparys) under the same GPLv3
 > license. This is not an official upstream release.
@@ -143,15 +143,17 @@ card.
 - **B** goes back or closes an overlay.
 - **+** on a game opens its per-game options.
 - **Touch** works throughout the UI, including scrolling and sliders.
-- **Minus** opens **All Apps**. On an empty HOME page, hold **Minus** to remove
-  that page.
+- **Minus** cycles the HOME layouts. On an empty HOME page, hold **Minus** to
+  remove that page.
 - **All Apps:** **A** launches, **X** opens game options, **Y** opens the sort
   and favourites menu, **L/R** change pages, and **B** closes the screen.
 - **Search** is a field in the Carousel shortcut strip. Type part of a game
   name, then pick a result to jump to its HOME tile.
-- **Change View** cycles **Carousel**, **Shelf (5x2)**, **Showcase (3x2)** and
-  **Poster Wall (6x2)**. Inside a folder it toggles the folder's grid and
-  single-row views.
+- **Minus** or **Change View** cycles **Carousel**, **Shelf (5x2)**,
+  **Showcase (3x2)**, **Poster Wall (6x2)**, **Deck (3x2 wide)**, **Cover
+  (2x2)**, **Metro (4x3)**, **Grid (5x3)**, **Flow (poster coverflow)** and
+  **List (rows)**. Inside a folder it toggles the folder's grid and single-row
+  views.
 - **Quick Settings** opens from the battery widget and provides brightness,
   volume, network, music and power controls.
 - **Theme Shop** in the sidebar opens the installed and community theme store.
@@ -164,7 +166,25 @@ card.
 This fork is now **SwitchU Plus** and is based on upstream SwitchU v1.4.2.
 Full release notes for every build live in [CHANGELOG.md](CHANGELOG.md).
 
-**This update (`1.4.2-plus.1`)**
+**This update (`1.4.2-plus.2`)**
+
+- **Bottom game card.** An optional card under the cover row shows the focused
+  game's cover, play time, version and a Play button, with a "..." shortcut to
+  the per-game options. Enable it in **Settings → Style → Home card**. Its
+  design is inspired by [CardsNX](https://github.com/ad3333m/CardsNX) by
+  [ad3333m](https://github.com/ad3333m).
+- **Ten HOME layouts.** Carousel now sits beside Shelf, Showcase and Poster
+  Wall, plus Deck, Cover, Metro, Grid, Flow (poster coverflow) and List.
+  **Minus** or **Change View** cycles them; All Apps stays in the sidebar.
+- **Card polish.** The card follows the shortcut bar's moving gradient, stays
+  visible while focus visits the shortcuts or HUD, clears the cover row in
+  every layout, and no longer rebuilds its text on every crossed tile while
+  the carousel moves.
+- **Refresh-rate pacing.** Display settings gain a Refresh Rate target (Auto,
+  60, 70, 72, 75, 90, 100 or 120 Hz), and navigation repeat timing is
+  frame-rate independent so high-refresh output keeps the same feel.
+
+**Previous update (`1.4.2-plus.1`)**
 
 - **Portrait (Flip-Grip) is coherent again** after the v1.4.2 merge: fixed
   rail slots that scroll horizontally instead of shrinking, distinct glyphs on
@@ -195,12 +215,13 @@ Compared with the v1.4.0 base it started from:
   jumps focus to the matching HOME tile.
 - **Playtime tracking** (`sdmc:/config/SwitchU/playtime.json`) and **Recent**
   game ordering.
-- **Four HOME layouts**: Carousel, Shelf (5x2), Showcase (3x2) and Poster Wall
-  (6x2).
+- **Ten HOME layouts**: Carousel, Shelf (5x2), Showcase (3x2), Poster Wall
+  (6x2), Deck, Cover, Metro, Grid, Flow (poster coverflow) and List.
 - **Local wallpapers**, including a preview-before-apply picker, an
   animated-wallpaper toggle and a 5–30 fps cap.
 - **Style** settings tab, including chrome, focus, title capsule, top bar,
-  wallpaper and motion controls plus three Look presets.
+  bottom game card toggle, wallpaper and motion controls plus three Look
+  presets.
 - **All Apps grid controls** in **Icons & Wallpaper**: 3–8 columns and 2–5
   rows.
 - **Frame Tap-aware memory handling** when a connected viewer needs capture
@@ -211,8 +232,8 @@ Compared with the v1.4.0 base it started from:
 
 **Changed**
 
-- **Change View** now cycles the four HOME layouts instead of switching only
-  between grid and single-row.
+- **Minus** or **Change View** now cycles the ten HOME layouts instead of
+  switching only between grid and single-row.
 - The sidebar exposes seven applet shortcuts, including **All Apps**.
 - **Game order** offers **My order**, **A-Z** and **Recent**.
 - Layout presets and All Apps grid controls sit at the bottom of **Icons &
@@ -241,8 +262,13 @@ SteamGridDB artwork, Manager, MTP, themes, music and accessibility.
   than a separate app.
 - Wii U-inspired focus movement, tile depth, page transitions and launch
   animations.
-- Four HOME layouts: **Carousel** (single row), **Shelf (5x2)**, **Showcase
-  (3x2)** and **Poster Wall (6x2)**, with an animated switch between them.
+- Optional **bottom game card** with the focused game's cover, play time,
+  version and Play/options actions, inspired by CardsNX.
+- Ten HOME layouts: **Carousel** (single row), **Shelf (5x2)**, **Showcase
+  (3x2)**, **Poster Wall (6x2)**, **Deck** (wide cards), **Cover** (large
+  covers), **Metro** (wide live tiles), **Grid** (classic 5x3), **Flow**
+  (poster coverflow) and **List** (full-width rows), with an animated switch
+  between them.
 - Page and row navigation designed for both controllers and touch.
 - Multiple user profiles, each with their own saved settings, plus an optional
   default profile.
@@ -253,7 +279,7 @@ SteamGridDB artwork, Manager, MTP, themes, music and accessibility.
 
 - Shows installed games, game cards and folders on HOME.
 - **All Apps** lists the installed applications in a paged grid, opened from
-  the sidebar or with **Minus**:
+  the sidebar:
   - Sort by **A-Z**, **Recently played** or **Favourites** with **Y**.
   - Add or remove the focused app from Favourites from the same menu.
   - Launch with **A**, open game options with **X**, and page with **L/R**.
@@ -354,8 +380,9 @@ themes and icon packs are kept on the SD card.
 
 ### Personalization
 
-- **Home layouts:** Carousel, Shelf, Showcase and Poster Wall. **Change View**
-  cycles them; folders keep their own grid/single-row layout.
+- **Home layouts:** Carousel, Shelf, Showcase, Poster Wall, Deck, Cover,
+  Metro, Grid, Flow and List. **Minus** or **Change View** cycles them; folders
+  keep their own grid/single-row layout.
 - **Icons & Wallpaper:** game order, HOME layout, icon corners, corner
   roundness, icon size, spacing, vignette, highlight and horizontal nudges.
   The bottom of the tab contains three save/load layout preset slots, a reset
@@ -440,10 +467,10 @@ User music is read from `sdmc:/switch/SwitchU/music/`.
 | **SteamGridDB** | Enable artwork, grid/single-row/folder display, poster/logo options, API key and missing-artwork scan. |
 | **About** | SwitchU version, author, license, source code and acknowledgements. |
 | **Backgrounds** | Preview-before-apply wallpaper picker (PNG, JPEG, WebP, GIF, Motion-JPEG MP4/MOV/M4V), animated-wallpaper toggle and 5–30 fps cap; per-game background resolution, blur, fade-in, drift, drift speed and shapes. |
-| **Icons & Wallpaper** | Game order (My order/A-Z/Recent), HOME layout (Carousel/Shelf/Showcase/Poster Wall), icon corners, roundness, size, spacing, vignette, highlight and nudges; three layout preset slots with reset; All Apps columns (3–8) and rows (2–5). |
+| **Icons & Wallpaper** | Game order (My order/A-Z/Recent), HOME layout (Carousel/Shelf/Showcase/Poster Wall/Deck/Cover/Metro/Grid/Flow/List), icon corners, roundness, size, spacing, vignette, highlight and nudges; three layout preset slots with reset; All Apps columns (3–8) and rows (2–5). |
 | **Carousel settings** | Scroll speed, icon shrink, fade-out, vertical position and motion preset. |
 | **Screen treatment** | Menu roundness, screen dim, vignette, tile shadow, action hints, clock position, game-name visibility and title position. |
-| **Style** | Panel tint, border/rim, grain and shadow; focus ring, glow, lift and overshoot; title capsule; top bar; wallpaper soften/saturation/sharpness/vibrance/noise/tint; page slide; three Look presets. |
+| **Style** | Panel tint, border/rim, grain and shadow; focus ring, glow, lift and overshoot; title capsule; top bar; **Home card** toggle; wallpaper soften/saturation/sharpness/vibrance/noise/tint; page slide; three Look presets. |
 | **Shortcuts** | Shortcut size, position, single-strip background, moving gradient colours, top-edge connection and vertical nudge. |
 | **Hidden Games** | Restore games hidden from HOME. |
 | **Lock Screen** | Per-user D-pad lock code and unlock behavior. |
@@ -675,6 +702,8 @@ that credit and the upstream project's licensing.
   the upstream project.
 - [paparys](https://github.com/paparys) — maintenance of this fork and
   fork-specific UI, cleanup and build changes.
+- [ad3333m](https://github.com/ad3333m) — [CardsNX](https://github.com/ad3333m/CardsNX),
+  the box-art card HOME design that inspired the bottom game card.
 
 ## License
 

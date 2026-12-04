@@ -92,6 +92,8 @@ public:
     // Animated two-colour gradient for the continuous strip plate. Ignored
     // while the plate is off (each shortcut then draws its own pill).
     void setStripGradient(bool enabled, const nxui::Color& a, const nxui::Color& b);
+    // Shared phase so the HOME card's gradient sweeps with the shortcut strip.
+    float stripGradientPhase() const { return m_stripGradientPhase; }
     // Run the plate out to the screen edge the strip sits on and square that
     // edge, leaving the opposite corners rounded.
     void setStripFlushTop(bool enabled);
