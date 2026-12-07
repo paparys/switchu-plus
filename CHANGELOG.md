@@ -103,6 +103,10 @@ All notable changes to **SwitchU Plus** (the `paparys/switchu-plus` fork of
 - **Supporting libraries:** **yyjson** by Yao Yuan and contributors (MIT),
   **QR Code generator** by Project Nayuki (MIT), **Mbed TLS**, **curl** and
   **zlib**. Full notices ship in `THIRD_PARTY_NOTICES.md` and in the SD package.
+- **Atmosphère:** the custom firmware and its haze MTP implementation. The
+  optional USB MTP sysmodule vendors haze under GPLv2 and ships separately in
+  `optional/switchu-mtp/`; SwitchU itself does not bundle the rest of
+  Atmosphère.
 - **This fork:** maintained by **paparys**, with thanks to everyone who
   contributed themes, translations, artwork and bug reports.
 

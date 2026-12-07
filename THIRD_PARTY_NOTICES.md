@@ -61,5 +61,15 @@ continue to apply.
 - Used by: existing Theme Shop networking and Discord's HTTP/WebSocket
   transport (linked from devkitPro's portlibs).
 
+## Atmosphère haze
+
+- Upstream: https://github.com/Atmosphere-NX/Atmosphere
+- Copyright: Atmosphère contributors.
+- License: GPLv2 for haze, with the upstream component notices applying.
+- Shipped: `optional/switchu-mtp/atmosphere/contents/01000000000008FE/`
+  (optional USB MTP sysmodule).
+- Used by: the optional MTP component only. SwitchU runs under Atmosphère but
+  does not bundle the custom firmware itself.
+
 The full texts of the GPL-3.0, MIT, Apache-2.0 and zlib licenses are available
 from the upstream projects and from the `LICENSE` file in this repository.
