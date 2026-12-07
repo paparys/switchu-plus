@@ -64,6 +64,21 @@ All notable changes to **SwitchU Plus** (the `paparys/switchu-plus` fork of
   SwitchCord-derived Discord panel (QR sign-in, DMs, servers, channels, message
   history and replies), with the account kept on the console for the next boot.
 
+### Changed
+
+- **Colour pickers expanded.** The shared accent palette now offers **32
+  colours** (up from 9) across the accent, gradient, opacity and highlight
+  pickers, and **folder colours** now offer **32** (up from 8). The original
+  entries keep their indexes, so existing saved settings, themes and folders
+  keep their colours. New colours are appended, and new folders still start
+  with the original eight until an extended colour is chosen.
+- **Manager update feed moved to this fork.** Manager now checks
+  `paparys/switchu-plus`, and a Manager update installs the bundled Switube
+  app, overlay, sysmodule and boot flag along with SwitchU. The Manager shipped
+  with plus.2 still checks upstream `PoloNX/SwitchU`, so upgrading from plus.2
+  to plus.3 must be done manually once; Manager builds from plus.3 onward use
+  the fork feed.
+
 ### Credits
 
 - **Upstream SwitchU:** created by [PoloNX](https://github.com/PoloNX); this
@@ -80,8 +95,11 @@ All notable changes to **SwitchU Plus** (the `paparys/switchu-plus` fork of
 - **Discord:** adapted from [SwitchCord](https://github.com/vbe0201/switchcord)
   by **vbe0201** and contributors, incorporating the HomeNX Discord panel from
   [CardsNX](https://github.com/ad3333m/CardsNX) by **ad3333m**.
-- **CardsNX:** **ad3333m** created the box-art card HOME design that inspired
-  the bottom game card, and the HomeNX Discord panel used here.
+- **CardsNX and Cyan:** **ad3333m** created the box-art card HOME design that
+  inspired the bottom game card, the HomeNX Discord panel and the media-player
+  reference used here. CardsNX credits **Cyan** for the lock screen, Discord
+  token sign-in, the music player and RAM fixes; the Discord sign-in and
+  YouTube Music player reference derive from that work.
 - **Supporting libraries:** **yyjson** by Yao Yuan and contributors (MIT),
   **QR Code generator** by Project Nayuki (MIT), **Mbed TLS**, **curl** and
   **zlib**. Full notices ship in `THIRD_PARTY_NOTICES.md` and in the SD package.

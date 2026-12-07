@@ -28,6 +28,11 @@ continue to apply.
 - Used by: the in-menu **Discord** client (`projects/menu/src/discord`,
   `projects/menu/src/net`, `projects/menu/src/social`,
   `projects/menu/src/widgets/DiscordPanel.cpp`).
+- CardsNX also provides the media-player reference for the in-menu **YouTube
+  Music** screen (`projects/menu/src/widgets/YouTubeMusicScreen.cpp`).
+- **Cyan:** CardsNX credits Cyan for the lock screen, Discord token sign-in,
+  the music player and RAM fixes. The Discord sign-in and YouTube Music player
+  reference used here derive from that work.
 
 ## yyjson
 

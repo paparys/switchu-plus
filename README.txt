@@ -176,11 +176,19 @@ This release (1.4.2-plus.3, 2026-12-07)
     direction (Up, Down, Left, Right or Random), random size and random glow
     toggles. Random headings are sideways or diagonal, never straight up or
     down, and the global size still preserves the random size variation.
+  * Expanded colour pickers: the shared accent, gradient, opacity and
+    highlight palettes now offer 32 colours (up from 9), and folders offer 32
+    (up from 8). Original indexes are preserved, so saved settings, themes and
+    folders keep their colours; new folders start with the original eight.
   * YouTube Music and Discord: the sidebar opens Switube's online Discover
     feed with YouTube Music search and playback, or the saved Downloads
     library; the bundled sysmodule keeps music playing in the background. The
     Discord panel adds QR sign-in, DMs, servers, channels, message history and
     replies.
+
+  The Manager in plus.2 still checks upstream SwitchU, so install plus.3
+  manually once. Manager builds from plus.3 onward check this fork and include
+  the Switube app, overlay and sysmodule in updates.
 
 Previous update (1.4.2-plus.2)
 ------------------------------
@@ -587,6 +595,11 @@ Manager can:
 Updates preserve your settings, themes and other user data. If an update
 installs successfully, restart when prompted.
 
+From 1.4.2-plus.3 onward, Manager checks the paparys/switchu-plus feed and
+installs the bundled Switube service with an update. The Manager included in
+1.4.2-plus.2 still checks upstream SwitchU; users on that build must install
+plus.3 manually once.
+
 
 ================================================================================
  OPTIONAL MTP
@@ -812,7 +825,11 @@ upstream project's licensing.
   * paparys - maintenance of this fork and fork-specific UI, cleanup and build
     changes.
   * ad3333m - CardsNX (github.com/ad3333m/CardsNX), the box-art card HOME
-    design that inspired the bottom game card, and the HomeNX Discord panel.
+    design that inspired the bottom game card, the HomeNX Discord panel and
+    the media-player reference.
+  * Cyan - credited by CardsNX for the lock screen, Discord token sign-in, the
+    music player and RAM fixes; the Discord sign-in and music-player reference
+    used here derive from that work.
   * dl3g0 - Switube (github.com/dl3g0/Switube), the YouTube Music engine and
     background player.
   * vbe0201 and SwitchCord contributors - the Discord client protocol code.

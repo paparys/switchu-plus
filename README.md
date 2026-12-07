@@ -196,6 +196,11 @@ Full release notes for every build live in [CHANGELOG.md](CHANGELOG.md).
   Random gives every mote its own sideways-or-diagonal heading and re-rolls
   between passes; it never sends one straight up or down. The size slider
   scales the existing random sizes rather than flattening their variation.
+- **32-colour palettes.** The shared accent, gradient, opacity and highlight
+  pickers now offer **32 colours** (up from 9), and folder colours offer **32**
+  (up from 8). The original entries keep their indexes, so saved settings,
+  themes and folders keep their colours; new folders still start with the
+  original eight until an extended colour is chosen.
 - **YouTube Music and Discord clients.** The sidebar gains **YouTube Music**
   and **Discord** shortcuts. YouTube Music opens on Switube's online **Discover**
   feed, searches YouTube Music for songs, and plays any track; **Y** switches
@@ -203,6 +208,11 @@ Full release notes for every build live in [CHANGELOG.md](CHANGELOG.md).
   app, and playback continues in the background. Discord opens the
   SwitchCord-derived panel with QR sign-in, DMs, servers, channels, message
   history and replies; it keeps the account on the console for the next boot.
+
+**Updating from plus.2:** the Manager shipped with plus.2 still checks the
+upstream SwitchU feed, so install plus.3 manually once. Manager builds from
+plus.3 onward check this fork and include the Switube app, overlay and sysmodule
+in updates.
 
 **Previous update (`1.4.2-plus.2`)**
 
@@ -564,6 +574,11 @@ Manager can:
 Updates preserve your settings, themes and other user data. If an update
 installs successfully, restart when prompted.
 
+From 1.4.2-plus.3 onward, Manager checks the `paparys/switchu-plus` feed and
+installs the bundled Switube service with an update. The Manager included in
+1.4.2-plus.2 still checks upstream SwitchU; users on that build must install
+plus.3 manually once.
+
 ## Optional MTP
 
 The release can include a separate MTP sysmodule under
@@ -782,6 +797,9 @@ that credit and the upstream project's licensing.
 - [ad3333m](https://github.com/ad3333m) — [CardsNX](https://github.com/ad3333m/CardsNX),
   the box-art card HOME design that inspired the bottom game card, the HomeNX
   Discord panel, and the media client used as a reference for YouTube Music.
+  CardsNX credits **Cyan** for the lock screen, Discord token sign-in, the
+  music player and RAM fixes; the Discord sign-in and music-player reference
+  derive from that work.
 - [dl3g0](https://github.com/dl3g0) and Switube contributors —
   [Switube](https://github.com/dl3g0/Switube), the YouTube Music engine and
   background player. Switube's notices also credit **Switify** by DomazinUS for
