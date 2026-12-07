@@ -1005,5 +1005,73 @@
       "11": "11月",
       "12": "12月"
     }
+  },
+  "youtube": {
+    "online_subtitle": "在线发现",
+    "subtitle": "下载库",
+    "ready": "就绪",
+    "offline": "服务不可用",
+    "loading": "正在加载...",
+    "error": "错误",
+    "home": "浏览",
+    "online_error_hint": "检查连接，或按 Y 打开下载。按 A 重试。",
+    "error_hint": "请从 SD 包安装 Switube sysmodule。按 A 重试。",
+    "empty": "这里还没有内容。",
+    "untitled": "无标题",
+    "nothing": "未在播放",
+    "choose": "选择一首歌或播放列表。",
+    "playing": "正在播放",
+    "paused": "已暂停",
+    "buffering": "缓冲中...",
+    "stopped": "已停止",
+    "search": "搜索已保存的音乐",
+    "search_guide": "下载中的标题或艺术家",
+    "online_search": "搜索 YouTube Music",
+    "online_search_guide": "歌曲、艺术家或专辑名",
+    "timeout": "YouTube Music 响应时间过长。请检查连接。",
+    "hint": {
+      "online": "A 播放/打开   B 关闭   X 搜索   Y 下载   L/R 曲目   ZL 队列   ZR 播放列表   + 暂停",
+      "downloads": "A 播放/打开   B 关闭   X 搜索   Y 在线   L/R 曲目   ZL 队列   ZR 播放列表   + 暂停",
+      "unavailable": "A 播放/打开   B 关闭   X 搜索   Y 主页   L/R 曲目   ZL 队列   ZR 播放列表   + 暂停"
+    },
+    "kind": {
+      "song": "歌曲",
+      "playlist": "播放列表",
+      "album": "专辑",
+      "artist": "艺术家"
+    },
+    "service_missing": "Switube 后台音乐服务未运行。请从 SD 包安装 Switube sysmodule 并重启主机。",
+    "version_mismatch": "Switube 与 SwitchU 的 YouTube Music 版本不同。请更新 Switube sysmodule。",
+    "ipc_error": "Switube 无法完成该请求。请重试。",
+    "online_requires_update": "在线发现需要 SD 包中更新后的 Switube sysmodule。在此期间请使用下载。",
+    "bad_page": "Switube 返回了不兼容的媒体库页面。",
+    "page_error": "Switube 无法读取此页面。",
+    "bad_item": "读取期间 Switube 媒体库发生了变化。请重试。",
+    "bad_status": "Switube 返回了不兼容的播放器状态。",
+    "sys": {
+      "top_hits": "热门歌曲",
+
+      "load_error": "无法加载 YouTube Music。请检查连接。",
+      "search_connection_error": "YouTube Music 搜索失败。请检查连接。",
+      "no_recommendations": "YouTube Music 未返回推荐内容。",
+      "try_again": "无法加载 YouTube Music。请重试。",
+      "search_try_again": "YouTube Music 搜索失败。请重试。",
+      "online_unavailable": "在线发现不可用。",
+      "downloads": "下载",
+      "music_saved": "保存在 SD 上的音乐",
+      "search_downloads": "搜索下载",
+      "results": "结果",
+      "no_downloads": "没有下载",
+      "download_prompt": "使用 Switube 应用下载音乐",
+      "shuffle_all": "全部随机播放",
+      "queue": "队列",
+      "now_playing": "正在播放",
+      "read_error": "无法读取下载",
+      "search_failed": "搜索失败",
+      "no_results": "没有结果：",
+      "results_for": "搜索结果：",
+      "track_count": "%1 首",
+      "no_songs": "未找到歌曲"
+    }
   }
 }

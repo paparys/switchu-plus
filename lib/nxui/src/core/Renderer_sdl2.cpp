@@ -38,6 +38,7 @@ Rect Renderer::layoutClipToFramebuffer(const Rect& logical) const {
 }
 
 bool Renderer::initialize() {
+    ++m_resourceEpoch;
     std::printf("[Renderer-SDL2] Init complete (no shaders)\n");
     return true;
 }
@@ -101,6 +102,7 @@ void Renderer::bindTexture(int slot) {
 }
 
 void Renderer::resetTextureSlots() {
+    ++m_resourceEpoch;
     m_nextDescSlot = 0;
     m_curTexSlot = -1;
     m_boundTex = nullptr;
@@ -426,6 +428,50 @@ void Renderer::drawTextureSub(const Texture* tex, const Rect& src, const Rect& d
     SDL_RenderCopy(m_gpu.sdlRenderer(), sdlTex, &sr, &dr);
 }
 
+void Renderer::drawTextureSubQuad(const Texture* tex, const Rect& src,
+                                  const Vec2* corners, const Color& tint) {
+    if (!tex || !tex->valid() || !corners || tint.a <= 0.0005f) return;
+    float minX = corners[0].x, maxX = corners[0].x;
+    float minY = corners[0].y, maxY = corners[0].y;
+    for (int i = 1; i < 4; ++i) {
+        minX = std::min(minX, corners[i].x);
+        maxX = std::max(maxX, corners[i].x);
+        minY = std::min(minY, corners[i].y);
+        maxY = std::max(maxY, corners[i].y);
+    }
+    if (fullyClipped({minX, minY, maxX - minX, maxY - minY})) return;
+
+    SDL_Texture* sdlTex = tex->sdlTexture();
+    if (!sdlTex) return;
+    flush();
+
+    const float tw = static_cast<float>(tex->width());
+    const float th = static_cast<float>(tex->height());
+    if (tw <= 0.f || th <= 0.f) return;
+    const float u0 = src.x / tw;
+    const float v0 = src.y / th;
+    const float u1 = src.right() / tw;
+    const float v1 = src.bottom() / th;
+    SDL_Color color = {
+        static_cast<uint8_t>(tint.r * 255.f),
+        static_cast<uint8_t>(tint.g * 255.f),
+        static_cast<uint8_t>(tint.b * 255.f),
+        static_cast<uint8_t>(tint.a * 255.f)};
+    const float u[6] = {u0, u1, u1, u0, u1, u0};
+    const float v[6] = {v0, v0, v1, v0, v1, v1};
+    const int cornerIndex[6] = {0, 1, 2, 0, 2, 3};
+    SDL_Vertex verts[6]{};
+    for (int i = 0; i < 6; ++i) {
+        const Vec2& p = corners[cornerIndex[i]];
+        verts[i].position = SDL_FPoint{p.x, p.y};
+        verts[i].color = color;
+        verts[i].tex_coord = SDL_FPoint{u[i], v[i]};
+    }
+    SDL_SetTextureColorMod(sdlTex, 255, 255, 255);
+    SDL_SetTextureAlphaMod(sdlTex, 255);
+    SDL_RenderGeometry(m_gpu.sdlRenderer(), sdlTex, verts, 6, nullptr, 0);
+}
+
 void Renderer::drawTextureRounded(const Texture* tex, const Rect& dest, float radius, const Color& tint) {
     if (!tex) return;
     drawTextureSubRounded(tex,
@@ -524,6 +570,9 @@ void Renderer::captureSharedBackdrop(const Rect& region, float radius, int passe
     (void)region; (void)radius; (void)passes;
     // No-op: SDL2 backend has no offscreen render targets.
 }
+
+int Renderer::beginPatternTarget(float renderScale) { (void)renderScale; return -1; }
+void Renderer::endPatternTarget() {}
 
 bool Renderer::downloadFramebufferRgba(std::vector<uint8_t>& outRgba,
                                        int& outW, int& outH,

@@ -1005,5 +1005,73 @@
       "11": "11월",
       "12": "12월"
     }
+  },
+  "youtube": {
+    "online_subtitle": "온라인 탐색",
+    "subtitle": "다운로드 라이브러리",
+    "ready": "준비됨",
+    "offline": "서비스를 사용할 수 없음",
+    "loading": "불러오는 중...",
+    "error": "오류",
+    "home": "둘러보기",
+    "online_error_hint": "연결을 확인하거나 Y로 다운로드를 여세요. A로 다시 시도.",
+    "error_hint": "SD 패키지에서 Switube sysmodule을 설치하세요. A로 다시 시도.",
+    "empty": "아직 아무것도 없습니다.",
+    "untitled": "제목 없음",
+    "nothing": "재생 중인 곡 없음",
+    "choose": "노래나 재생목록을 선택하세요.",
+    "playing": "재생 중",
+    "paused": "일시정지됨",
+    "buffering": "버퍼링 중...",
+    "stopped": "정지됨",
+    "search": "저장된 음악 검색",
+    "search_guide": "다운로드의 제목 또는 아티스트",
+    "online_search": "YouTube Music 검색",
+    "online_search_guide": "노래, 아티스트 또는 앨범 이름",
+    "timeout": "YouTube Music 응답이 너무 느립니다. 연결을 확인하세요.",
+    "hint": {
+      "online": "A 재생/열기   B 닫기   X 검색   Y 다운로드   L/R 곡   ZL 대기열   ZR 재생목록   + 일시정지",
+      "downloads": "A 재생/열기   B 닫기   X 검색   Y 온라인   L/R 곡   ZL 대기열   ZR 재생목록   + 일시정지",
+      "unavailable": "A 재생/열기   B 닫기   X 검색   Y 홈   L/R 곡   ZL 대기열   ZR 재생목록   + 일시정지"
+    },
+    "kind": {
+      "song": "노래",
+      "playlist": "재생목록",
+      "album": "앨범",
+      "artist": "아티스트"
+    },
+    "service_missing": "Switube 백그라운드 음악 서비스가 실행 중이 아닙니다. SD 패키지에서 Switube sysmodule을 설치하고 콘솔을 다시 시작하세요.",
+    "version_mismatch": "Switube와 SwitchU의 YouTube Music 버전이 다릅니다. Switube sysmodule을 업데이트하세요.",
+    "ipc_error": "Switube가 요청을 완료하지 못했습니다. 다시 시도하세요.",
+    "online_requires_update": "온라인 탐색에는 SD 패키지의 업데이트된 Switube sysmodule이 필요합니다. 그동안 다운로드를 사용하세요.",
+    "bad_page": "Switube가 호환되지 않는 라이브러리 페이지를 반환했습니다.",
+    "page_error": "Switube가 이 페이지를 읽지 못했습니다.",
+    "bad_item": "읽는 동안 Switube 라이브러리가 변경되었습니다. 다시 시도하세요.",
+    "bad_status": "Switube가 호환되지 않는 재생 상태를 반환했습니다.",
+    "sys": {
+      "top_hits": "인기곡",
+
+      "load_error": "YouTube Music을 불러오지 못했습니다. 연결을 확인하세요.",
+      "search_connection_error": "YouTube Music 검색에 실패했습니다. 연결을 확인하세요.",
+      "no_recommendations": "YouTube Music이 추천을 반환하지 않았습니다.",
+      "try_again": "YouTube Music을 불러오지 못했습니다. 다시 시도하세요.",
+      "search_try_again": "YouTube Music 검색에 실패했습니다. 다시 시도하세요.",
+      "online_unavailable": "온라인 탐색을 사용할 수 없습니다.",
+      "downloads": "다운로드",
+      "music_saved": "SD에 저장된 음악",
+      "search_downloads": "다운로드 검색",
+      "results": "결과",
+      "no_downloads": "다운로드 없음",
+      "download_prompt": "Switube 앱에서 음악 다운로드",
+      "shuffle_all": "모두 섞기",
+      "queue": "대기열",
+      "now_playing": "재생 중",
+      "read_error": "다운로드를 읽을 수 없습니다",
+      "search_failed": "검색 실패",
+      "no_results": "결과 없음: ",
+      "results_for": "검색 결과: ",
+      "track_count": "%1곡",
+      "no_songs": "노래를 찾을 수 없습니다"
+    }
   }
 }

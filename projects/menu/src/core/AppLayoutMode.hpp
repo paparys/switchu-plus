@@ -21,10 +21,11 @@ enum class HomeLayoutPreset : std::uint8_t {
     Metro,
     Grid,
     Flow,
+    Fan,
     List,
 };
 
-inline constexpr int kHomeLayoutPresetCount = 10;
+inline constexpr int kHomeLayoutPresetCount = 11;
 
 struct HomeLayoutGeometry {
     int columns;
@@ -41,6 +42,7 @@ inline HomeLayoutGeometry homeLayoutGeometry(HomeLayoutPreset preset) {
         case HomeLayoutPreset::Metro:      return {4, 3};
         case HomeLayoutPreset::Grid:       return {5, 3};
         case HomeLayoutPreset::Flow:       return {5, 3};
+        case HomeLayoutPreset::Fan:        return {5, 3};
         case HomeLayoutPreset::List:       return {1, 5};
         case HomeLayoutPreset::Carousel:
         default:                           return {5, 3};
@@ -57,6 +59,7 @@ inline const char* homeLayoutKey(HomeLayoutPreset preset) {
         case HomeLayoutPreset::Metro:      return "metro";
         case HomeLayoutPreset::Grid:       return "grid";
         case HomeLayoutPreset::Flow:       return "flow";
+        case HomeLayoutPreset::Fan:        return "fan";
         case HomeLayoutPreset::List:       return "list";
         case HomeLayoutPreset::Carousel:
         default:                           return "carousel";
@@ -72,14 +75,18 @@ inline HomeLayoutPreset homeLayoutFromKey(const std::string& key) {
     if (key == "metro") return HomeLayoutPreset::Metro;
     if (key == "grid") return HomeLayoutPreset::Grid;
     if (key == "flow") return HomeLayoutPreset::Flow;
+    if (key == "fan" || key == "halo") return HomeLayoutPreset::Fan;
     if (key == "list") return HomeLayoutPreset::List;
     return HomeLayoutPreset::Carousel;
 }
 
-// Flow is a carousel variant: same single-row engine, tuned presentation.
+// Flow and Fan are carousel variants: same single-row engine, tuned
+// presentation. Fan keeps the focused card upright and fans up to two
+// neighbours either side, using the same poster/single-row art pipeline.
 inline bool homeLayoutIsDynamicLine(HomeLayoutPreset preset) {
     return preset == HomeLayoutPreset::Carousel
-        || preset == HomeLayoutPreset::Flow;
+        || preset == HomeLayoutPreset::Flow
+        || preset == HomeLayoutPreset::Fan;
 }
 
 inline bool homeLayoutIsGrid(HomeLayoutPreset preset) {

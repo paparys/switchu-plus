@@ -113,6 +113,12 @@ public:
         m_flowTurn = std::clamp(amount, 0.f, 1.f);
         m_flowTurnLeft = outerLeft;
     }
+    // Fan: rotate this card around its centre. Games paint artwork across the
+    // turn; folder and widget faces go through the renderer's scoped rotation
+    // so their normal chrome, text and peeks turn with the card. The focused
+    // card stays at 0 and keeps its full glass face and captions.
+    void setFanTilt(float radians) { m_fanTilt = radians; }
+    float fanTilt() const { return m_fanTilt; }
     bool artworkFullBleed() const { return m_artworkFullBleed; }
     // Flow already scales the focused cover through the row geometry; the
     // extra focus lift would double-scale it and pop over its neighbours.
@@ -276,6 +282,7 @@ protected:
     // Flow side cover: draw the whole face as a quad whose outer edge is
     // shorter than the edge facing the focus.
     void drawFlowTurnedTile(nxui::Renderer& ren, const nxui::Rect& r);
+    void drawFanTiltedTile(nxui::Renderer& ren, const nxui::Rect& r);
 
 private:
     std::string m_title;
@@ -303,6 +310,7 @@ private:
     bool        m_artworkSquash = false;
     float       m_flowTurn = 0.f;
     bool        m_flowTurnLeft = false;
+    float       m_fanTilt = 0.f;
     bool        m_focusLiftEnabled = true;
     float       m_suspendPulse = 0.f;
     // Drives the animated highlight gradient on the tile's border/rim.

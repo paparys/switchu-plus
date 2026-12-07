@@ -863,7 +863,7 @@
       "remove_confirm": "Eltávolítod ezt a témát a konzolról?",
       "remove_confirm_yes": "Eltávolítás"
     },
-    "community": {	
+    "community": {
       "title": "Témák böngészése",
       "subtitle": "Témák a katalógusból.",
       "counter_loading": "Betöltés",
@@ -981,7 +981,7 @@
     "bgm_volume": "♫ Háttérzene",
     "sfx_volume": "♪ Hangeffektek",
     "airplane_mode": "✈ Repülőgép mód",
-    "wifi": "Wi-Fi",		
+    "wifi": "Wi-Fi",
     "on": "BE",
     "off": "Kikapcsolás",
     "power_options": "ENERGIAGAZDÁLKODÁS",
@@ -1062,5 +1062,73 @@
       "off": "Kikapcsolva"
     },
     "title": "Automatikus témaváltás"
+  },
+  "youtube": {
+    "online_subtitle": "Online felfedezés",
+    "subtitle": "Letöltések könyvtára",
+    "ready": "Kész",
+    "offline": "A szolgáltatás nem elérhető",
+    "loading": "Betöltés...",
+    "error": "Hiba",
+    "home": "Böngészés",
+    "online_error_hint": "Ellenőrizd a kapcsolatot, vagy nyomj Y-t a Letöltésekhez. A az újrapróbáláshoz.",
+    "error_hint": "Telepítsd a Switube sysmodule-t az SD-csomagból. A az újrapróbáláshoz.",
+    "empty": "Még nincs itt semmi.",
+    "untitled": "Cím nélkül",
+    "nothing": "Nincs lejátszás",
+    "choose": "Válassz egy dalt vagy lejátszási listát.",
+    "playing": "Lejátszás",
+    "paused": "Szüneteltetve",
+    "buffering": "Puffering...",
+    "stopped": "Leállítva",
+    "search": "Letöltések keresése",
+    "search_guide": "Cím vagy előadó a Letöltésekben",
+    "online_search": "Keresés a YouTube Musicon",
+    "online_search_guide": "Dal, előadó vagy album",
+    "timeout": "A YouTube Music túl lassan válaszol. Ellenőrizd a kapcsolatot.",
+    "hint": {
+      "online": "A Lejátszás/Megnyitás   B Bezárás   X Keresés   Y Letöltések   L/R Szám   ZL Sor   ZR Lista   + Szünet",
+      "downloads": "A Lejátszás/Megnyitás   B Bezárás   X Keresés   Y Online   L/R Szám   ZL Sor   ZR Lista   + Szünet",
+      "unavailable": "A Lejátszás/Megnyitás   B Bezárás   X Keresés   Y Főoldal   L/R Szám   ZL Sor   ZR Lista   + Szünet"
+    },
+    "kind": {
+      "song": "Dal",
+      "playlist": "Lejátszási lista",
+      "album": "Album",
+      "artist": "Előadó"
+    },
+    "service_missing": "A Switube háttérzene-szolgáltatása nem fut. Telepítse a Switube sysmodule-t az SD-csomagból, és indítsa újra a konzolt.",
+    "version_mismatch": "A Switube és a SwitchU eltérő YouTube Music-verziót használ. Frissítse a Switube sysmodule-t.",
+    "ipc_error": "A Switube nem tudta befejezni a kérést. Próbálja újra.",
+    "online_requires_update": "Az online felfedezéshez az SD-csomag frissített Switube sysmodule-je szükséges. Addig használja a Letöltések menüt.",
+    "bad_page": "A Switube nem kompatibilis könyvtároldalt adott vissza.",
+    "page_error": "A Switube nem tudta beolvasni ezt az oldalt.",
+    "bad_item": "A Switube könyvtára olvasás közben megváltozott. Próbálja újra.",
+    "bad_status": "A Switube nem kompatibilis lejátszóállapotot adott vissza.",
+    "sys": {
+      "top_hits": "Top slágerek",
+
+      "load_error": "Nem sikerült betölteni a YouTube Musicot. Ellenőrizze a kapcsolatot.",
+      "search_connection_error": "A YouTube Music keresése sikertelen. Ellenőrizze a kapcsolatot.",
+      "no_recommendations": "A YouTube Music nem adott ajánlásokat.",
+      "try_again": "Nem sikerült betölteni a YouTube Musicot. Próbálja újra.",
+      "search_try_again": "A YouTube Music keresése sikertelen. Próbálja újra.",
+      "online_unavailable": "Az online felfedezés nem érhető el.",
+      "downloads": "Letöltések",
+      "music_saved": "SD-re mentett zene",
+      "search_downloads": "Letöltések keresése",
+      "results": "Találatok",
+      "no_downloads": "Nincsenek letöltések",
+      "download_prompt": "Tölts zenét a Switube appból",
+      "shuffle_all": "Összes keverése",
+      "queue": "Sor",
+      "now_playing": "Most játszik",
+      "read_error": "A letöltések nem olvashatók",
+      "search_failed": "A keresés sikertelen",
+      "no_results": "Nincs találat: ",
+      "results_for": "Találatok: ",
+      "track_count": "%1 szám",
+      "no_songs": "Nem található dal"
+    }
   }
 }

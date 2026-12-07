@@ -89,7 +89,7 @@ SettingsScreen::Tab settings::tabs::SteamGridDbTab::build(SettingsScreen& screen
     poster.label = i18n.tr("settings.steamgriddb.show_poster_line",
                            "Show Poster artwork in single-row view");
     poster.description = i18n.tr("settings.steamgriddb.show_poster_line_desc",
-        "Tall covers on the carousel.");
+        "Tall covers on the carousel and Flow.");
     poster.boolVal = screen.m_steamGridDbShowPosterInDynamicLine;
     poster.anim01 = poster.boolVal ? 1.f : 0.f;
     poster.indentLevel = 1;
@@ -102,6 +102,25 @@ SettingsScreen::Tab settings::tabs::SteamGridDbTab::build(SettingsScreen& screen
             screen.m_steamGridDbPosterInLineCb(self.boolVal);
     };
     tab.items.push_back(std::move(poster));
+
+    SettingItem fanPoster;
+    fanPoster.type = ItemType::Toggle;
+    fanPoster.label = i18n.tr("settings.steamgriddb.fan_poster",
+                              "Force poster cards in Fan layout");
+    fanPoster.description = i18n.tr("settings.steamgriddb.fan_poster_desc",
+        "Fan follows the single-row poster setting; enable this to force 2:3 posters when it is off.");
+    fanPoster.boolVal = screen.m_steamGridDbFanPoster;
+    fanPoster.anim01 = fanPoster.boolVal ? 1.f : 0.f;
+    fanPoster.indentLevel = 1;
+    fanPoster.enabled = screen.m_steamGridDbEnabled;
+    fanPoster.onChange = [&screen](SettingItem& self) {
+        if (!screen.m_steamGridDbEnabled)
+            return;
+        screen.m_steamGridDbFanPoster = self.boolVal;
+        if (screen.m_fanPosterCb)
+            screen.m_fanPosterCb(self.boolVal);
+    };
+    tab.items.push_back(std::move(fanPoster));
 
     SettingItem logo;
     logo.type = ItemType::Toggle;

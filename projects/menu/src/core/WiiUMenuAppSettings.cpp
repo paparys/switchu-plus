@@ -4,6 +4,7 @@
 #include <switch.h>
 #include <switchu/control_cache.hpp>
 #include "ui/AccentPalette.hpp"
+#include "ui/GradientStyle.hpp"
 #include "icons/IconPackInstaller.hpp"
 #include "icons/IconPackManager.hpp"
 #include "themeshop/InstallStamp.hpp"
@@ -21,6 +22,7 @@
 #include <switchu/control_cache.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <cstdio>
@@ -44,6 +46,84 @@ size_t appendMp3TracksFromDir(AudioManager& audio,
                               const std::string& albumFolder);
 
 namespace {
+
+std::array<nxui::Color, switchu::ui::kGradientColorSlots>
+backgroundGradientColors(const AppConfig& config) {
+    return {{
+        switchu::ui::accent::colorFor(config.backgroundGradientColorA),
+        switchu::ui::accent::colorFor(config.backgroundGradientColorB),
+        switchu::ui::accent::colorFor(config.backgroundGradientColorC),
+        switchu::ui::accent::colorFor(config.backgroundGradientColorD),
+        switchu::ui::accent::colorFor(config.backgroundGradientColorE),
+    }};
+}
+
+bool paletteMatchesPreset(const AppConfig& config,
+                          const switchu::ui::GradientStylePalettePreset& preset) {
+    return config.backgroundGradientColorA == preset.colorA &&
+           config.backgroundGradientColorB == preset.colorB &&
+           config.backgroundGradientColorC == preset.colorC &&
+           config.backgroundGradientColorD == preset.colorD &&
+           config.backgroundGradientColorE == preset.colorE &&
+           config.backgroundGradientColorCount == preset.colorCount;
+}
+
+// AppConfig's stock palette. Seeding is allowed while the palette is still
+// untouched, or still one of the built-in presets, so switching PS3 <-> Mesh
+// gives each its intended look. Any actual recolour is preserved.
+bool paletteIsSeedable(const AppConfig& config) {
+    // A single-colour field cannot represent either preset and is the one
+    // state where the style selector must still be able to seed its palette.
+    if (config.backgroundGradientColorCount == 1)
+        return true;
+    return paletteMatchesPreset(config, switchu::ui::kPs3GradientPreset) ||
+           paletteMatchesPreset(config, switchu::ui::kMeshGradientPreset) ||
+           (config.backgroundGradientColorA == 1 &&
+            config.backgroundGradientColorB == 9 &&
+            config.backgroundGradientColorC == 8 &&
+            config.backgroundGradientColorD == 6 &&
+            config.backgroundGradientColorE == 4 &&
+            config.backgroundGradientColorCount == 2);
+}
+
+void applyBackgroundGradient(const std::shared_ptr<WaraWaraBackground>& background,
+                             const AppConfig& config) {
+    if (!background)
+        return;
+    const int style = std::clamp(config.backgroundGradientStyle, 0,
+                                 switchu::ui::kGradientStyleCount - 1);
+    // Only the selected style is drawn, so the widget needs its tuning alone.
+    // Every style keeps its own values in config and is re-applied on switch.
+    const std::size_t styleSlot = static_cast<std::size_t>(style);
+    background->setGradientAnimation(
+        config.backgroundGradientAnimated,
+        backgroundGradientColors(config),
+        config.backgroundGradientColorCount,
+        switchu::ui::gradientStyleFromInt(style));
+    const auto& tuning = config.backgroundGradientStyleTuning[styleSlot];
+    background->setGradientStyleTuning(tuning);
+    background->setGradientBase(
+        config.backgroundGradientBaseColor > 0,
+        switchu::ui::accent::colorFor(std::max(1, config.backgroundGradientBaseColor)),
+        config.backgroundGradientBaseMix);
+    background->setGradientSpecks(config.backgroundGradientSpecks,
+                                  config.backgroundGradientSpeckAmount,
+                                  config.backgroundGradientSpeckSpeed,
+                                  config.backgroundGradientSpeckDirection,
+                                  config.backgroundGradientSpeckRandomSize,
+                                  config.backgroundGradientSpeckRandomGlow,
+                                  config.backgroundGradientSpeckSize);
+}
+
+void applyLaunchAnimationSettings(const std::shared_ptr<LaunchAnimation>& animation,
+                                  const AppConfig& config) {
+    if (!animation)
+        return;
+    animation->setStyle(config.launchAnimationStyle);
+    animation->setSpeedPct(config.launchAnimationSpeed);
+    animation->setIntensityPct(config.launchAnimationIntensity);
+    animation->setFadeMs(config.launchAnimationFadeMs);
+}
 
 std::string accountUidToHex(const AccountUid& uid) {
     char buf[33] = {};
@@ -395,7 +475,8 @@ void WiiUMenuApp::createSettings() {
                                     m_config.steamGridDbShowInFolders,
                                     m_config.steamGridDbShowPosterInDynamicLine,
                                     m_config.steamGridDbShowLogoInDynamicLine,
-                                    m_config.steamGridDbShowHeroes);
+                                    m_config.steamGridDbShowHeroes,
+                                    m_config.fanPosterCards);
     m_settings->setHeroBackdropResolutionState(m_config.heroBackdropResolution);
     m_settings->setHeroBackdropBlurState(m_config.heroBackdropBlur);
 
@@ -537,6 +618,35 @@ void WiiUMenuApp::createSettings() {
     m_settings->setBackgroundDriftState(m_config.backgroundDrift,
                                         m_config.backgroundDriftSpeed);
     m_settings->setBackgroundShapesState(m_config.backgroundShapes);
+    m_settings->setBackgroundGradientState(m_config.backgroundGradientAnimated,
+                                            m_config.backgroundGradientColorA,
+                                            m_config.backgroundGradientColorB,
+                                            m_config.backgroundGradientColorC,
+                                            m_config.backgroundGradientColorD,
+                                            m_config.backgroundGradientColorE,
+                                            m_config.backgroundGradientColorCount,
+                                            m_config.backgroundGradientStyle);
+    for (int style = 0; style < switchu::ui::kGradientStyleCount; ++style) {
+        const std::size_t slot = static_cast<std::size_t>(style);
+        const auto& tuning = m_config.backgroundGradientStyleTuning[slot];
+        m_settings->setBackgroundGradientStyleTuningState(
+            style, tuning.speed, tuning.intensity, tuning.scale,
+            tuning.detail, tuning.closeness, tuning.variation);
+    }
+    m_settings->setBackgroundGradientBaseState(m_config.backgroundGradientBaseColor,
+                                               m_config.backgroundGradientBaseMix);
+    m_settings->setBackgroundGradientSpecksState(m_config.backgroundGradientSpecks,
+                                                 m_config.backgroundGradientSpeckAmount,
+                                                 m_config.backgroundGradientSpeckSpeed,
+                                                 m_config.backgroundGradientSpeckDirection,
+                                                 m_config.backgroundGradientSpeckRandomSize,
+                                                 m_config.backgroundGradientSpeckRandomGlow,
+                                                 m_config.backgroundGradientSpeckSize);
+    m_settings->setLaunchAnimationState(m_config.launchAnimationStyle,
+                                        m_config.launchAnimationSpeed,
+                                        m_config.launchAnimationIntensity,
+                                        m_config.launchAnimationFadeMs);
+    applyLaunchAnimationSettings(m_launchAnim, m_config);
     m_settings->setHeroFadeInState(m_config.heroFadeInMs);
     m_settings->setSteamGridDbAspectState(m_config.steamGridDbAspect);
     m_settings->onIconCornersChange([this](int corners) {
@@ -659,13 +769,14 @@ void WiiUMenuApp::createSettings() {
             m_grid->setCarouselScrollSpeed(speed);
     });
     // Opacity layer: one palette shared with the Opacity color selector. Index
-    // 0 means "leave the theme alone"; 1..9 are the fixed layer colours. Solid
-    // mode reuses the same colour for the opaque layer.
+    // 0 means "leave the theme alone"; 1..accent::count() are the fixed layer
+    // colours. Solid mode reuses the same colour for the opaque layer.
     // Colours come from the shared palette in ui/AccentPalette.hpp, the same
     // one the Opacity tab lists, so labels and applied values cannot drift.
     m_settings->setOpacityState(m_config.opacityTint, m_config.opacitySolid);
     auto applyOpacityStyle = [this]() {
-        const int idx = std::clamp(m_config.opacityTint, 0, 9);
+        const int idx = std::clamp(m_config.opacityTint, 0,
+                                   switchu::ui::accent::count());
         const bool tinted = switchu::ui::accent::valid(idx);
         const nxui::Color tint = switchu::ui::accent::colorFor(idx);
         app().renderer().setOpacityStyle(tinted, tint, m_config.opacitySolid);
@@ -720,7 +831,7 @@ void WiiUMenuApp::createSettings() {
     syncStyleSettingsToScreen();
     applyStyleSettings();
     m_settings->onOpacityTintChange([this, applyOpacityStyle](int tint) {
-        tint = std::clamp(tint, 0, 9);
+        tint = std::clamp(tint, 0, switchu::ui::accent::count());
         if (m_config.opacityTint == tint)
             return;
         m_config.opacityTint = tint;
@@ -741,7 +852,7 @@ void WiiUMenuApp::createSettings() {
     // The accent is applied through the theme, so a change recolours every
     // consumer in one pass rather than only the focus ring.
     m_settings->onHighlightTintChange([this](int tint) {
-        tint = std::clamp(tint, 0, 10);
+        tint = std::clamp(tint, 0, switchu::ui::accent::gradientOption());
         if (m_config.highlightTint == tint)
             return;
         m_config.highlightTint = tint;
@@ -749,21 +860,21 @@ void WiiUMenuApp::createSettings() {
         applyTheme();
     });
     m_settings->onHighlightGradientColorAChange([this](int color) {
-        color = std::clamp(color, 1, 9);
+        color = std::clamp(color, 1, switchu::ui::accent::count());
         if (m_config.highlightGradientA == color)
             return;
         m_config.highlightGradientA = color;
         m_config.save();
-        if (m_config.highlightTint == 10)
+        if (m_config.highlightTint == switchu::ui::accent::gradientOption())
             applyTheme();
     });
     m_settings->onHighlightGradientColorBChange([this](int color) {
-        color = std::clamp(color, 1, 9);
+        color = std::clamp(color, 1, switchu::ui::accent::count());
         if (m_config.highlightGradientB == color)
             return;
         m_config.highlightGradientB = color;
         m_config.save();
-        if (m_config.highlightTint == 10)
+        if (m_config.highlightTint == switchu::ui::accent::gradientOption())
             applyTheme();
     });
     m_settings->onHighlightThicknessChange([this](int px) {
@@ -956,7 +1067,7 @@ void WiiUMenuApp::createSettings() {
         applyHomeChrome();
     });
     m_settings->onShortcutGradientColorAChange([this](int color) {
-        color = std::clamp(color, 1, 9);
+        color = std::clamp(color, 1, switchu::ui::accent::count());
         if (m_config.shortcutGradientA == color)
             return;
         m_config.shortcutGradientA = color;
@@ -965,7 +1076,7 @@ void WiiUMenuApp::createSettings() {
         applyHomeChrome();
     });
     m_settings->onShortcutGradientColorBChange([this](int color) {
-        color = std::clamp(color, 1, 9);
+        color = std::clamp(color, 1, switchu::ui::accent::count());
         if (m_config.shortcutGradientB == color)
             return;
         m_config.shortcutGradientB = color;
@@ -1104,6 +1215,223 @@ void WiiUMenuApp::createSettings() {
         m_config.save();
         if (m_background)
             m_background->setShapesEnabled(on);
+    });
+    m_settings->onBackgroundGradientChange([this](bool on) {
+        m_config.backgroundGradientAnimated = on;
+        m_config.save();
+        applyBackgroundGradient(m_background, m_config);
+    });
+    m_settings->onBackgroundGradientColorAChange([this](int color) {
+        m_config.backgroundGradientColorA = std::clamp(color, 1,
+                                                       switchu::ui::accent::count());
+        m_config.save();
+        applyBackgroundGradient(m_background, m_config);
+    });
+    m_settings->onBackgroundGradientColorBChange([this](int color) {
+        m_config.backgroundGradientColorB = std::clamp(color, 1,
+                                                       switchu::ui::accent::count());
+        m_config.save();
+        applyBackgroundGradient(m_background, m_config);
+    });
+    m_settings->onBackgroundGradientColorCChange([this](int color) {
+        m_config.backgroundGradientColorC = std::clamp(color, 1,
+                                                       switchu::ui::accent::count());
+        m_config.save();
+        applyBackgroundGradient(m_background, m_config);
+    });
+    m_settings->onBackgroundGradientColorDChange([this](int color) {
+        m_config.backgroundGradientColorD = std::clamp(color, 1,
+                                                       switchu::ui::accent::count());
+        m_config.save();
+        applyBackgroundGradient(m_background, m_config);
+    });
+    m_settings->onBackgroundGradientColorEChange([this](int color) {
+        m_config.backgroundGradientColorE = std::clamp(color, 1,
+                                                       switchu::ui::accent::count());
+        m_config.save();
+        applyBackgroundGradient(m_background, m_config);
+    });
+    m_settings->onBackgroundGradientColorCountChange([this](int count) {
+        m_config.backgroundGradientColorCount = std::clamp(
+            count, 1, switchu::ui::kGradientColorSlots);
+        m_config.save();
+        applyBackgroundGradient(m_background, m_config);
+    });
+    m_settings->onBackgroundGradientStyleChange([this](int style) {
+        const int next = std::clamp(
+            style, 0, switchu::ui::kGradientStyleCount - 1);
+        // PS3 and Mesh are starting presets as well as patterns. While the
+        // palette is still stock or another built-in preset, selecting one
+        // seeds its matching colours; once the user has recoloured anything,
+        // switching styles keeps those edits. Loading a saved config does not
+        // run this callback at all.
+        const switchu::ui::GradientStylePalettePreset* preset = nullptr;
+        if (next != m_config.backgroundGradientStyle) {
+            if (next == static_cast<int>(switchu::ui::GradientStyle::Ps3))
+                preset = &switchu::ui::kPs3GradientPreset;
+            else if (next == static_cast<int>(switchu::ui::GradientStyle::Mesh))
+                preset = &switchu::ui::kMeshGradientPreset;
+        }
+        if (preset) {
+            // Adjust the field when it is still on a known default or preset
+            // value. That lets PS3 and Mesh hand their intended backdrop look
+            // to each other, while a genuinely custom main colour or strength
+            // still wins. Mesh uses an explicit red base at 0% so its seeded
+            // colours bypass Auto harmonisation and stay vivid.
+            const bool baseIsPreset =
+                (m_config.backgroundGradientBaseColor == 0 &&
+                 m_config.backgroundGradientBaseMix == 100) ||
+                (m_config.backgroundGradientBaseColor ==
+                     switchu::ui::kPs3GradientPreset.baseColor &&
+                 m_config.backgroundGradientBaseMix ==
+                     switchu::ui::kPs3GradientPreset.baseMix) ||
+                (m_config.backgroundGradientBaseColor ==
+                     switchu::ui::kMeshGradientPreset.baseColor &&
+                 m_config.backgroundGradientBaseMix ==
+                     switchu::ui::kMeshGradientPreset.baseMix);
+            if (baseIsPreset) {
+                m_config.backgroundGradientBaseColor = preset->baseColor;
+                m_config.backgroundGradientBaseMix = preset->baseMix;
+            }
+            // Seed the palette only while it is still stock or one of the
+            // built-in presets. Once the user has recoloured anything, going
+            // away and back must not throw those edits away.
+            if (paletteIsSeedable(m_config)) {
+                m_config.backgroundGradientColorA = preset->colorA;
+                m_config.backgroundGradientColorB = preset->colorB;
+                m_config.backgroundGradientColorC = preset->colorC;
+                m_config.backgroundGradientColorD = preset->colorD;
+                m_config.backgroundGradientColorE = preset->colorE;
+                m_config.backgroundGradientColorCount = preset->colorCount;
+                m_settings->setBackgroundGradientState(
+                    m_config.backgroundGradientAnimated,
+                    preset->colorA, preset->colorB, preset->colorC,
+                    preset->colorD, preset->colorE, preset->colorCount, next);
+            }
+            if (baseIsPreset) {
+                m_settings->setBackgroundGradientBaseState(
+                    preset->baseColor, preset->baseMix);
+            }
+        }
+        m_config.backgroundGradientStyle = next;
+        m_config.save();
+        applyBackgroundGradient(m_background, m_config);
+    });
+    m_settings->onBackgroundGradientStyleSpeedChange([this](int style, int speed) {
+        const std::size_t slot = static_cast<std::size_t>(
+            std::clamp(style, 0, switchu::ui::kGradientStyleCount - 1));
+        m_config.backgroundGradientStyleTuning[slot].speed =
+            std::clamp(speed, 25, 200);
+        m_config.save();
+        applyBackgroundGradient(m_background, m_config);
+    });
+    m_settings->onBackgroundGradientStyleIntensityChange([this](int style, int intensity) {
+        const std::size_t slot = static_cast<std::size_t>(
+            std::clamp(style, 0, switchu::ui::kGradientStyleCount - 1));
+        m_config.backgroundGradientStyleTuning[slot].intensity =
+            std::clamp(intensity, 0, 150);
+        m_config.save();
+        applyBackgroundGradient(m_background, m_config);
+    });
+    m_settings->onBackgroundGradientStyleScaleChange([this](int style, int scale) {
+        const std::size_t slot = static_cast<std::size_t>(
+            std::clamp(style, 0, switchu::ui::kGradientStyleCount - 1));
+        m_config.backgroundGradientStyleTuning[slot].scale =
+            std::clamp(scale, 50, 200);
+        m_config.save();
+        applyBackgroundGradient(m_background, m_config);
+    });
+    m_settings->onBackgroundGradientStyleDetailChange([this](int style, int detail) {
+        const std::size_t slot = static_cast<std::size_t>(
+            std::clamp(style, 0, switchu::ui::kGradientStyleCount - 1));
+        m_config.backgroundGradientStyleTuning[slot].detail =
+            std::clamp(detail, 25, 175);
+        m_config.save();
+        applyBackgroundGradient(m_background, m_config);
+    });
+    m_settings->onBackgroundGradientStyleClosenessChange([this](int style, int closeness) {
+        const std::size_t slot = static_cast<std::size_t>(
+            std::clamp(style, 0, switchu::ui::kGradientStyleCount - 1));
+        m_config.backgroundGradientStyleTuning[slot].closeness =
+            std::clamp(closeness, 25, 200);
+        m_config.save();
+        applyBackgroundGradient(m_background, m_config);
+    });
+    m_settings->onBackgroundGradientStyleVariationChange([this](int style, int variation) {
+        const std::size_t slot = static_cast<std::size_t>(
+            std::clamp(style, 0, switchu::ui::kGradientStyleCount - 1));
+        m_config.backgroundGradientStyleTuning[slot].variation =
+            std::clamp(variation, 0, 200);
+        m_config.save();
+        applyBackgroundGradient(m_background, m_config);
+    });
+    m_settings->onBackgroundGradientBaseColorChange([this](int color) {
+        m_config.backgroundGradientBaseColor =
+            std::clamp(color, 0, switchu::ui::accent::count());
+        m_config.save();
+        applyBackgroundGradient(m_background, m_config);
+    });
+    m_settings->onBackgroundGradientBaseMixChange([this](int mix) {
+        m_config.backgroundGradientBaseMix = std::clamp(mix, 0, 100);
+        m_config.save();
+        applyBackgroundGradient(m_background, m_config);
+    });
+    m_settings->onBackgroundGradientSpecksChange([this](bool on) {
+        m_config.backgroundGradientSpecks = on;
+        m_config.save();
+        applyBackgroundGradient(m_background, m_config);
+    });
+    m_settings->onBackgroundGradientSpeckAmountChange([this](int amount) {
+        m_config.backgroundGradientSpeckAmount = std::clamp(amount, 0, 100);
+        m_config.save();
+        applyBackgroundGradient(m_background, m_config);
+    });
+    m_settings->onBackgroundGradientSpeckSpeedChange([this](int speed) {
+        m_config.backgroundGradientSpeckSpeed = std::clamp(speed, 1, 100);
+        m_config.save();
+        applyBackgroundGradient(m_background, m_config);
+    });
+    m_settings->onBackgroundGradientSpeckDirectionChange([this](int direction) {
+        m_config.backgroundGradientSpeckDirection =
+            std::clamp(direction, 0, 4);
+        m_config.save();
+        applyBackgroundGradient(m_background, m_config);
+    });
+    m_settings->onBackgroundGradientSpeckSizeChange([this](int sizePct) {
+        m_config.backgroundGradientSpeckSize =
+            std::clamp(sizePct, 25, 200);
+        m_config.save();
+        applyBackgroundGradient(m_background, m_config);
+    });
+    m_settings->onBackgroundGradientSpeckRandomSizeChange([this](bool on) {
+        m_config.backgroundGradientSpeckRandomSize = on;
+        m_config.save();
+        applyBackgroundGradient(m_background, m_config);
+    });
+    m_settings->onBackgroundGradientSpeckRandomGlowChange([this](bool on) {
+        m_config.backgroundGradientSpeckRandomGlow = on;
+        m_config.save();
+        applyBackgroundGradient(m_background, m_config);
+    });
+    m_settings->onLaunchAnimationStyleChange([this](int style) {
+        m_config.launchAnimationStyle = std::clamp(style, 0, 3);
+        m_config.save();
+        applyLaunchAnimationSettings(m_launchAnim, m_config);
+    });
+    m_settings->onLaunchAnimationSpeedChange([this](int speed) {
+        m_config.launchAnimationSpeed = std::clamp(speed, 50, 150);
+        m_config.save();
+        applyLaunchAnimationSettings(m_launchAnim, m_config);
+    });
+    m_settings->onLaunchAnimationIntensityChange([this](int intensity) {
+        m_config.launchAnimationIntensity = std::clamp(intensity, 0, 100);
+        m_config.save();
+        applyLaunchAnimationSettings(m_launchAnim, m_config);
+    });
+    m_settings->onLaunchAnimationFadeChange([this](int fadeMs) {
+        m_config.launchAnimationFadeMs = std::clamp(fadeMs, 80, 800);
+        m_config.save();
+        applyLaunchAnimationSettings(m_launchAnim, m_config);
     });
     m_settings->onHeroFadeInChange([this](int ms) {
         m_config.heroFadeInMs = std::clamp(ms, 0, 10000);
@@ -1341,6 +1669,14 @@ void WiiUMenuApp::createSettings() {
         m_config.save();
         syncSingleRowPosterPresentation(true);
     });
+    m_settings->onFanPosterChange([this](bool enabled) {
+        if (m_config.fanPosterCards == enabled)
+            return;
+        m_config.fanPosterCards = enabled;
+        m_config.save();
+        if (fanHomeActive())
+            syncSingleRowPosterPresentation(true);
+    });
     m_settings->onSteamGridDbLogoInLineChange([this](bool enabled) {
         m_config.steamGridDbShowLogoInDynamicLine = enabled;
         m_config.save();
@@ -1530,6 +1866,119 @@ void WiiUMenuApp::createSettings() {
 
 }
 
+void WiiUMenuApp::ensureDiscordPanel() {
+    if (m_discordPanel) return;
+    m_discordPanel = std::make_shared<DiscordPanel>();
+    m_discordPanel->setFont(&m_fontNormal);
+    m_discordPanel->setSmallFont(&m_fontSmall);
+    m_discordPanel->setGpu(&app().gpu(), &app().renderer());
+    m_discordPanel->setLogoPath(std::string(SD_ASSETS) + "/icons/default/discord.png");
+    m_discordPanel->setService(&m_discord);
+
+    DiscordPanel::Callbacks cb;
+    cb.onClosed = [this]() {
+        m_discordTokenEntryPending = false;
+        m_audio.playSfx(Sfx::ModalHide);
+        nxui::Widget* target = m_dialogReturnFocus;
+        if (!isCurrentFocusableWidget(target) && m_grid)
+            target = m_grid->focusManager().current();
+        if (isCurrentFocusableWidget(target)) {
+            focusManager().setFocus(target);
+            if (m_cursor) {
+                m_cursor->moveTo(target->focusRect().expanded(4.f), 0.f);
+                m_cursor->setVisible(true);
+            }
+        }
+        m_dialogReturnFocus = nullptr;
+    };
+    cb.onReply = [this](Snowflake channelId, const std::string& name) {
+        auto& i18n = nxui::I18n::instance();
+        requestTextEntry(i18n.tr("discord.reply_to", "Message") + " " + name,
+                         std::string(), std::string(), 2000, false,
+                         [this, channelId](const std::string& text) {
+                             m_discord.send(channelId, text);
+                         });
+    };
+    cb.onUserTokenLogin = [this]() { m_discordTokenEntryPending = true; };
+    cb.onNavigate = [this]() { m_audio.playSfx(Sfx::Navigate); };
+    cb.onActivate = [this]() { m_audio.playSfx(Sfx::Activate); };
+    m_discordPanel->setCallbacks(std::move(cb));
+
+    if (m_overlayLayer) m_overlayLayer->addChild(m_discordPanel);
+}
+
+void WiiUMenuApp::openDiscordPanel() {
+    if (m_editMode || (m_dialog && m_dialog->isActive()) ||
+        (m_userSelect && m_userSelect->isActive()) ||
+        (m_quickSettings && m_quickSettings->isActive()) ||
+        panelsOwnInput())
+        return;
+    ensureDiscordPanel();
+    if (!m_discordPanel || m_discordPanel->isActive()) return;
+    m_dialogReturnFocus = focusManager().current();
+    m_discordPanel->show();
+    focusManager().setFocus(m_discordPanel.get());
+    if (m_cursor) m_cursor->setVisible(false);
+    m_audio.playSfx(Sfx::ModalShow);
+}
+
+void WiiUMenuApp::ensureYouTubeMusicScreen() {
+    if (m_youtubeMusic) return;
+    m_youtubeMusic = std::make_shared<YouTubeMusicScreen>();
+    m_youtubeMusic->setFont(&m_fontNormal);
+    m_youtubeMusic->setSmallFont(&m_fontSmall);
+    m_youtubeMusic->setTheme(&m_theme);
+    YouTubeMusicScreen::Callbacks cb;
+    cb.onClosed = [this]() {
+        nxui::Widget* target = m_dialogReturnFocus;
+        if (!isCurrentFocusableWidget(target) && m_grid)
+            target = m_grid->focusManager().current();
+        if (isCurrentFocusableWidget(target)) {
+            focusManager().setFocus(target);
+            if (m_cursor) {
+                m_cursor->moveTo(target->focusRect().expanded(4.f), 0.f);
+                m_cursor->setVisible(true);
+            }
+        }
+        m_dialogReturnFocus = nullptr;
+        m_audio.playSfx(Sfx::ModalHide);
+    };
+    cb.onSearchRequested = [this]() {
+        auto& i18n = nxui::I18n::instance();
+        const bool online = m_youtubeMusic && m_youtubeMusic->isOnlineMode();
+        requestTextEntry(i18n.tr(online ? "youtube.online_search" : "youtube.search",
+                                 online ? "Search YouTube Music" : "Search saved music"),
+                         i18n.tr(online ? "youtube.online_search_guide" : "youtube.search_guide",
+                                 online ? "Song, artist, or album name"
+                                        : "Title or artist in Downloads"),
+                         std::string(), 120, false,
+                         [this](const std::string& query) {
+                             if (m_youtubeMusic) m_youtubeMusic->search(query);
+                             if (m_youtubeMusic && m_youtubeMusic->isActive())
+                                 focusManager().setFocus(m_youtubeMusic.get());
+                         });
+    };
+    cb.onNavigate = [this]() { m_audio.playSfx(Sfx::Navigate); };
+    cb.onActivate = [this]() { m_audio.playSfx(Sfx::Activate); };
+    m_youtubeMusic->setCallbacks(std::move(cb));
+    if (m_overlayLayer) m_overlayLayer->addChild(m_youtubeMusic);
+}
+
+void WiiUMenuApp::openYouTubeMusic() {
+    if (m_editMode || (m_dialog && m_dialog->isActive()) ||
+        (m_userSelect && m_userSelect->isActive()) ||
+        (m_quickSettings && m_quickSettings->isActive()) ||
+        panelsOwnInput())
+        return;
+    ensureYouTubeMusicScreen();
+    if (!m_youtubeMusic || m_youtubeMusic->isActive()) return;
+    m_dialogReturnFocus = focusManager().current();
+    m_youtubeMusic->show();
+    focusManager().setFocus(m_youtubeMusic.get());
+    if (m_cursor) m_cursor->setVisible(false);
+    m_audio.playSfx(Sfx::ModalShow);
+}
+
 void WiiUMenuApp::editSteamGridDbApiKey() {
     auto& i18n = nxui::I18n::instance();
     requestTextEntry(i18n.tr("settings.steamgriddb.api_key", "SteamGridDB API key"),
@@ -1546,7 +1995,8 @@ void WiiUMenuApp::editSteamGridDbApiKey() {
                                              m_config.steamGridDbShowInFolders,
                                              m_config.steamGridDbShowPosterInDynamicLine,
                                              m_config.steamGridDbShowLogoInDynamicLine,
-                                             m_config.steamGridDbShowHeroes);
+                                             m_config.steamGridDbShowHeroes,
+                                             m_config.fanPosterCards);
             m_settings->refreshCurrentTabWidgets();
             m_settings->requestToast(value.empty()
                 ? nxui::I18n::instance().tr("settings.steamgriddb.key_cleared", "API key cleared.")
@@ -2119,13 +2569,22 @@ void WiiUMenuApp::clearSteamGridDbArtwork(std::uint64_t titleId,
         const bool preferPoster = preferSingleRowPosters();
         const bool isFolderArt = titleId >= kFolderTitleIdPrefix;
         if (managerKind == SteamGridDbManager::ArtworkKind::Poster) {
+            const bool fanHome = fanHomeActive();
             for (const auto& icon : m_grid->allIcons()) {
                 if (!icon || icon->titleId() != titleId) continue;
                 // Folders stay tall in single-row poster mode even without art.
-                if (icon->entryKind() == GridEntryKind::Folder)
+                // Fan keeps every card tall too; a cleared poster falls back to
+                // the square icon inside that frame.
+                if (fanHome
+                    && (icon->entryKind() == GridEntryKind::Application
+                        || icon->entryKind() == GridEntryKind::Folder
+                        || icon->entryKind() == GridEntryKind::Widget)) {
+                    applyFanPresentation(*icon);
+                } else if (icon->entryKind() == GridEntryKind::Folder) {
                     icon->setPosterFrame(preferPoster);
-                else
+                } else {
                     icon->setPosterFrame(false);
+                }
             }
             m_grid->invalidateLineLayout();
         }
@@ -2285,7 +2744,10 @@ void WiiUMenuApp::syncSteamGridDb() {
                 focusManager().setFocus(m_progressDialog.get());
         }
     }
-    if (m_steamGridDbApplyFuture.valid()
+    // Applying new artwork drains the GPU before replacing textures. If that
+    // work lands while the menu is scrolling, let the ready future wait one
+    // more frame instead of stalling the visible motion.
+    if (!scrollMotionActive() && m_steamGridDbApplyFuture.valid()
         && m_steamGridDbApplyFuture.wait_for(std::chrono::seconds(0))
             == std::future_status::ready) {
         const auto result = m_steamGridDbApplyFuture.get();
@@ -2312,21 +2774,27 @@ void WiiUMenuApp::syncSteamGridDb() {
                 m_folderCoverCache.erase(result.titleId);
                 m_folderPeekCache.erase(result.titleId);
                 m_folderPeekBorrowed.erase(result.titleId);
-                const bool preferPoster = preferSingleRowPosters();
+                const bool preferPoster = preferHomePosters();
+                const bool fanHome = fanHomeActive();
                 const bool isFolderArt = result.titleId >= kFolderTitleIdPrefix;
                 for (const auto& icon : m_grid->allIcons()) {
                     if (!icon || icon->titleId() != result.titleId) continue;
                     const bool tallPosterTile =
                         switchu::widgets::isTallPosterGameTile(
                             icon->gridSpanColumns(), icon->gridSpanRows());
-                    if (icon->entryKind() == GridEntryKind::Folder)
+                    if (fanHome
+                        && (icon->entryKind() == GridEntryKind::Application
+                            || icon->entryKind() == GridEntryKind::Folder
+                            || icon->entryKind() == GridEntryKind::Widget)) {
+                        // Applying artwork can change poster availability; keep
+                        // the Fan frame/bleed owned by one presentation path.
+                        applyFanPresentation(*icon);
+                    } else if (icon->entryKind() == GridEntryKind::Folder
+                               || icon->entryKind() == GridEntryKind::Application) {
                         icon->setPosterFrame(
                             (preferPoster || tallPosterTile)
                             && SteamGridDbManager::hasPoster(result.titleId));
-                    else if (icon->entryKind() == GridEntryKind::Application)
-                        icon->setPosterFrame(
-                            (preferPoster || tallPosterTile)
-                            && SteamGridDbManager::hasPoster(result.titleId));
+                    }
                     break;
                 }
                 m_grid->invalidateLineLayout();
@@ -2445,9 +2913,9 @@ void WiiUMenuApp::syncSteamGridDb() {
                         info.overrideTitleHeroes =
                             folder->overrideTitleHeroes && info.hasCustomHero;
                         const auto coverId = resolveFolderCoverTitleId(
-                            *folder, preferSingleRowPosters());
+                            *folder, preferHomePosters());
                         info.cover = folderCoverTexture(
-                            coverId, preferSingleRowPosters());
+                            coverId, preferHomePosters());
                         m_folderOptions->setFolder(info);
                     }
                 }
@@ -4662,7 +5130,8 @@ void WiiUMenuApp::applyStyleSettings() {
     auto& ren = app().renderer();
     ren.setPanelStyle(m_config.panelTintMix, m_config.panelBorderPct,
                       m_config.panelGrainPct, m_config.panelShadowPct);
-    const int opacityIndex = std::clamp(m_config.opacityTint, 0, 9);
+    const int opacityIndex = std::clamp(m_config.opacityTint, 0,
+                                        switchu::ui::accent::count());
     ren.setOpacityStyle(switchu::ui::accent::valid(opacityIndex),
                         switchu::ui::accent::colorFor(opacityIndex),
                         m_config.opacitySolid);
@@ -5622,9 +6091,9 @@ void WiiUMenuApp::applyHomeChrome() {
         const bool cardGradient = m_config.shortcutStrip
             && m_config.shortcutGradient;
         nxui::Color gradA = switchu::ui::accent::colorFor(
-            std::clamp(m_config.shortcutGradientA, 1, 9));
+            std::clamp(m_config.shortcutGradientA, 1, switchu::ui::accent::count()));
         nxui::Color gradB = switchu::ui::accent::colorFor(
-            std::clamp(m_config.shortcutGradientB, 1, 9));
+            std::clamp(m_config.shortcutGradientB, 1, switchu::ui::accent::count()));
         if (ren.opacityTintEnabled()) {
             const nxui::Color& tint = ren.opacityTint();
             const auto mixStop = [&tint](const nxui::Color& c, float amount) {
@@ -5736,12 +6205,13 @@ void WiiUMenuApp::applyAccentColor() {
     m_accentBaseGlow = m_theme.cursorGlow;
     m_accentBaseValid = true;
 
-    const int idx = std::clamp(m_config.highlightTint, 0, 10);
-    if (idx == 10) {
+    const int idx = std::clamp(m_config.highlightTint, 0,
+                               switchu::ui::accent::gradientOption());
+    if (idx == switchu::ui::accent::gradientOption()) {
         const nxui::Color first = switchu::ui::accent::colorFor(
-            std::clamp(m_config.highlightGradientA, 1, 9));
+            std::clamp(m_config.highlightGradientA, 1, switchu::ui::accent::count()));
         const nxui::Color second = switchu::ui::accent::colorFor(
-            std::clamp(m_config.highlightGradientB, 1, 9));
+            std::clamp(m_config.highlightGradientB, 1, switchu::ui::accent::count()));
         m_theme.cursorNormal = first;
         m_theme.cursorGlow = second.withAlpha(0.14f);
         m_appliedAccent = first;
@@ -5760,11 +6230,13 @@ void WiiUMenuApp::applyAccentColor() {
 }
 
 void WiiUMenuApp::applyCursorHighlight() {
-    const bool gradient = std::clamp(m_config.highlightTint, 0, 10) == 10;
+    const bool gradient = std::clamp(m_config.highlightTint, 0,
+                                     switchu::ui::accent::gradientOption())
+                          == switchu::ui::accent::gradientOption();
     const nxui::Color first = switchu::ui::accent::colorFor(
-        std::clamp(m_config.highlightGradientA, 1, 9));
+        std::clamp(m_config.highlightGradientA, 1, switchu::ui::accent::count()));
     const nxui::Color second = switchu::ui::accent::colorFor(
-        std::clamp(m_config.highlightGradientB, 1, 9));
+        std::clamp(m_config.highlightGradientB, 1, switchu::ui::accent::count()));
     const float thickness = static_cast<float>(
         std::clamp(m_config.highlightThicknessPx, 1, 8));
     // Settings, Game Options, Theme Shop and the overlays share this style, so
@@ -5787,6 +6259,7 @@ void WiiUMenuApp::applyTheme() {
     m_background->setShapeColor(m_theme.shapeColor);
     m_background->setDrift(m_config.backgroundDrift, m_config.backgroundDriftSpeed);
     m_background->setShapesEnabled(m_config.backgroundShapes);
+    applyBackgroundGradient(m_background, m_config);
     // The wallpaper look is a user setting, not a theme property. Re-apply it
     // whenever the scene is recoloured or the background is rebuilt, otherwise
     // blur drops back to zero after a restart or a return from a game until the
@@ -6282,6 +6755,7 @@ void WiiUMenuApp::applyIconPresentation() {
         std::clamp(m_config.iconVignette, 0, 100)) / 100.f;
     const float highlight = static_cast<float>(
         std::clamp(m_config.iconHighlight, 0, 100)) / 100.f;
+    const bool fanHome = fanHomeActive();
     for (const auto& icon : m_grid->allIcons()) {
         if (!icon)
             continue;
@@ -6299,12 +6773,20 @@ void WiiUMenuApp::applyIconPresentation() {
         // layout rect and pushed carousel covers into the card. The row's own
         // carousel scale still carries the focus emphasis.
         icon->setFocusLiftEnabled(!flowHome && !(cardOnHome && lineHome));
-        const bool flowTile = flowHome
-            && icon->entryKind() == GridEntryKind::Application;
-        if (flowTile)
-            icon->setPosterFrame(true);
-        icon->setArtworkFullBleed(flowTile
-            && SteamGridDbManager::hasPoster(icon->titleId()));
+        const bool app = icon->entryKind() == GridEntryKind::Application;
+        const bool folder = icon->entryKind() == GridEntryKind::Folder;
+        const bool widget = icon->entryKind() == GridEntryKind::Widget;
+        const bool flowTile = flowHome && app;
+        if (fanHome && (app || folder || widget)) {
+            // Appearance refreshes rerun after style/slider edits; keep the fan
+            // on the same card shape instead of forcing it back to square.
+            applyFanPresentation(*icon);
+        } else {
+            if (flowTile)
+                icon->setPosterFrame(true);
+            icon->setArtworkFullBleed(flowTile
+                && SteamGridDbManager::hasPoster(icon->titleId()));
+        }
         icon->setCornerRadius(radius);
         icon->setVignette(vignette);
         icon->setHighlight(highlight);
@@ -6473,8 +6955,10 @@ void WiiUMenuApp::applySidebarPresentation() {
     m_sidebar.setStripPlate(m_config.shortcutStrip);
     m_sidebar.setStripGradient(
         m_config.shortcutGradient,
-        switchu::ui::accent::colorFor(std::clamp(m_config.shortcutGradientA, 1, 9)),
-        switchu::ui::accent::colorFor(std::clamp(m_config.shortcutGradientB, 1, 9)));
+        switchu::ui::accent::colorFor(
+            std::clamp(m_config.shortcutGradientA, 1, switchu::ui::accent::count())),
+        switchu::ui::accent::colorFor(
+            std::clamp(m_config.shortcutGradientB, 1, switchu::ui::accent::count())));
     m_sidebar.setStripFlushTop(m_config.shortcutFlushTop);
     m_sidebar.setChromeStyle(radius, border);
     m_sidebar.setButtonScale(m_config.sidebarScale);

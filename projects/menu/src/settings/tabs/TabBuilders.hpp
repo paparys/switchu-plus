@@ -132,4 +132,9 @@ public:
     static SettingsScreen::Tab build(SettingsScreen& screen);
 };
 
+class LaunchTab {
+public:
+    static SettingsScreen::Tab build(SettingsScreen& screen);
+};
+
 }

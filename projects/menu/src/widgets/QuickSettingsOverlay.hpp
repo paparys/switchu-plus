@@ -125,6 +125,11 @@ public:
     bool isFullyVisible() const { return m_active && !m_animating; }
     bool isPlaylistOpen() const { return m_playlistOpen; }
     bool isPlaylistReorderMode() const { return m_playlistReorderMode; }
+    // True while a finger is scrolling or reordering the open music playlist.
+    // HOME uses this to pause the animated speck field behind the panel.
+    bool isPlaylistScrollActive() const {
+        return m_playlistOpen && (m_playlistScrolling || m_playlistDragging);
+    }
     bool isCoverFullscreen() const { return m_coverFullscreen; }
     bool hasAlbumFolders() const { return m_music.hasAlbumFolders; }
 

@@ -758,6 +758,232 @@ void GlossyIcon::onContentUpdate(float dt) {
     }
 }
 
+void GlossyIcon::drawFanTiltedTile(nxui::Renderer& ren, const nxui::Rect& r) {
+    // Fan side card: rotate the card around its centre. Games paint their
+    // artwork across the rigid turn; folder, widget and still-loading faces
+    // use the renderer's scoped rotation so their normal content turns with
+    // the card. The focused card (tilt 0) keeps the normal rounded glass card.
+    const float cs = std::cos(m_fanTilt);
+    const float sn = std::sin(m_fanTilt);
+    const nxui::Vec2 centre{r.center().x, r.center().y};
+    const float hw = std::max(0.5f, r.width * 0.5f);
+    const float hh = std::max(0.5f, r.height * 0.5f);
+    const auto toScreen = [&](float x, float y) {
+        return nxui::Vec2{centre.x + x * cs - y * sn,
+                          centre.y + x * sn + y * cs};
+    };
+    nxui::Vec2 q[4] = {
+        toScreen(-hw, -hh),
+        toScreen( hw, -hh),
+        toScreen( hw,  hh),
+        toScreen(-hw,  hh),
+    };
+
+    float texW = 1.f;
+    float texH = 1.f;
+    nxui::Rect src{0.f, 0.f, 1.f, 1.f};
+    if (m_tex && m_tex->valid()) {
+        texW = std::max(1.f, static_cast<float>(m_tex->width()));
+        texH = std::max(1.f, static_cast<float>(m_tex->height()));
+        src = m_artworkFullBleed
+            ? centeredCoverSource(*m_tex, r)
+            : nxui::Rect{0.f, 0.f, texW, texH};
+    }
+
+    // A poster frame without poster art keeps its square icon. Contain it in
+    // the turned card instead of cover-cropping it, exactly like the normal
+    // card path: the body shows through as a letterbox.
+    float artHW = hw;
+    float artHH = hh;
+    if (!m_artworkFullBleed && texW > 0.f && texH > 0.f) {
+        const float texAspect = texW / texH;
+        // Keep the art rectangle inside the rounded silhouette as well as the
+        // straight edges: a square corner needs roughly 0.3 * radius of inset.
+        const float pad = std::max(std::min(hw, hh) * 0.08f,
+                                   cornerRadius() * 0.33f);
+        const float availW = std::max(1.f, hw - pad);
+        const float availH = std::max(1.f, hh - pad);
+        if (texAspect >= availW / availH) {
+            artHW = availW;
+            artHH = availW / texAspect;
+        } else {
+            artHH = availH;
+            artHW = availH * texAspect;
+        }
+    }
+
+    // Inverse-rotate a screen point back into the card's local rectangle to
+    // get the exact texture coordinate for the tilted face.
+    const auto finalUv = [&](const nxui::Vec2& p) {
+        const float dx = p.x - centre.x;
+        const float dy = p.y - centre.y;
+        const float lx = dx * cs + dy * sn;
+        const float ly = -dx * sn + dy * cs;
+        const float u = std::clamp(lx / (2.f * hw) + 0.5f, 0.f, 1.f);
+        const float v = std::clamp(ly / (2.f * hh) + 0.5f, 0.f, 1.f);
+        return nxui::Vec2{
+            src.x / texW + u * src.width / texW,
+            src.y / texH + v * src.height / texH,
+        };
+    };
+
+    const float radius = std::min(cornerRadius(), std::min(hw, hh) * 0.45f);
+    nxui::Vec2 pts[29];
+    nxui::Vec2 uvs[29];
+    pts[0] = centre;
+    uvs[0] = finalUv(centre);
+    int count = 1;
+    if (radius > 0.5f) {
+        constexpr int kArcSegments = 5;
+        for (int i = 0; i < 4; ++i) {
+            const nxui::Vec2 p = q[i];
+            const nxui::Vec2 prev = q[(i + 3) & 3];
+            const nxui::Vec2 next = q[(i + 1) & 3];
+            const nxui::Vec2 a = prev - p;
+            const nxui::Vec2 b = next - p;
+            const float la = std::sqrt(a.x * a.x + a.y * a.y);
+            const float lb = std::sqrt(b.x * b.x + b.y * b.y);
+            if (la < 0.01f || lb < 0.01f) {
+                pts[count] = p;
+                uvs[count] = finalUv(p);
+                ++count;
+                continue;
+            }
+            const float rr = std::min(radius, std::min(la, lb) * 0.45f);
+            const nxui::Vec2 a0{p.x + a.x / la * rr, p.y + a.y / la * rr};
+            const nxui::Vec2 b0{p.x + b.x / lb * rr, p.y + b.y / lb * rr};
+            for (int s = 0; s <= kArcSegments; ++s) {
+                const float t = static_cast<float>(s) /
+                                static_cast<float>(kArcSegments);
+                const float it = 1.f - t;
+                pts[count] = nxui::Vec2{
+                    it * it * a0.x + 2.f * it * t * p.x + t * t * b0.x,
+                    it * it * a0.y + 2.f * it * t * p.y + t * t * b0.y,
+                };
+                uvs[count] = finalUv(pts[count]);
+                ++count;
+            }
+        }
+    } else {
+        for (int i = 0; i < 4; ++i) {
+            pts[count] = q[i];
+            uvs[count] = finalUv(q[i]);
+            ++count;
+        }
+    }
+
+    // The shadow turns with the card so the fan reads as one lifted surface.
+    nxui::Vec2 shadow[29];
+    for (int i = 0; i < count; ++i) {
+        shadow[i] = nxui::Vec2{pts[i].x + 1.5f, pts[i].y + 6.f};
+    }
+    ren.drawPolygon(shadow, count,
+                    nxui::Color(0.02f, 0.04f, 0.06f,
+                                0.16f * m_opacity));
+
+    nxui::Color body = baseColor();
+    body.a = std::max(0.42f, body.a) * m_opacity;
+    ren.drawPolygon(pts, count, body);
+
+    const bool missingGameArt = m_entryKind == GridEntryKind::Application
+        && (!m_tex || !m_tex->valid());
+    if (m_entryKind == GridEntryKind::Folder
+        || m_entryKind == GridEntryKind::Widget || missingGameArt) {
+        // Folder, widget and loading faces are procedural, not a single cover.
+        // Draw them through the renderer's scoped rotation so their chrome,
+        // peeks, text and loading spinner turn with the same rigid angle as a
+        // game cover, instead of sitting upright inside the card.
+        const nxui::Rect savedContentRect = m_rect;
+        m_rect = r;
+        ren.pushRotation(m_fanTilt, centre);
+        onContentRender(ren);
+        ren.popRotation();
+        m_rect = savedContentRect;
+
+        const nxui::Color border(1.f, 1.f, 1.f, 0.10f * m_opacity);
+        for (int i = 1; i < count; ++i) {
+            const int next = (i + 1 < count) ? i + 1 : 1;
+            ren.drawLine(pts[i], pts[next], border, 1.f);
+        }
+        return;
+    }
+
+    if (m_tex && m_tex->valid() && !m_artworkFullBleed) {
+        // Contained art is a single turned rectangle inside the card. The
+        // square icon (or a differently shaped grid cover) stays uncropped;
+        // the rounded body behind it supplies the card silhouette.
+        const nxui::Vec2 a = toScreen(-artHW, -artHH);
+        const nxui::Vec2 b = toScreen( artHW, -artHH);
+        const nxui::Vec2 c = toScreen( artHW,  artHH);
+        const nxui::Vec2 d = toScreen(-artHW,  artHH);
+        const nxui::Vec2 meshPts[6] = {a, b, c, a, c, d};
+        const nxui::Vec2 meshUvs[6] = {
+            {0.f, 0.f}, {1.f, 0.f}, {1.f, 1.f},
+            {0.f, 0.f}, {1.f, 1.f}, {0.f, 1.f}};
+        ren.drawTextureTriangles(m_tex, meshPts, meshUvs, 6,
+                                 nxui::Color::white().withAlpha(m_opacity));
+    } else if (m_tex && m_tex->valid()) {
+        constexpr int kRings = 10;
+        constexpr int kMaxBoundary = 28;
+        nxui::Vec2 ringPts[kRings][kMaxBoundary];
+        nxui::Vec2 ringUvs[kRings][kMaxBoundary];
+        const int boundary = std::min(count - 1, kMaxBoundary);
+        for (int i = 0; i < boundary; ++i) {
+            ringPts[0][i] = pts[i + 1];
+            ringUvs[0][i] = uvs[i + 1];
+        }
+        for (int ring = 1; ring < kRings; ++ring) {
+            const float scale = 1.f - static_cast<float>(ring) /
+                                      static_cast<float>(kRings);
+            for (int i = 0; i < boundary; ++i) {
+                const nxui::Vec2& b = pts[i + 1];
+                const nxui::Vec2 p{
+                    centre.x + (b.x - centre.x) * scale,
+                    centre.y + (b.y - centre.y) * scale};
+                ringPts[ring][i] = p;
+                ringUvs[ring][i] = finalUv(p);
+            }
+        }
+
+        nxui::Vec2 meshPts[1600];
+        nxui::Vec2 meshUvs[1600];
+        int meshCount = 0;
+        const auto tri = [&](const nxui::Vec2& a, const nxui::Vec2& ua,
+                             const nxui::Vec2& b, const nxui::Vec2& ub,
+                             const nxui::Vec2& c, const nxui::Vec2& uc) {
+            if (meshCount + 3 > 1600) return;
+            meshPts[meshCount] = a; meshUvs[meshCount] = ua; ++meshCount;
+            meshPts[meshCount] = b; meshUvs[meshCount] = ub; ++meshCount;
+            meshPts[meshCount] = c; meshUvs[meshCount] = uc; ++meshCount;
+        };
+        for (int i = 0; i < boundary; ++i) {
+            const int j = (i + 1) % boundary;
+            tri(centre, uvs[0],
+                ringPts[kRings - 1][i], ringUvs[kRings - 1][i],
+                ringPts[kRings - 1][j], ringUvs[kRings - 1][j]);
+        }
+        for (int ring = kRings - 1; ring >= 1; --ring) {
+            for (int i = 0; i < boundary; ++i) {
+                const int j = (i + 1) % boundary;
+                tri(ringPts[ring][i], ringUvs[ring][i],
+                    ringPts[ring][j], ringUvs[ring][j],
+                    ringPts[ring - 1][j], ringUvs[ring - 1][j]);
+                tri(ringPts[ring][i], ringUvs[ring][i],
+                    ringPts[ring - 1][j], ringUvs[ring - 1][j],
+                    ringPts[ring - 1][i], ringUvs[ring - 1][i]);
+            }
+        }
+        ren.drawTextureTriangles(m_tex, meshPts, meshUvs, meshCount,
+                                 nxui::Color::white().withAlpha(m_opacity));
+    }
+
+    const nxui::Color border(1.f, 1.f, 1.f, 0.10f * m_opacity);
+    for (int i = 1; i < count; ++i) {
+        const int next = (i + 1 < count) ? i + 1 : 1;
+        ren.drawLine(pts[i], pts[next], border, 1.f);
+    }
+}
+
 void GlossyIcon::drawFlowTurnedTile(nxui::Renderer& ren, const nxui::Rect& r) {
     // A turned cover is a trapezoid: the edge facing away from the focus is
     // shorter, the edge facing the focus keeps its full height. Shrinking
@@ -1026,6 +1252,19 @@ void GlossyIcon::onRender(nxui::Renderer& ren) {
     // passes are most of the per-tile geometry, and at this size the
     // difference is a pixel of edge shading that the fade already hides.
     m_lowDetail = m_scrollLowDetail || (m_opacity < 0.35f) || (drawRect.width < 132.f);
+
+    // Fan side card: rotate the whole card. Games paint their artwork across
+    // the turned face; folder and widget faces are transformed by the
+    // renderer's scoped rotation so their chrome, text and art turn with the
+    // same angle. Empty/continuation cells have no face to turn.
+    if (std::abs(m_fanTilt) > 0.001f
+        && m_entryKind != GridEntryKind::Empty
+        && m_entryKind != GridEntryKind::WidgetContinuation) {
+        drawFanTiltedTile(ren, drawRect);
+        m_rect = savedRect;
+        m_opacity = savedOp;
+        return;
+    }
 
     // Flow side cover: replace the rounded plate and contained artwork with a
     // single turned trapezoid. The focused tile has no turn and keeps the

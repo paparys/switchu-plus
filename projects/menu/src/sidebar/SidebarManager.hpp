@@ -25,6 +25,8 @@ public:
         std::function<void()> onSettings;
         std::function<void()> onAllApps;
         std::function<void()> onMiiverse;
+        std::function<void()> onYouTubeMusic;
+        std::function<void()> onDiscord;
     };
 
     void build(nxui::GpuDevice& gpu, nxui::Renderer& ren,

@@ -17,7 +17,21 @@
 #include <cstddef>
 #include <stdexcept>
 
+#ifdef __SWITCH__
+#include <switch.h>
+#endif
+
 namespace nxui {
+
+// Keep network/Discord workers off the render core. On a console applet only
+// cores 1..2 are available; on an application profile cores 1..3 are. Try the
+// wider mask first and fall back instead of failing the worker.
+inline void moveToWorkerCores() {
+#ifdef __SWITCH__
+    if (R_FAILED(svcSetThreadCoreMask(CUR_THREAD_HANDLE, 1, 0xE)))
+        (void)svcSetThreadCoreMask(CUR_THREAD_HANDLE, 1, 0x6);
+#endif
+}
 
 class ThreadPool {
 public:

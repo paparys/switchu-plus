@@ -323,6 +323,9 @@ uint64_t FocusManager::dispatchActions(const Input& input, uint64_t excludeMask)
                 consumed |= btn;
             }
         }
+        // A full-screen screen owns the controller while focused. Its input
+        // must not also trigger the HOME menu actions on an ancestor.
+        if (w->blocksActionBubbling()) break;
     }
     for (auto& action : pending)
         if (action.callback) action.callback();

@@ -8,7 +8,7 @@
 namespace perf {
 namespace {
 
-constexpr int kMaxPasses = 6;
+constexpr int kMaxPasses = 16;
 constexpr int kSummaryFrames = 900;
 
 struct PassSlot {
@@ -71,7 +71,7 @@ void tick(float frameSeconds) {
     if (g_frames < kSummaryFrames)
         return;
 
-    char line[320];
+    char line[640];
     int used = std::snprintf(line, sizeof(line),
                              "[perf] frame avg=%.2fms max=%.2fms spikes=%d",
                              g_frameTotalMs / g_frames, g_frameMaxMs, g_frameSpikes);

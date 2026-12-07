@@ -14,7 +14,7 @@
 
 namespace {
 
-constexpr int kSidebarIconCount = 7;
+constexpr int kSidebarIconCount = 9;
 constexpr float kSidebarButtonSize = 70.f;
 constexpr float kSidebarColumnGap = 16.f;
 constexpr float kSidebarButtonPadding = 6.f;
@@ -79,9 +79,9 @@ void SidebarManager::build(nxui::GpuDevice& gpu, nxui::Renderer& ren,
     const float gap = kSidebarColumnGap * m_buttonScale;
     const float leftX = kSidebarMarginX;
     const float rightX = m_canvasW - kSidebarMarginX - btnSize;
-    // Both stacks use the same three-applet rhythm, centred vertically.
-    const float leftTotalH = 4.f * btnSize + 3.f * gap;
-    const float rightTotalH = 3.f * btnSize + 2.f * gap;
+    // Both stacks use the same applet rhythm, centred vertically.
+    const float leftTotalH = 5.f * btnSize + 4.f * gap;
+    const float rightTotalH = 4.f * btnSize + 3.f * gap;
     const float leftStartY = m_canvasH * 0.5f - leftTotalH * 0.5f;
     const float rightStartY = m_canvasH * 0.5f - rightTotalH * 0.5f;
 
@@ -160,6 +160,11 @@ void SidebarManager::build(nxui::GpuDevice& gpu, nxui::Renderer& ren,
         m_settingsButton = settings.get();
         settings->setRect({leftX, leftStartY + 3.f * (btnSize + gap), btnSize, btnSize});
         m_leftButtons.push_back(std::move(settings));
+
+        auto youtube = makeBtn(&m_icons[7], "sidebar.youtube_music", "YouTube Music",
+                               actions.onYouTubeMusic);
+        youtube->setRect({leftX, leftStartY + 4.f * (btnSize + gap), btnSize, btnSize});
+        m_leftButtons.push_back(std::move(youtube));
     }
 
     {
@@ -167,15 +172,19 @@ void SidebarManager::build(nxui::GpuDevice& gpu, nxui::Renderer& ren,
         ctrl->setRect({rightX, rightStartY + 0.f * (btnSize + gap), btnSize, btnSize});
         m_rightButtons.push_back(std::move(ctrl));
 
-        // Theme Shop middle / Power (Sleep) bottom — matches left stack rhythm
-        // (utility → destination → system action).
+        // Theme Shop middle / Discord / Power (Sleep) bottom — matches left
+        // stack rhythm (utility → destination → system action).
         auto themeShop = makeBtn(&m_icons[4], "sidebar.theme_shop", "Theme Shop", actions.onMiiverse);
         m_themeShopButton = themeShop.get();
         themeShop->setRect({rightX, rightStartY + 1.f * (btnSize + gap), btnSize, btnSize});
         m_rightButtons.push_back(std::move(themeShop));
 
+        auto discord = makeBtn(&m_icons[8], "sidebar.discord", "Discord", actions.onDiscord);
+        discord->setRect({rightX, rightStartY + 2.f * (btnSize + gap), btnSize, btnSize});
+        m_rightButtons.push_back(std::move(discord));
+
         auto sleep = makeBtn(&m_icons[3], "sidebar.sleep", "Sleep", actions.onSleep);
-        sleep->setRect({rightX, rightStartY + 2.f * (btnSize + gap), btnSize, btnSize});
+        sleep->setRect({rightX, rightStartY + 3.f * (btnSize + gap), btnSize, btnSize});
         m_rightButtons.push_back(std::move(sleep));
     }
 
@@ -936,7 +945,7 @@ void SidebarManager::loadAssets(nxui::GpuDevice& gpu, nxui::Renderer& ren,
 
     static const char* iconFiles[] = {
         "album.png", "mii_editor.png", "controller.png", "power.png", "themes.png", "settings.png",
-        "all_apps.png",
+        "all_apps.png", "music.png", "discord.png",
     };
     // Resize in place, never clear: these are handed to the buttons as raw
     // pointers, and reallocating them here is what left the glyphs attached to
@@ -967,15 +976,17 @@ void SidebarManager::loadAssets(nxui::GpuDevice& gpu, nxui::Renderer& ren,
     // entry's frame storage; clearing the entries first freed the texture and
     // left the pointer naming whatever the allocator reused next. That is how a
     // shortcut ended up wearing another shortcut's icon after a restart.
-    if (m_leftButtons.size() == 4 && m_rightButtons.size() == 3) {
+    if (m_leftButtons.size() >= 5 && m_rightButtons.size() >= 4) {
         AppletButton* byGlyph[kSidebarIconCount] = {
             m_leftButtons[0].get(),   // album
             m_leftButtons[1].get(),   // mii editor
             m_rightButtons[0].get(),  // controllers
-            m_rightButtons[2].get(),  // power -> Sleep
+            m_rightButtons[3].get(),  // power -> Sleep
             m_rightButtons[1].get(),  // themes -> Theme Shop
             m_leftButtons[3].get(),   // settings
             m_leftButtons[2].get(),   // all apps
+            m_leftButtons[4].get(),   // YouTube Music
+            m_rightButtons[2].get(),  // Discord
         };
         for (int i = 0; i < kSidebarIconCount; ++i) {
             if (!byGlyph[i])
@@ -997,7 +1008,7 @@ void SidebarManager::loadAssets(nxui::GpuDevice& gpu, nxui::Renderer& ren,
         if (def.iconIdx == 0) btn = m_leftButtons[0].get();
         else if (def.iconIdx == 1) btn = m_leftButtons[1].get();
         else if (def.iconIdx == 2) btn = m_rightButtons[0].get();
-        else if (def.iconIdx == 3) btn = m_rightButtons[2].get(); // power → Sleep
+        else if (def.iconIdx == 3) btn = m_rightButtons[3].get(); // power → Sleep
         else if (def.iconIdx == 4) btn = m_rightButtons[1].get(); // themes → Theme Shop
         else if (def.iconIdx == 5) btn = m_leftButtons[3].get();
         if (!btn)
@@ -1027,20 +1038,46 @@ void SidebarManager::loadAssets(nxui::GpuDevice& gpu, nxui::Renderer& ren,
         btn->setIcon(idleTex ? idleTex : staticTex);
     }
 
+    // Static glyphs without a WebP idle animation (All Apps, YouTube Music and
+    // Discord) still need the adaptive/contrast metadata the animation path
+    // applies, or they draw as colour artwork instead of themed line icons.
+    if (m_leftButtons.size() >= 5 && m_rightButtons.size() >= 4) {
+        const struct { int iconIdx; AppletButton* btn; } staticGlyphs[] = {
+            { 6, m_leftButtons[2].get() },
+            { 7, m_leftButtons[4].get() },
+            { 8, m_rightButtons[2].get() },
+        };
+        for (const auto& glyph : staticGlyphs) {
+            if (!glyph.btn) continue;
+            const std::size_t idx = static_cast<std::size_t>(glyph.iconIdx);
+            glyph.btn->setIcon(&m_icons[idx]);
+            glyph.btn->setIconAdaptive(iconAdaptive[idx]);
+            glyph.btn->setIconMeanLuma(m_iconMeanLumas[idx]);
+            glyph.btn->setIconContrastMask(
+                (!iconAdaptive[idx] && m_iconContrastMasks[idx].valid())
+                    ? &m_iconContrastMasks[idx] : nullptr);
+            glyph.btn->setColourContrastAdapt(m_colourContrastAdapt);
+            glyph.btn->setIconCustomTintEnabled(m_hslAdjust.enabled);
+            glyph.btn->setIconUsesColorArtwork(false);
+        }
+    }
+
     // Boot trace: one line per shortcut naming the glyph it resolved, the
     // button it was bound to and the texture object behind it. If the icons
     // ever cross over, the log shows whether the file resolution or the
     // pointer binding is the one at fault.
-    if (m_leftButtons.size() == 4 && m_rightButtons.size() == 3) {
+    if (m_leftButtons.size() >= 5 && m_rightButtons.size() >= 4) {
         static const char* kTraceFiles[kSidebarIconCount] = {
             "album.png", "mii_editor.png", "controller.png",
             "power.png", "themes.png", "settings.png", "all_apps.png",
+            "music.png", "discord.png",
         };
         AppletButton* kTraceBtn[kSidebarIconCount] = {
             m_leftButtons[0].get(), m_leftButtons[1].get(),
-            m_rightButtons[0].get(), m_rightButtons[2].get(),
+            m_rightButtons[0].get(), m_rightButtons[3].get(),
             m_rightButtons[1].get(), m_leftButtons[3].get(),
-            m_leftButtons[2].get(),
+            m_leftButtons[2].get(), m_leftButtons[4].get(),
+            m_rightButtons[2].get(),
         };
         for (int i = 0; i < kSidebarIconCount; ++i) {
             AppletButton* btn = kTraceBtn[i];

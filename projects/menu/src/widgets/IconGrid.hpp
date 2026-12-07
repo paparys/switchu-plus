@@ -40,6 +40,12 @@ public:
     // Flow preset: tighter carousel pitch and a deeper neighbour falloff.
     // Geometry stays the single-row engine; only presentation is tuned.
     void setFlowPreset(bool flow);
+    // Fan preset: five-card center-stage row. The focused tile stays upright
+    // and centred, while the two neighbours on each side step down, shrink and
+    // tilt outwards. Honours the single-row poster toggle (2:3 cards) and falls
+    // back to square cards when posters are off.
+    void setFanPreset(bool fan);
+    bool isFanPreset() const { return m_fanPreset; }
     // List preset: 1x1 cells fill their slot instead of aspect-fitting, so a
     // one-column grid reads as full-width rows.
     void setRowLayout(bool row);
@@ -268,6 +274,15 @@ private:
     // turns away from it.
     float lineSquashAt(float absDist) const;
     float lineScaleAt(float absDist, bool poster) const;
+    // Fan geometry: scale and rectangular placement for the centered halo.
+    float fanScaleAt(float absDist, bool poster) const;
+    nxui::Rect fanIconRect(int index, float* outScale, float* outOpacity,
+                           float* outDistance) const;
+    // One owner for which cells turn in Fan and by how much. The settled row
+    // and the Grid→Fan morph both use these so folders/widgets cannot fall out
+    // of sync with games during the transition.
+    bool fanTiltable(const GlossyIcon& icon) const;
+    float fanTiltForIndex(int index, float morph) const;
     bool linePosterAt(int index) const;
     // Index distance past the focus where the row alpha reaches zero.
     float lineFadeSpan() const;
@@ -399,6 +414,7 @@ private:
     nxui::Widget* m_lineDownTarget = nullptr;
     bool m_linePosterAspect = false;
     bool m_flowPreset = false;
+    bool m_fanPreset = false;
     float m_flowCardBottom = 0.f;
     bool m_rowLayout = false;
     bool m_lineVerticallyCentered = false;

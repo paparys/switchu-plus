@@ -23,7 +23,7 @@ namespace switchu::manager {
 namespace {
 
 constexpr const char* kLatestReleaseUrl =
-    "https://api.github.com/repos/PoloNX/SwitchU/releases/latest";
+    "https://api.github.com/repos/paparys/switchu-plus/releases/latest";
 constexpr const char* kWorkRoot = "sdmc:/config/SwitchU/update";
 constexpr const char* kArchivePath = "sdmc:/config/SwitchU/update/SwitchU-update.zip";
 constexpr const char* kArchivePartPath = "sdmc:/config/SwitchU/update/SwitchU-update.zip.part";
@@ -321,7 +321,13 @@ std::string safeRelativePath(std::string raw) {
     const bool daemon = raw.rfind("atmosphere/contents/0100000000001000/", 0) == 0;
     const bool menu = raw.rfind("switch/SwitchU/", 0) == 0;
     const bool manager = raw.rfind("switch/SwitchU-Manager/", 0) == 0;
-    return daemon || menu || manager ? raw : std::string();
+    // The plus.3 YouTube Music client needs the bundled Switube sysmodule and
+    // app, which live outside the three core SwitchU paths above. Include them
+    // so a Manager update also installs the service it depends on.
+    const bool switube = raw.rfind("atmosphere/contents/4200000000535755/", 0) == 0
+        || raw.rfind("switch/Switube/", 0) == 0
+        || raw == "switch/.overlays/Switube.ovl";
+    return daemon || menu || manager || switube ? raw : std::string();
 }
 
 std::vector<std::string> extractArchive(std::atomic<float>& progress,

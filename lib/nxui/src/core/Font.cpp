@@ -181,6 +181,16 @@ bool Font::primaryCovers(const std::string& text) const {
     return true;
 }
 
+bool Font::hasGlyph(std::uint32_t cp) const {
+    if (m_font && TTF_GlyphIsProvided32(m_font, cp))
+        return true;
+    for (TTF_Font* face : m_fallbacks) {
+        if (face && TTF_GlyphIsProvided32(face, cp))
+            return true;
+    }
+    return false;
+}
+
 SDL_Surface* Font::renderTextSurface(const std::string& text) const {
     if (!m_font || text.empty())
         return nullptr;

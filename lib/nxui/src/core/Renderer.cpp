@@ -12,6 +12,43 @@ namespace nxui {
 namespace {
 // Clip rects live in the fixed 1280x720 UI space. Convert them to framebuffer
 // pixels with the same scale the viewport applies.
+// Boundary points for a rounded rectangle, clockwise from the top-left arc.
+// Used while a scoped rotation is active: the fragment rounded-box mask cannot
+// represent a rotated shape, so these become ordinary transformed polygons.
+int roundedRectPoints(const Rect& r, float radius, Vec2* points) {
+    if (r.width <= 0.f || r.height <= 0.f)
+        return 0;
+    const float rad = std::min(radius, std::min(r.width, r.height) * 0.5f);
+    if (rad <= 0.5f) {
+        points[0] = {r.x, r.y};
+        points[1] = {r.right(), r.y};
+        points[2] = {r.right(), r.bottom()};
+        points[3] = {r.x, r.bottom()};
+        return 4;
+    }
+    struct Corner { Vec2 centre; float start; };
+    const Corner corners[4] = {
+        {{r.x + rad, r.y + rad}, 3.14159265359f},          // left → top
+        {{r.right() - rad, r.y + rad}, 4.71238898038f},    // top → right
+        {{r.right() - rad, r.bottom() - rad}, 0.f},        // right → bottom
+        {{r.x + rad, r.bottom() - rad}, 1.57079632679f},   // bottom → left
+    };
+    constexpr int kArcSegments = 5;
+    constexpr float kHalfPi = 1.57079632679f;
+    int count = 0;
+    for (const Corner& corner : corners) {
+        for (int i = 0; i <= kArcSegments; ++i) {
+            const float angle = corner.start
+                + kHalfPi * static_cast<float>(i) / kArcSegments;
+            points[count++] = {
+                corner.centre.x + std::cos(angle) * rad,
+                corner.centre.y + std::sin(angle) * rad,
+            };
+        }
+    }
+    return count;
+}
+
 DkScissor uiScissor(const Rect& r, int fbWidth, int fbHeight) {
     const float scaleX = static_cast<float>(fbWidth) / GpuDevice::FB_WIDTH;
     const float scaleY = static_cast<float>(fbHeight) / GpuDevice::FB_HEIGHT;
@@ -79,6 +116,11 @@ Renderer::Renderer(GpuDevice& gpu) : m_gpu(gpu) {
 }
 Renderer::~Renderer() {}
 bool Renderer::initialize() {
+    // Re-registering the offscreen descriptors can follow a device/target
+    // rebuild. Reject any pattern target cached by a previous session and
+    // force atlas owners to rebuild their descriptor-backed textures.
+    ++m_patternEpoch;
+    ++m_resourceEpoch;
     std::printf("[Renderer] Loading shaders...\n");
     if (!loadShaders()) {
         std::printf("[Renderer] Shader initialization FAILED\n");
@@ -251,6 +293,7 @@ void Renderer::updateTexture(int slot, const dk::ImageView& view) {
 }
 
 void Renderer::resetTextureSlots() {
+    ++m_resourceEpoch;
     int firstFree = 1;
     if (m_gpu.offscreenReady())
         firstFree = 1 + GpuDevice::NUM_OFFSCREEN;
@@ -321,6 +364,16 @@ void Renderer::pushFsUniforms(const FsUniforms& fs) {
     m_basicFsUboValid = false;
 }
 
+void Renderer::bindBlendFactors(DkBlendFactor srcColor, DkBlendFactor dstColor,
+                                DkBlendFactor srcAlpha, DkBlendFactor dstAlpha) {
+    auto cmd = m_gpu.cmdBuf();
+    cmd.bindColorState(dk::ColorState{}.setBlendEnable(0, true));
+    dk::BlendState blend;
+    blend.setFactors(srcColor, dstColor, srcAlpha, dstAlpha);
+    DkBlendState raw = blend;
+    cmd.bindBlendStates(0, raw);
+}
+
 void Renderer::beginFrame() {
     ++m_frameSerial;
     m_sharedBackdropValid = false;
@@ -370,12 +423,8 @@ void Renderer::beginFrame() {
     int idx = (int)ShaderProgram::Basic;
     cmd.bindShaders(DkStageFlag_GraphicsMask, {&m_vertShaders[idx], &m_fragShaders[idx]});
 
-    cmd.bindColorState(dk::ColorState{}.setBlendEnable(0, true));
-    dk::BlendState blendState;
-    blendState.setFactors(DkBlendFactor_SrcAlpha, DkBlendFactor_InvSrcAlpha,
-                          DkBlendFactor_One, DkBlendFactor_InvSrcAlpha);
-    DkBlendState rawBlendState = blendState;
-    cmd.bindBlendStates(0, rawBlendState);
+    bindBlendFactors(DkBlendFactor_SrcAlpha, DkBlendFactor_InvSrcAlpha,
+                     DkBlendFactor_One, DkBlendFactor_InvSrcAlpha);
 
     cmd.bindDepthStencilState(dk::DepthStencilState{}.setDepthTestEnable(false));
     cmd.bindRasterizerState(dk::RasterizerState{}.setCullMode(DkFace_None));
@@ -452,6 +501,9 @@ void Renderer::setLayoutOrientation(DisplayOrientation orientation,
         return;
     flush();
     m_layoutOrientation = orientation;
+    // The pattern is baked framebuffer-shaped under the old projection. Any
+    // cached copy is not valid after an orientation change.
+    ++m_patternEpoch;
     const bool portrait = orientation == DisplayOrientation::Rot90
         || orientation == DisplayOrientation::Rot270;
     m_layoutW = portrait ? (logicalW > 0.f ? logicalW : (float)m_gpu.height()) : 0.f;
@@ -552,6 +604,67 @@ void Renderer::bindRenderTarget(int offscreenIdx) {
     cmd.bindUniformBuffer(DkStage_Vertex, 0, m_gpu.vsUboGpuAddr(slot), GpuDevice::VS_UBO_SIZE);
 }
 
+int Renderer::beginPatternTarget(float renderScale) {
+    if (!m_gpu.offscreenReady()) return -1;
+    flush();
+    // Any new pass can overwrite a target another background cached from an
+    // earlier frame. Bump the tag before the clear so that cache is rejected.
+    ++m_patternEpoch;
+    const int target = patternTargetBase()
+        + static_cast<int>(m_frameSerial
+            % static_cast<std::uint64_t>(patternTargetCount()));
+    m_patternTargetActive = true;
+
+    constexpr uint32_t offW = GpuDevice::OFFSCREEN_WIDTH;
+    constexpr uint32_t offH = GpuDevice::OFFSCREEN_HEIGHT;
+    const float scale = std::clamp(renderScale, 0.25f, 1.f);
+    const uint32_t renderW = std::max(1u, static_cast<uint32_t>(offW * scale));
+    const uint32_t renderH = std::max(1u, static_cast<uint32_t>(offH * scale));
+    // Half a texel inside the cleared viewport avoids blending the final
+    // pattern texel with the transparent area of the larger target.
+    m_patternContentUvExtent = std::min(
+        1.f, static_cast<float>(renderW) / static_cast<float>(offW)
+                 - 0.5f / static_cast<float>(offW));
+
+    auto cmd = m_gpu.cmdBuf();
+    // This target was last sampled three frames ago (it cycles with the
+    // swapchain); retire any remaining read before clearing it.
+    cmd.barrier(DkBarrier_Full, DkInvalidateFlags_Image);
+    dk::ImageView targetView{m_gpu.offscreenImage(target)};
+    cmd.bindRenderTargets(&targetView);
+    // Render into a smaller viewport inside the existing target. The shader is
+    // soft and authored in UV space, so the caller can composite only the used
+    // sub-rect and trade linear resolution for a much cheaper fragment pass.
+    cmd.setViewports(0, DkViewport{0.f, 0.f, (float)renderW, (float)renderH, 0.f, 1.f});
+    cmd.setScissors(0, DkScissor{0, 0, renderW, renderH});
+    cmd.clearColor(0, DkColorMask_RGBA, 0.f, 0.f, 0.f, 0.f);
+
+    // The pattern shader composites its own layers, so this one layer can be
+    // written straight: colour is stored unpremultiplied and alpha separately.
+    // The composite pass then samples it with normal SrcAlpha blending.
+    bindBlendFactors(DkBlendFactor_One, DkBlendFactor_InvSrcAlpha,
+                     DkBlendFactor_One, DkBlendFactor_InvSrcAlpha);
+
+    // Keep the frame's logical projection; only the viewport changes. This maps
+    // the same 1280x720 (or portrait 720x1280) canvas into the half-res target.
+    updateProjection();
+    return target;
+}
+
+void Renderer::endPatternTarget() {
+    if (!m_patternTargetActive) return;
+    flush();
+    auto cmd = m_gpu.cmdBuf();
+    // The composite samples this target next; publish the colour writes first.
+    cmd.barrier(DkBarrier_Full, DkInvalidateFlags_Image);
+
+    bindBlendFactors(DkBlendFactor_SrcAlpha, DkBlendFactor_InvSrcAlpha,
+                     DkBlendFactor_One, DkBlendFactor_InvSrcAlpha);
+
+    m_patternTargetActive = false;
+    restoreRenderTarget();
+}
+
 void Renderer::restoreRenderTarget() {
     flush();
     auto cmd = m_gpu.cmdBuf();
@@ -576,6 +689,7 @@ void Renderer::restoreRenderTarget() {
 }
 
 void Renderer::captureToOffscreen(bool reuseIfValid) {
+    if (!m_gpu.offscreenReady()) return;
     if (reuseIfValid && m_reusableOffscreenCaptureValid) {
         return;
     }
@@ -756,6 +870,8 @@ void Renderer::copyOffscreen(int srcTarget, int dstTarget) {
 }
 
 void Renderer::drawOffscreen(int target, const Rect& dest, const Color& tint) {
+    if (!m_gpu.offscreenReady()) return;
+    if (target < 0 || target >= GpuDevice::NUM_OFFSCREEN) return;
     useShader(ShaderProgram::Backdrop);
     bindTexture(m_offDescSlot[target]);
     addQuad(dest.x, dest.y, dest.right(), dest.bottom(), 0, 0, 1, 1, tint);
@@ -764,6 +880,15 @@ void Renderer::drawOffscreen(int target, const Rect& dest, const Color& tint) {
 }
 
 void Renderer::drawOffscreenFramebufferCover(int target, const Color& tint, float scale) {
+    drawOffscreenFramebufferCoverUv(target, tint, scale, 1.f);
+}
+
+void Renderer::drawPatternTargetCover(int target, const Color& tint) {
+    drawOffscreenFramebufferCoverUv(target, tint, 1.f, m_patternContentUvExtent);
+}
+
+void Renderer::drawOffscreenFramebufferCoverUv(int target, const Color& tint, float scale, float uvExtent) {
+    if (!m_gpu.offscreenReady()) return;
     if (target < 0 || target >= GpuDevice::NUM_OFFSCREEN) return;
     useShader(ShaderProgram::Backdrop);
     bindTexture(m_offDescSlot[target]);
@@ -782,7 +907,8 @@ void Renderer::drawOffscreenFramebufferCover(int target, const Color& tint, floa
     const Vec2 fbCorners[4] = {
         {0.f, 0.f}, {fbW, 0.f}, {fbW, fbH}, {0.f, fbH},
     };
-    const float uvs[4][2] = {{0.f, 0.f}, {1.f, 0.f}, {1.f, 1.f}, {0.f, 1.f}};
+    const float uvEnd = std::clamp(uvExtent, 0.01f, 1.f);
+    const float uvs[4][2] = {{0.f, 0.f}, {uvEnd, 0.f}, {uvEnd, uvEnd}, {0.f, uvEnd}};
     Vec2 logical[4];
     Vec2 center{0.f, 0.f};
     for (int i = 0; i < 4; ++i) {
@@ -807,6 +933,7 @@ void Renderer::drawOffscreenFramebufferCover(int target, const Color& tint, floa
 }
 
 void Renderer::drawOffscreenRounded(int target, const Rect& dest, float radius, const Color& tint) {
+    if (!m_gpu.offscreenReady()) return;
     if (target < 0 || target >= GpuDevice::NUM_OFFSCREEN) return;
     useShader(ShaderProgram::Backdrop);
     bindTexture(m_offDescSlot[target]);
@@ -919,12 +1046,23 @@ void Renderer::addVertex(float x, float y, float u, float v, const Color& c) {
         std::printf("[Renderer] WARN: vertex buffer full (%u)\n", m_vtxCount);
         return;
     }
+    if (m_rotationDepth > 0) {
+        const Rotation2D& t = m_rotationStack[m_rotationDepth - 1];
+        const float dx = x - t.centre.x;
+        const float dy = y - t.centre.y;
+        x = t.centre.x + dx * t.cos - dy * t.sin;
+        y = t.centre.y + dx * t.sin + dy * t.cos;
+    }
     auto& vtx  = m_vtxBase[m_vtxCount++];
     vtx.x = x; vtx.y = y;
     vtx.u = u; vtx.v = v;
     vtx.sx = x - m_shapeCentre.x; vtx.sy = y - m_shapeCentre.y;
     vtx.hx = m_shapeHalf.x; vtx.hy = m_shapeHalf.y;
-    vtx.rad = m_shapeRadius; vtx.thick = m_shapeThickness;
+    // Rounded-box masks are axis-aligned in screen space. Procedural content
+    // under a rotation uses polygon/texture-polygon fallbacks instead, so any
+    // shape mask that slips through must not clip a rotated face incorrectly.
+    vtx.rad = m_rotationDepth > 0 ? 0.f : m_shapeRadius;
+    vtx.thick = m_shapeThickness;
     vtx.r = c.r; vtx.g = c.g; vtx.b = c.b; vtx.a = c.a;
 }
 
@@ -999,6 +1137,13 @@ void Renderer::drawGradientRectH(const Rect& r, const Color& left, const Color& 
 
 void Renderer::drawRoundedRect(const Rect& r, const Color& c, float radius) {
     if (radius <= 0.f) { drawRect(r, c); return; }
+    if (rotationActive()) {
+        Vec2 points[28];
+        const int count = roundedRectPoints(r, radius, points);
+        if (count >= 3)
+            drawPolygon(points, count, c);
+        return;
+    }
     bindTexture(-1);
     drawRoundedMasked(r, std::min(radius, std::min(r.width, r.height) * 0.5f),
                       c, Rect{0.f, 0.f, 1.f, 1.f});
@@ -1007,6 +1152,13 @@ void Renderer::drawRoundedRect(const Rect& r, const Color& c, float radius) {
 void Renderer::drawRoundedRectOutline(const Rect& r, const Color& c, float radius, float t) {
     if (radius <= 0.f) { drawRectOutline(r, c, t); return; }
     if (t <= 0.f || r.width <= 0.f || r.height <= 0.f) return;
+    if (rotationActive()) {
+        Vec2 points[28];
+        const int count = roundedRectPoints(r, radius, points);
+        for (int i = 0; i < count; ++i)
+            drawLine(points[i], points[(i + 1) % count], c, t);
+        return;
+    }
     const float rad = std::min(radius, std::min(r.width, r.height) * 0.5f);
     bindTexture(-1);
     const float band = t + 2.f;
@@ -1065,8 +1217,20 @@ void Renderer::drawFrostedInset(const Rect& r, const Color& tint,
 }
 
 void Renderer::drawCircle(const Vec2& center, float radius, const Color& c, int segments) {
-    (void)segments;
     if (radius <= 0.f) return;
+    if (rotationActive()) {
+        const int count = std::clamp(segments, 12, 64);
+        Vec2 points[64];
+        for (int i = 0; i < count; ++i) {
+            const float angle = 6.28318530718f * static_cast<float>(i)
+                / static_cast<float>(count);
+            points[i] = {center.x + std::cos(angle) * radius,
+                         center.y + std::sin(angle) * radius};
+        }
+        drawPolygon(points, count, c);
+        return;
+    }
+    (void)segments;
     bindTexture(-1);
     const Rect box{center.x - radius, center.y - radius, radius * 2.f, radius * 2.f};
     drawRoundedMasked(box, radius, c, Rect{0.f, 0.f, 1.f, 1.f});
@@ -1318,6 +1482,27 @@ void Renderer::drawTextureSub(const Texture* tex, const Rect& src, const Rect& d
     addQuad(dest.x, dest.y, dest.right(), dest.bottom(), u0, v0, u1, v1, tint);
 }
 
+void Renderer::drawTextureSubQuad(const Texture* tex, const Rect& src,
+                                  const Vec2* corners, const Color& tint) {
+    if (!tex || !corners || tint.a <= 0.0005f) return;
+    if (fullyClipped(polygonBounds(corners, 4))) return;
+    const float tw = static_cast<float>(tex->width());
+    const float th = static_cast<float>(tex->height());
+    if (tw <= 0.f || th <= 0.f) return;
+    if (m_vtxCount + 6 > GpuDevice::MAX_VERTICES) flush();
+    const float u0 = src.x / tw;
+    const float v0 = src.y / th;
+    const float u1 = src.right() / tw;
+    const float v1 = src.bottom() / th;
+    bindTexture(tex->descriptorSlot());
+    addVertex(corners[0].x, corners[0].y, u0, v0, tint);
+    addVertex(corners[1].x, corners[1].y, u1, v0, tint);
+    addVertex(corners[2].x, corners[2].y, u1, v1, tint);
+    addVertex(corners[0].x, corners[0].y, u0, v0, tint);
+    addVertex(corners[2].x, corners[2].y, u1, v1, tint);
+    addVertex(corners[3].x, corners[3].y, u0, v1, tint);
+}
+
 void Renderer::beginShape(const Rect& dest, float radius, float thickness) {
     m_shapeCentre = {dest.x + dest.width * 0.5f, dest.y + dest.height * 0.5f};
     m_shapeHalf = {dest.width * 0.5f, dest.height * 0.5f};
@@ -1342,6 +1527,19 @@ void Renderer::drawRoundedMasked(const Rect& dest, float radius, const Color& co
 void Renderer::drawTextureRounded(const Texture* tex, const Rect& dest, float radius, const Color& tint) {
     if (!tex) { return; }
     if (radius <= 0) { drawTexture(tex, dest, tint); return; }
+    if (rotationActive()) {
+        if (dest.width <= 0.f || dest.height <= 0.f)
+            return;
+        Vec2 points[28];
+        Vec2 uvs[28];
+        const int count = roundedRectPoints(dest, radius, points);
+        for (int i = 0; i < count; ++i) {
+            uvs[i] = {(points[i].x - dest.x) / dest.width,
+                      (points[i].y - dest.y) / dest.height};
+        }
+        drawTexturePolygon(tex, points, uvs, count, tint);
+        return;
+    }
     bindTexture(tex->descriptorSlot());
     drawRoundedMasked(dest,
                       std::min(radius, std::min(dest.width, dest.height) * 0.5f),
@@ -1359,6 +1557,24 @@ void Renderer::drawTextureSubRounded(const Texture* tex, const Rect& src,
     const float tw = static_cast<float>(tex->width());
     const float th = static_cast<float>(tex->height());
     if (tw <= 0.f || th <= 0.f) return;
+    if (rotationActive()) {
+        if (dest.width <= 0.f || dest.height <= 0.f)
+            return;
+        const float u0 = src.x / tw;
+        const float v0 = src.y / th;
+        const float u1 = src.right() / tw;
+        const float v1 = src.bottom() / th;
+        Vec2 points[28];
+        Vec2 uvs[28];
+        const int count = roundedRectPoints(dest, radius, points);
+        for (int i = 0; i < count; ++i) {
+            const float u = (points[i].x - dest.x) / dest.width;
+            const float v = (points[i].y - dest.y) / dest.height;
+            uvs[i] = {u0 + u * (u1 - u0), v0 + v * (v1 - v0)};
+        }
+        drawTexturePolygon(tex, points, uvs, count, tint);
+        return;
+    }
     bindTexture(tex->descriptorSlot());
     drawRoundedMasked(dest,
                       std::min(radius, std::min(dest.width, dest.height) * 0.5f),
@@ -1377,6 +1593,25 @@ bool Renderer::fullyClipped(const Rect& r) const {
     const Rect& clip = m_clipStack.back();
     return r.right() <= clip.x || r.x >= clip.right()
         || r.bottom() <= clip.y || r.y >= clip.bottom();
+}
+
+void Renderer::pushRotation(float radians, const Vec2& centre) {
+    if (m_rotationDepth >= kMaxRotationDepth)
+        return;
+    // Flush before changing the coordinate interpretation: vertices already in
+    // the batch were emitted under the previous state.
+    flush();
+    Rotation2D& t = m_rotationStack[m_rotationDepth++];
+    t.cos = std::cos(radians);
+    t.sin = std::sin(radians);
+    t.centre = centre;
+}
+
+void Renderer::popRotation() {
+    if (m_rotationDepth <= 0)
+        return;
+    flush();
+    --m_rotationDepth;
 }
 
 void Renderer::pushClipRect(const Rect& r) {

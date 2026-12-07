@@ -45,6 +45,9 @@
 #include "settings/AutoThemeScreen.hpp"
 #include "settings/ControllerTestScreen.hpp"
 #include "settings/TextEntryScreen.hpp"
+#include "widgets/DiscordPanel.hpp"
+#include "widgets/YouTubeMusicScreen.hpp"
+#include "social/DiscordService.hpp"
 #include "themeshop/ThemeShopScreen.hpp"
 #include "core/Config.hpp"
 #include "core/HomeLayoutMetrics.hpp"
@@ -121,6 +124,9 @@ public:
     void onAfterPresent(nxui::Renderer& ren) override;
 
     nxui::Widget* focusRoot() override;
+    /// True while YouTube Music or Discord owns the controller. Single source
+    /// of truth for every gate; the two panels are mutually exclusive.
+    bool panelsOwnInput() const;
     bool allowDpadFocusNavigation(nxui::Button button) override;
 
 private:
@@ -234,6 +240,9 @@ private:
     std::vector<std::pair<std::string, std::string>> listWidgetAssets(bool screenshotsOnly) const;
     std::string resolveWidgetAssetRef(const std::string& assetRef) const;
     void syncWidgetPageAssets();
+    // HOME carousel/line motion only. Overlay scrolling is included in
+    // scrollMotionActive but must not keep the background field animating.
+    bool carouselMotionActive() const;
     bool scrollMotionActive() const;
     std::string randomScreenshotPath(std::uint32_t widgetId) const;
     std::string widgetTypeLabel(switchu::widgets::WidgetType type) const;
@@ -291,6 +300,8 @@ private:
                                 AppEntry* entry, std::uint64_t titleId,
                                 const std::string& launchTitle,
                                 bool fromShortcut = false);
+    void hideHomeContentForLaunch();
+    void restoreHomeContentAfterLaunch();
     bool showBlockedLaunchDialog(const AppEntry& entry,
                                  nxui::Widget* returnFocus);
     void resumeSuspendedApplication(std::uint64_t titleId,
@@ -477,6 +488,11 @@ private:
     std::uint64_t resolveFolderCoverTitleId(const switchu::folders::Folder& folder,
                                             bool preferPoster) const;
     bool preferSingleRowPosters() const;
+    // Fan follows the single-row poster setting and additionally honours its
+    // own force-poster toggle.
+    bool preferFanPosters() const;
+    // Poster preference for the active HOME surface (Fan or the line presets).
+    bool preferHomePosters() const;
     /// Single-row streamer posters. Grid 2x3 uses dedicated game-artwork instead.
     bool preferPosterIconData(std::uint64_t titleId) const;
     // centerIndex < 0 or radius < 0 → all folders; otherwise only nearby slots
@@ -543,6 +559,10 @@ private:
     bool isCurrentFocusableWidget(nxui::Widget* w) const;
     std::string accessibilityPositionFor(nxui::Widget* w) const;
     void createSettings();
+    void ensureDiscordPanel();
+    void openDiscordPanel();
+    void ensureYouTubeMusicScreen();
+    void openYouTubeMusic();
     void createQuickSettings();
     void openQuickSettings();
     void persistMusicPlaybackState(bool updateEnabledFlag = false);
@@ -706,6 +726,11 @@ private:
     float homeGridRectW() const;
     float homeGridRectH() const;
     float homeTileAspectFor(std::uint64_t titleId) const;
+    // Fan is a HOME-only single-row shape: never active in Grid view or inside
+    // a folder. One predicate keeps every presentation path in agreement.
+    bool fanHomeActive() const;
+    // Apply Fan's card shape and poster frame to an app, folder or widget tile.
+    void applyFanPresentation(GlossyIcon& icon) const;
     // Keeps the Change View button's single-row state in sync with the view.
     void syncLayoutFlipState();
     // Poster tiles + icon-loader preference for single-row and Poster Wall.
@@ -932,6 +957,7 @@ private:
     std::shared_ptr<nxui::Box> m_contentLayer;
     std::shared_ptr<nxui::Box> m_overlayLayer;
     bool m_fullscreenHomeHidden = false;
+    bool m_launchContentHidden = false;
     std::shared_ptr<nxui::Box> m_topHud;
     std::shared_ptr<nxui::Box> m_leftSidebar;
     std::shared_ptr<nxui::Box> m_rightSidebar;
@@ -1355,6 +1381,10 @@ private:
     std::uint32_t m_folderOptionsId = 0;
     nxui::Widget* m_contextMenuReturnFocus = nullptr;
     nxui::Widget* m_dialogReturnFocus = nullptr;
+    DiscordService m_discord;
+    std::shared_ptr<DiscordPanel> m_discordPanel;
+    std::shared_ptr<YouTubeMusicScreen> m_youtubeMusic;
+    bool m_discordTokenEntryPending = false;
     bool m_dialogWasActive            = false;
     bool m_suppressNextNavigateSfx    = false;
     bool m_pendingNetConnect          = false;

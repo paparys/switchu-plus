@@ -659,6 +659,9 @@ void WiiUMenuApp::bindEditActions(GlossyIcon* icon) {
 }
 
 void WiiUMenuApp::enterEditMode() {
+    // A panel closing over HOME must not turn the first stray Y into edit mode.
+    if (panelsOwnInput())
+        return;
     auto* cur = focusManager().current();
     if (!isEditableIcon(cur))
         return;
@@ -1730,6 +1733,22 @@ void WiiUMenuApp::closeActiveOverlays(bool closeFolders) {
         m_steamGridDbPicker->hide();
     if (m_wallpaperPicker && m_wallpaperPicker->isActive())
         m_wallpaperPicker->hide();
+    // YouTube Music and Discord own the controller while open, so HOME (or any
+    // other overlay sweep) must dismiss them like every other overlay. Restore
+    // focus here rather than waiting for a deferred close callback: the panel
+    // fade must not steal focus back after this function has moved on.
+    const bool panelsOpen = panelsOwnInput();
+    if (panelsOpen) {
+        // The panel keeps focus until its close animation ends, so no HOME
+        // action can fire behind the fade. Clear the return target first: the
+        // deferred close callback lands on whatever the menu focuses next
+        // (e.g. the folder tile HomeDismiss selects after this sweep).
+        m_dialogReturnFocus = nullptr;
+        if (m_discordPanel && m_discordPanel->isActive())
+            m_discordPanel->hide();
+        if (m_youtubeMusic && m_youtubeMusic->isActive())
+            m_youtubeMusic->hide();
+    }
     // Returning from a suspended title must keep the open folder — closing then
     // focusTitle(game) reopens it and re-captures a dimmed frosted backdrop.
     if (closeFolders && m_openFolderId != 0)
@@ -1773,6 +1792,11 @@ bool WiiUMenuApp::allowDpadFocusNavigation(nxui::Button button) {
     return true;
 }
 
+bool WiiUMenuApp::panelsOwnInput() const {
+    return (m_discordPanel && m_discordPanel->isActive()) ||
+           (m_youtubeMusic && m_youtubeMusic->isActive());
+}
+
 nxui::Widget* WiiUMenuApp::focusRoot() {
     if (m_leaveCaptureDeferred) return nullptr;
     if (m_leaveCapturePending) return nullptr;
@@ -1798,6 +1822,13 @@ nxui::Widget* WiiUMenuApp::focusRoot() {
         return m_steamGridDbPicker.get();
     if (m_wallpaperPicker && m_wallpaperPicker->isActive())
         return m_wallpaperPicker.get();
+    // Switube and Discord own the controller while they are on screen. Before
+    // this they were bypassed and focus was forced back to the HOME root, so
+    // B/D-pad/A moved the menu behind the panel instead of the panel itself.
+    if (m_discordPanel && m_discordPanel->isActive())
+        return m_discordPanel.get();
+    if (m_youtubeMusic && m_youtubeMusic->isActive())
+        return m_youtubeMusic.get();
     switch (m_navigator.route()) {
         case switchu::navigation::Route::Settings:
             return m_settings ? m_settings.get() : &rootBox();
@@ -1850,6 +1881,10 @@ void WiiUMenuApp::toggleAccessibilitySpeech() {
 bool WiiUMenuApp::handleAccessibilityToggleCombo() {
     if (m_navigator.route() == switchu::navigation::Route::ControllerTest)
         return false;
+    // Plus/Minus are panel controls while a panel owns the controller. A
+    // half-held chord must not toggle voice guidance behind it.
+    if (panelsOwnInput())
+        return false;
     auto& input = app().input();
     // isDown() is true only on the frame a button is pressed, so requiring
     // both would demand a same-frame press. Accept both held with one fresh press.
@@ -1880,6 +1915,7 @@ void WiiUMenuApp::tryActivateFocusedHomeIcon() {
         || (m_lockAuthOverlay && m_lockAuthOverlay->isActive())
         || (m_heroCustomize && m_heroCustomize->isActive())
         || (m_autoThemeScreen && m_autoThemeScreen->isActive())
+        || panelsOwnInput()
         || (m_launchAnim && m_launchAnim->isPlaying())
         || m_folderCaptureRequested || m_folderClosing;
     if (modalActive)
@@ -1965,6 +2001,8 @@ void WiiUMenuApp::cancelHomeChordShortcuts() {
 
 void WiiUMenuApp::openFocusedSelectionProperties() {
 #ifdef SWITCHU_MENU
+    if (panelsOwnInput())
+        return;
     if (m_navigator.route() != switchu::navigation::Route::Home ||
         m_editMode ||
         (m_contextMenu && m_contextMenu->isActive()) ||
@@ -2265,6 +2303,10 @@ void WiiUMenuApp::wireGlobalActions() {
             (m_profileCarousel && m_profileCarousel->isActive()) ||
             (m_userSelect && m_userSelect->isActive()))
             return;
+        // The modal panels consume B themselves; never close HOME content
+        // behind them if an action ever reaches the root.
+        if (panelsOwnInput())
+            return;
         if (m_openFolderId != 0 && !(m_dialog && m_dialog->isActive()))
             closeFolder(false, true);
     });
@@ -2279,6 +2321,8 @@ void WiiUMenuApp::wireGlobalActions() {
 
     root.addAction(static_cast<uint64_t>(nxui::Button::LStick), [this]() {
         if (m_navigator.route() == switchu::navigation::Route::ControllerTest)
+            return;
+        if (panelsOwnInput())
             return;
         // Quick Settings owns L3 for repeat/modes while open.
         if (m_quickSettings && m_quickSettings->isActive())
@@ -2316,6 +2360,9 @@ void WiiUMenuApp::wireGlobalActions() {
         armHomeChordShortcut(HomeChordShortcut::PageNext);
     });
     root.addAction(static_cast<uint64_t>(nxui::Button::Y), [this]() {
+        if (m_navigator.route() != switchu::navigation::Route::Home ||
+            focusRoot() != &rootBox())
+            return;
         if ((m_contextMenu && m_contextMenu->isActive()) ||
             (m_dialog && m_dialog->isActive()) ||
             (m_themeShop && m_themeShop->isActive()) ||
@@ -2382,6 +2429,9 @@ void WiiUMenuApp::wireGlobalActions() {
 #endif
 #ifdef SWITCHU_HOMEBREW
     root.addAction(static_cast<uint64_t>(nxui::Button::Plus), [this]() {
+        if (m_navigator.route() != switchu::navigation::Route::Home ||
+            focusRoot() != &rootBox())
+            return;
         if (m_navigator.route() == switchu::navigation::Route::ControllerTest)
             return;
         if (handleAccessibilityToggleCombo())
@@ -2392,6 +2442,9 @@ void WiiUMenuApp::wireGlobalActions() {
 
 #ifdef SWITCHU_MENU
     root.addAction(static_cast<uint64_t>(nxui::Button::X), [this]() {
+        if (m_navigator.route() != switchu::navigation::Route::Home ||
+            focusRoot() != &rootBox())
+            return;
         if (m_editMode) return;
         if (m_launcher.suspendedTitleId() == 0) return;
         auto* cur = focusManager().current();

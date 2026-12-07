@@ -6,7 +6,7 @@ add_repositories("switch-repo https://github.com/PoloNX/switch-repo.git")
 includes("toolchain/*.lua")
 add_rules("mode.debug", "mode.release")
 
-local version = "1.4.2-plus.2"
+local version = "1.4.2-plus.3"
 local version_define = string.format('SWITCHU_VERSION="%s"', version)
 
 set_version(version)
@@ -196,6 +196,10 @@ target("SwitchU")
     add_includedirs("projects/common/include", {public = false})
     add_includedirs("projects/menu/src", {public = false})
     add_files("projects/menu/src/**.cpp")
+    -- SwitchCord's Discord client uses yyjson's C sources directly.
+    add_files("projects/menu/src/third_party/yyjson.c")
+    -- Switube 0.2.x C IPC client (background YouTube Music sysmodule).
+    add_files("projects/menu/src/switube/ipc_client.c")
     add_packages("nlohmann_json", "fmt", "libsdl", "libsdl_mixer", "libsdl_ttf", "zlib", "libwebp", "libcurl", "curlpp")
     add_linkgroups("SDL2_ttf", "harfbuzz-subset", "harfbuzz", "freetype", "png16", "bz2", "z", {group = true})
     add_linkgroups("SDL2_mixer", "FLAC++", "FLAC", "vorbisidec", "ogg", "modplug", "opusurl", "opusfile", "opus", {group = true})
@@ -210,7 +214,7 @@ target("SwitchU")
         add_packages("deko3d", {links = is_mode("debug") and "deko3dd" or "deko3d"})
         add_linkorders(is_mode("debug") and "deko3dd" or "deko3d", "nx")
     end
-    add_syslinks("nx")
+    add_syslinks("nx", "mbedtls", "mbedx509", "mbedcrypto")
     -- CLOCK_MONOTONIC from the CPU counter (projects/menu/src/services/SystemTime.cpp).
     add_ldflags("-Wl,--wrap=clock_gettime", {force = true})
 
@@ -284,6 +288,19 @@ target("SwitchU")
         set_values("switch.install_contents", false)
         set_values("switch.assets_dir", "SwitchU")
         set_values("switch.raw_exefs_dir", "switch/SwitchU/bin/menu")
+    end
+
+    if not has_config("homebrew") then
+        after_install(function(target)
+            -- Switube runs as an Atmosphère sysmodule in this package; its
+            -- boot flag must exist on a clean install as well as in the
+            -- assembled SD tree, or YouTube Music loses background playback
+            -- after a reinstall.
+            local switubeFlags = path.join(target:installdir(),
+                "atmosphere/contents/4200000000535755/flags")
+            os.mkdir(switubeFlags)
+            io.writefile(path.join(switubeFlags, "boot2.flag"), "")
+        end)
     end
 target_end()
 
@@ -440,4 +457,5 @@ target("switchu-mtp")
         cprint("${bright green}installed${clear} optional SwitchU-MTP → %s",
                path.join(installdir, "optional/switchu-mtp"))
     end)
+
 target_end()

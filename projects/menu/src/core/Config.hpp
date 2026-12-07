@@ -1,6 +1,8 @@
 #pragma once
 #include "core/AppLayoutMode.hpp"
 #include "core/HomeOrientation.hpp"
+#include <core/GradientStyle.hpp>
+#include <array>
 #include <cstdint>
 #include <cmath>
 #include <unordered_map>
@@ -67,6 +69,10 @@ struct AppConfig {
     // Tall SteamGridDB portrait covers (Poster) on the single-row carousel.
     // Poster Wall uses the grid toggle below; Change View cycles HOME presets.
     bool  steamGridDbShowPosterInDynamicLine = true;
+    // Fan follows the single-row poster preference, so it normally uses the
+    // same 2:3 posters. This additional opt-in forces poster cards in Fan when
+    // the single-row poster artwork option is off; both off keeps Fan square.
+    bool  fanPosterCards = false;
     // Logo overlay above / beside the single-row carousel.
     bool  steamGridDbShowLogoInDynamicLine = true;
     // Preferred landscape artwork aspect for SteamGridDB searches:
@@ -112,7 +118,8 @@ struct AppConfig {
     // shortcut. Only the top / bottom strip layout draws it.
     bool shortcutStrip = true;
     // Moving two-colour gradient across the single strip plate. Colours index
-    // the shared accent palette (1..9), like the focus highlight gradient.
+    // the shared accent palette (1..accent::count()), like the focus highlight
+    // gradient.
     bool shortcutGradient = true;
     int shortcutGradientA = 1;
     int shortcutGradientB = 9;
@@ -180,16 +187,18 @@ struct AppConfig {
     // Glass sheen across the top of each tile (0..100).
     int iconHighlight = 0;
     int motionStyle = 1;
-    // Opacity layer. 0 = the theme's own panel colour; 1..9 = a fixed colour
+    // Opacity layer. 0 = the theme's own panel colour; 1..accent palette count
+    // = a fixed colour
     // applied to the flat layer behind panels, dialogs and capsules.
     // opacitySolid draws that layer fully opaque.
     int opacityTint = 0;
     bool opacitySolid = false;
     // Focus ring around the highlighted icon, same palette (0 = theme).
-    // 10 = animated two-colour gradient using highlightGradientA/B.
+    // accent::gradientOption() = animated two-colour gradient using
+    // highlightGradientA/B.
     int highlightTint = 0;
-    int highlightGradientA = 1;   // palette index 1..9
-    int highlightGradientB = 9;   // palette index 1..9
+    int highlightGradientA = 1;   // palette index 1..accent::count()
+    int highlightGradientB = 9;   // palette index 1..accent::count()
     int highlightThicknessPx = 3; // focus ring stroke width 1..8
 
     // Style lab values. Every default reproduces the shipped look exactly.
@@ -295,6 +304,53 @@ struct AppConfig {
     // Decorative drifting shapes on the theme background. Off keeps the gradient
     // and the wallpaper, dropping only the shapes.
     bool backgroundShapes = true;
+    // Animated background gradient. Unlike the floating shapes this keeps moving
+    // while the carousel is scrolling. The style selects the pattern
+    // (ui/GradientStyle.hpp) and colorCount chooses how many of the five colour
+    // slots are blended. Colours are 1..count() indexes into
+    // ui/AccentPalette.hpp; with the animation off the theme gradient is used.
+    bool backgroundGradientAnimated = false;
+    int  backgroundGradientStyle = 0;
+    // Per-style tuning, indexed by GradientStyle. The struct supplies 100 for
+    // every field, which is each style's tuned look; a config written before
+    // these values existed therefore behaves exactly as before, and a newly
+    // appended style starts at the tuned defaults instead of zero.
+    std::array<switchu::ui::GradientStyleTuning, switchu::ui::kGradientStyleCount>
+        backgroundGradientStyleTuning {};
+    int  backgroundGradientColorCount = 2;
+    // Main backdrop colour behind the gradient. 0 uses Gradient color 1 as the
+    // Auto palette anchor; 1..accent::count() paints that entry behind the
+    // accent field. Strength reveals more backdrop (0..100); accents stay on top.
+    int  backgroundGradientBaseColor = 0;
+    int  backgroundGradientBaseMix = 100;
+    int  backgroundGradientColorA = 1;
+    int  backgroundGradientColorB = 9;
+    int  backgroundGradientColorC = 8;
+    int  backgroundGradientColorD = 6;
+    int  backgroundGradientColorE = 4;
+    // Bright motes with a soft bloom and a near-white core that drift through
+    // the background, with the occasional four-point sparkle. The amount is a
+    // density percentage, speed is a travel-rate percentage, size is a global
+    // scale percentage and direction is 0 Up, 1 Down, 2 Left, 3 Right or
+    // 4 Random (sideways-biased). Size and glow variation can each be disabled
+    // independently; the size scale applies whether that variation is on or off.
+    bool backgroundGradientSpecks = true;
+    int  backgroundGradientSpeckAmount = 55;
+    int  backgroundGradientSpeckSpeed = 35;
+    // Global mote size, 25..200%. This multiplies the existing per-mote random
+    // size, so turning the size randomizer on still varies the scaled sizes.
+    int  backgroundGradientSpeckSize = 100;
+    // 0 Up, 1 Down, 2 Left, 3 Right, 4 Random. Random is deliberately
+    // horizontal-biased so it never becomes a second Up/Down mode.
+    int  backgroundGradientSpeckDirection = 0;
+    bool backgroundGradientSpeckRandomSize = true;
+    bool backgroundGradientSpeckRandomGlow = true;
+    // Game launch transition. 0 Zoom, 1 Fade, 2 Slide, 3 Pulse. Speed is a
+    // percentage (50..150) and intensity scales the movement/glow (0..100).
+    int  launchAnimationStyle = 0;
+    int  launchAnimationSpeed = 100;
+    int  launchAnimationIntensity = 100;
+    int  launchAnimationFadeMs = 250;
     // Per-game hero fade-in, milliseconds (0..10000). 0 shows the art on the
     // frame its upload completes.
     int  heroFadeInMs = 3000;

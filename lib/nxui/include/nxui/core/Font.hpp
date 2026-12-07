@@ -37,6 +37,8 @@ public:
     // Face that can draw `cp`: the primary, or the first fallback that has it.
     TTF_Font* fontForCodepoint(std::uint32_t cp) const;
     bool primaryCovers(const std::string& text) const;
+    // True when the primary face or one of the fallbacks can draw `cp`.
+    bool hasGlyph(std::uint32_t cp) const;
 
     // Render a string to a texture (cached) and draw it
     void draw(Renderer& ren, const std::string& text,

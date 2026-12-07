@@ -62,7 +62,9 @@ SettingsScreen::Tab settings::tabs::AppearanceTab::build(SettingsScreen& screen)
         "large square tiles, Poster Wall a 6x2 grid of portrait posters, Deck a "
         "3x2 grid of wide cards, Cover a 2x2 grid of large covers, Metro a 4x3 "
         "grid of wide live tiles, Grid a classic 5x3 page, Flow a poster "
-        "coverflow, and List full-width rows.");
+        "coverflow, Fan a center-stage row of angled cards, and List full-width "
+        "rows. Fan follows the SteamGridDB poster setting for its 2:3 cards; "
+        "turn the poster options off for square cards.");
     homeLayout.options = {
         i18n.tr("settings.appearance.home_layout_carousel", "Carousel"),
         i18n.tr("settings.appearance.home_layout_shelf", "Shelf (5x2)"),
@@ -73,6 +75,7 @@ SettingsScreen::Tab settings::tabs::AppearanceTab::build(SettingsScreen& screen)
         i18n.tr("settings.appearance.home_layout_metro", "Metro (4x3)"),
         i18n.tr("settings.appearance.home_layout_grid", "Grid (5x3)"),
         i18n.tr("settings.appearance.home_layout_flow", "Flow (coverflow)"),
+        i18n.tr("settings.appearance.home_layout_fan", "Fan (center stage)"),
         i18n.tr("settings.appearance.home_layout_list", "List (rows)"),
     };
     homeLayout.intVal = std::clamp(static_cast<int>(screen.m_homeLayout), 0,

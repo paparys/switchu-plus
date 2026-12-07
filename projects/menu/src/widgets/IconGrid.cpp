@@ -162,6 +162,13 @@ void IconGrid::setFlowPreset(bool flow) {
     invalidateLineLayout();
 }
 
+void IconGrid::setFanPreset(bool fan) {
+    if (m_fanPreset == fan)
+        return;
+    m_fanPreset = fan;
+    invalidateLineLayout();
+}
+
 void IconGrid::setRowLayout(bool row) {
     if (m_rowLayout == row)
         return;
@@ -198,6 +205,12 @@ bool IconGrid::isDynamicLineScrolling() const {
 }
 
 float IconGrid::lineItemSpacing() const {
+    // Fan's tiles are placed on explicit radial steps rather than the width
+    // prefix. Drag distance uses that same first step so a finger move maps
+    // one card per card-width, not to the stock carousel pitch.
+    if (m_fanPreset)
+        return std::max(70.f, (m_rect.width > 1.f ? m_rect.width : 1280.f)
+                                  * 0.225f * m_iconScale);
     // Base pitch only spaces the drag and gap maths; the per-tile widths carry
     // the distance shrink, so every adjacent pair keeps the same gap.
     const float gap = std::max(8.f, m_padX * 0.4f)
@@ -260,9 +273,9 @@ void IconGrid::dragLineToTouchDelta(float touchDeltaX, float dt) {
     // The resisted offset is also what velocity is sampled from, so a fling
     // into the stop cannot build up an artificial full-speed release.
     const float rawOffset = m_lineDragStartOffset - touchDeltaX / spacing;
-    // Flow has no edge rubber band: a drag stops at the first/last title and
-    // the row never rebounds, so the neighbours only ever glide with it.
-    const float offset = m_flowPreset
+    // Flow and Fan have no edge rubber band: a drag stops at the first/last
+    // title and the row never rebounds, so the neighbours only ever glide.
+    const float offset = (m_flowPreset || m_fanPreset)
         ? std::clamp(rawOffset, 0.f, maxIdx)
         : resistLineEdge(rawOffset, maxIdx);
 
@@ -344,7 +357,7 @@ int IconGrid::endLineDrag() {
     const bool atHighEdge = offset >= maxIdx - 0.0001f;
     const bool pushPastLow = atLowEdge && releaseVelocity < 0.f;
     const bool pushPastHigh = atHighEdge && releaseVelocity > 0.f;
-    if (!m_flowPreset && (pushPastLow || pushPastHigh)) {
+    if (!m_flowPreset && !m_fanPreset && (pushPastLow || pushPastHigh)) {
         const float bounceSpeed = std::min(std::abs(releaseVelocity),
                                            kEdgeBounceMaxVelocity);
         if (bounceSpeed >= kEdgeBounceMinVelocity) {
@@ -361,7 +374,7 @@ int IconGrid::endLineDrag() {
 
     const bool flung = std::abs(releaseVelocity) >= kFlingMinVelocity;
     int target = nearest;
-    if (flung && !m_flowPreset) {
+    if (flung && !m_flowPreset && !m_fanPreset) {
         // Project the release a short way, then snap to the focusable tile
         // nearest that landing point. The cap keeps a hard flick to roughly
         // two tiles instead of throwing the row across the library.
@@ -412,7 +425,7 @@ int IconGrid::endLineDrag() {
         ? kFlingSettleDuration : kDragSettleDuration;
     if (!focusGlobalIndex(target, false, duration))
         return -1;
-    if (armArrival && !m_flowPreset) {
+    if (armArrival && !m_flowPreset && !m_fanPreset) {
         m_lineEdgeArrivalPending = true;
         m_lineEdgeArrivalVelocity = arrivalVelocity;
     }
@@ -861,6 +874,96 @@ float IconGrid::lineScaleAt(float absDist, bool poster) const {
     return scale;
 }
 
+float IconGrid::fanScaleAt(float absDist, bool poster) const {
+    // Three explicit stops match the reference composition: large upright
+    // focus, one step of side cards, then a smaller back pair. Smoothstep
+    // between them keeps the row continuous while it scrolls.
+    const float focus = poster ? 1.46f : 1.36f;
+    const float side  = poster ? 1.04f : 1.00f;
+    const float back  = poster ? 0.84f : 0.88f;
+    const float tail  = poster ? 0.60f : 0.64f;
+    const auto smooth = [](float t) {
+        t = std::clamp(t, 0.f, 1.f);
+        return t * t * (3.f - 2.f * t);
+    };
+    if (absDist <= 1.f)
+        return focus + (side - focus) * smooth(absDist);
+    if (absDist <= 2.f)
+        return side + (back - side) * smooth(absDist - 1.f);
+    return back + (tail - back) * smooth((absDist - 2.f) / 1.2f);
+}
+
+nxui::Rect IconGrid::fanIconRect(int index, float* outScale,
+                                 float* outOpacity,
+                                 float* outDistance) const {
+    const float offset = m_lineScrollOffset.value();
+    const float signedD = static_cast<float>(index) - offset;
+    const float absD = std::abs(signedD);
+    const bool poster = linePosterAt(index);
+
+    // Keep the fan inside the same band as every other single-row preset. At
+    // large icon sizes a focused poster is taller than the grid rect; shrink
+    // the whole fan uniformly rather than letting it run under the applet
+    // strip or the bottom card.
+    const float topGuard = m_rect.y + m_insetTop;
+    const float bottomGuard = m_flowCardBottom > 0.f
+        ? m_flowCardBottom
+        : m_rect.y + m_rect.height - m_insetBottom;
+    const float availableH = std::max(1.f, bottomGuard - topGuard);
+    const float focusBaseH = 200.f * m_iconScale
+        * (poster ? 1.46f : 1.36f) * (poster ? 1.5f : 1.f);
+    const float fit = std::min(1.f, availableH / std::max(1.f, focusBaseH));
+    const float s = fanScaleAt(absD, poster) * fit;
+
+    const float baseW = 200.f * m_iconScale;
+    const float w = baseW * s;
+    const float h = poster ? w * 1.5f : w;
+
+    const float centerX = m_rect.x + m_rect.width * 0.5f + m_lineNudgeX;
+    // Poster cards are taller, so their anchor sits a little lower to keep the
+    // top edge clear of the applet strip. Square cards sit slightly higher.
+    const float centerY = m_rect.y
+        + m_rect.height * (poster ? 0.40f : 0.36f) + m_lineNudgeY;
+    const float step1 = std::max(70.f, m_rect.width * 0.225f * m_iconScale);
+    const float step2 = std::max(54.f, m_rect.width * 0.17f * m_iconScale);
+    const float spread = std::min(absD, 1.f) * step1
+        + std::max(0.f, absD - 1.f) * step2;
+    const float dir = signedD < 0.f ? -1.f : 1.f;
+    float x = centerX + dir * spread - w * 0.5f;
+    // Keep the outer pair visible even at the horizontal-nudge extremes.
+    const float leftGuard = m_rect.x + 8.f;
+    const float rightGuard = m_rect.right() - 8.f;
+    x = std::clamp(x, leftGuard, std::max(leftGuard, rightGuard - w));
+    // Neighbours step down into a shallow arc. The focused card is the apex.
+    const float drop = 38.f * absD + 9.f * absD * absD;
+    float y = centerY + drop - h * 0.5f;
+    y = std::clamp(y, topGuard, std::max(topGuard, bottomGuard - h));
+
+    float alpha = 1.f;
+    if (absD > 2.f) {
+        const float t = std::clamp((absD - 2.f) / 0.75f, 0.f, 1.f);
+        alpha = 1.f - t * t * (3.f - 2.f * t);
+    }
+
+    if (outScale) *outScale = s;
+    if (outOpacity) *outOpacity = alpha;
+    if (outDistance) *outDistance = absD;
+    return {x, y, w, h};
+}
+
+bool IconGrid::fanTiltable(const GlossyIcon& icon) const {
+    if (!m_fanPreset)
+        return false;
+    const GridEntryKind kind = icon.entryKind();
+    return kind != GridEntryKind::Empty
+        && kind != GridEntryKind::WidgetContinuation;
+}
+
+float IconGrid::fanTiltForIndex(int index, float morph) const {
+    const float signedD = static_cast<float>(index) - m_lineScrollOffset.value();
+    return std::clamp(signedD, -2.f, 2.f) * 0.17f * morph;
+}
+
 bool IconGrid::linePosterAt(int index) const {
     if (index < 0 || index >= static_cast<int>(m_allIcons.size()))
         return false;
@@ -868,6 +971,11 @@ bool IconGrid::linePosterAt(int index) const {
     // the tile falls back to its square icon inside the tall cover.
     if (m_flowPreset)
         return true;
+    // Fan keeps one uniform card shape across the arc: square cards when the
+    // single-row poster toggle is off, 2:3 poster cards when it is on. Apps
+    // without poster art use their square icon inside the tall frame.
+    if (m_fanPreset)
+        return m_linePosterAspect;
     if (!m_linePosterAspect)
         return false;
     const auto& icon = m_allIcons[static_cast<std::size_t>(index)];
@@ -875,6 +983,10 @@ bool IconGrid::linePosterAt(int index) const {
 }
 
 float IconGrid::lineFadeSpan() const {
+    // Fan deliberately shows two neighbours each side and dissolves the third;
+    // its fade is part of the composition rather than the carousel slider.
+    if (m_fanPreset)
+        return 3.f;
     // Stronger shrink keeps more neighbours readable, so the fade run
     // stretches a little; a flat row fades sooner.
     // Same slider mapping as the scale curve: the default 50% keeps Flow's
@@ -973,6 +1085,8 @@ float IconGrid::lineWidthAt(int index) const {
 nxui::Rect IconGrid::dynamicIconRect(int index, float* outScale,
                                      float* outOpacity,
                                      float* outDistance) const {
+    if (m_fanPreset)
+        return fanIconRect(index, outScale, outOpacity, outDistance);
     const float centerX = m_rect.x + m_rect.width * 0.5f + m_lineNudgeX;
     // Unfocused row sits in the lower half; a focused Poster rises to true
     // vertical centre so the title pill has equal air above/below.
@@ -1270,9 +1384,10 @@ bool IconGrid::focusGlobalIndex(int idx, bool instant, float durationSec) {
             // keep the existing travel timing.
             if (durationSec <= 0.f && std::abs(delta) <= 1.25f)
                 dur *= 0.80f;
-            // Flow turns and shrinks each cover while it travels; a longer,
-            // softer settle gives that motion time to read instead of snapping.
-            if (m_flowPreset && durationSec <= 0.f)
+            // Flow and Fan turn and shrink each cover while it travels; a
+            // longer, softer settle gives that motion time to read instead of
+            // snapping.
+            if ((m_flowPreset || m_fanPreset) && durationSec <= 0.f)
                 dur *= 1.25f;
             m_lineScrollOmega = 5.5f / std::max(0.05f, dur);
             // A critically damped spring leaves from rest, so ramping the launch
@@ -1280,7 +1395,7 @@ bool IconGrid::focusGlobalIndex(int idx, bool instant, float durationSec) {
             // distance and read as input lag. A tap from rest has no velocity to
             // preserve, so seed the spring directly on that first step. Held
             // repeats and direction changes still ramp, keeping their glide.
-            if (std::abs(delta) > 0.01f && !m_flowPreset) {
+            if (std::abs(delta) > 0.01f && !m_flowPreset && !m_fanPreset) {
                 const float dir = delta > 0.f ? 1.f : -1.f;
                 const float kick = std::min(std::abs(delta) * 3.f, 2.f);
                 if (std::abs(m_lineScrollVel) < 0.05f) {
@@ -1617,7 +1732,8 @@ void IconGrid::stepLineSpringStep(float dt) {
     // only style that overshoots, which is what its name promises.
     // Flow never overshoots: Springy's deliberate bounce is for the grid and
     // the other carousel layouts, not the turned cover row.
-    const float zeta = (m_motionStyle == 2 && !m_flowPreset) ? 0.72f : 1.f;
+    const float zeta = (m_motionStyle == 2 && !m_flowPreset && !m_fanPreset)
+        ? 0.72f : 1.f;
 
     // Build into the launch velocity over a short ramp instead of assigning it
     // in one frame. Only ever accelerates towards the target: once the spring
@@ -1668,7 +1784,8 @@ void IconGrid::stepLineSpringStep(float dt) {
 
     // A carried velocity can still cross the target even with critical
     // damping. Flow stops on the target instead of passing it and easing back.
-    if (m_flowPreset && !m_lineDragActive && !m_lineEdgeArrivalPending) {
+    if ((m_flowPreset || m_fanPreset) && !m_lineDragActive
+        && !m_lineEdgeArrivalPending) {
         const float before = x0 - m_lineScrollGoal;
         const float after = x - m_lineScrollGoal;
         if (before * after < 0.f) {
@@ -1700,9 +1817,9 @@ void IconGrid::stepLineSpringStep(float dt) {
     // Let the row carry a little past either end while the same spring pulls
     // it back. The rubber-band bound is a hard stop only for a runaway spring,
     // not for the initial pull or the short release bounce.
-    if (m_flowPreset) {
-        // Hard ends for Flow. A spring that reaches an end simply stops there
-        // instead of pulling past it and rebounding into the neighbours.
+    if (m_flowPreset || m_fanPreset) {
+        // Hard ends for Flow/Fan. A spring that reaches an end simply stops
+        // there instead of pulling past it and rebounding into the neighbours.
         if (x < 0.f) {
             x = 0.f;
             if (v < 0.f) v = 0.f;
@@ -1962,7 +2079,7 @@ void IconGrid::renderDynamicLine(nxui::Renderer& ren) {
         // the flat scroll face and restoring it at rest made every glide end
         // with a visible pop of the turned card. Keep their glass/turn detail
         // for the whole sweep; the Flow row is short enough to afford it.
-        const bool scrollLowDetail = fastScroll && !m_flowPreset;
+        const bool scrollLowDetail = fastScroll && !m_flowPreset && !m_fanPreset;
         if (scrollLowDetail) {
             icon->setScrollLowDetail(true);
             icon->setSlideFlatFace(true);
@@ -1978,6 +2095,15 @@ void IconGrid::renderDynamicLine(nxui::Renderer& ren) {
         if (rectMoved)
             icon->setRect(c.rect);
         icon->setOpacity(savedOp * c.a);
+        // Fan side cards are rigidly turned sheets. Games, folders, widgets and
+        // still-loading game tiles all take the angle so the five-card fan
+        // keeps one silhouette. The focused card (and any card crossing the
+        // centre during a glide) stays upright and keeps its captions;
+        // resetting after the draw means a tile that changes kind cannot keep a
+        // stale angle.
+        const bool fanTile = fanTiltable(*icon);
+        if (fanTile)
+            icon->setFanTilt(fanTiltForIndex(c.index, 1.f));
         // Every Flow tile turns as a trapezoid around the focus: the edge
         // facing away is foreshortened, the edge facing the focus stays full.
         // Apps, folders and widgets all share the same turned card. The focused
@@ -1993,6 +2119,8 @@ void IconGrid::renderDynamicLine(nxui::Renderer& ren) {
         icon->render(ren);
         if (flowTile)
             icon->setFlowTurn(0.f, false);
+        if (fanTile)
+            icon->setFanTilt(0.f);
 
         if (scrollLowDetail) {
             icon->setSlideFlatFace(false);
@@ -2063,11 +2191,18 @@ void IconGrid::renderLayoutMorph(nxui::Renderer& ren) {
 
         const nxui::Rect savedRect = icon->rect();
         const float savedOp = icon->opacity();
+        // Fan cards turn as they leave the grid, not only on the settled row.
+        // Scale by the morph so the grid endpoint never draws a tilted tile.
+        const bool fanTile = fanTiltable(*icon) && t > 0.02f;
+        if (fanTile)
+            icon->setFanTilt(fanTiltForIndex(c.index, t));
         icon->setRect(blended);
         icon->setOpacity(savedOp * nxui::lerpf(gridAlpha, lineAlpha, t));
         icon->setScrollLowDetail(true);
         icon->render(ren);
         icon->setScrollLowDetail(false);
+        if (fanTile)
+            icon->setFanTilt(0.f);
         icon->setRect(savedRect);
         icon->setOpacity(savedOp);
     }

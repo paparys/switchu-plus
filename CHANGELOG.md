@@ -8,6 +8,86 @@ All notable changes to **SwitchU Plus** (the `paparys/switchu-plus` fork of
 > broken — rails, chrome, overlays and tiles can be misaligned, overlapping or
 > clipped. Treat every non-landscape orientation as experimental.
 
+## 1.4.2-plus.3 — 2026-12-07
+
+### Added
+
+- **Fan HOME layout.** A center-stage row: the focused game sits large and
+  upright in the middle, two neighbours either side step down into a shallow
+  arc and tilt outwards, and the next pair dissolves at the edges. **Minus** or
+  **Change View** cycles to it with the other HOME layouts.
+- **Fan supports both card shapes.** Fan follows the normal single-row poster
+  preference, so existing **Show Poster artwork in single-row view** settings
+  now apply to the whole fan as 2:3 cards, with square icons filling in for
+  titles that have no poster yet. A separate **Force poster cards in Fan
+  layout** toggle also forces posters when single-row poster artwork is off;
+  turn both poster options off for the square reference composition.
+- **Folders and widgets join the arc.** Side-position folders and widgets now
+  take the same rigid fan turn as games: their chrome, folder names, peeks,
+  widget readouts and loading spinners rotate with the card instead of sitting
+  upright inside it. Game tiles that are still loading also keep the turn.
+- **Launch Animations settings.** A new **Launch Animations** tab chooses the
+  cold-launch hand-off: **Zoom** pushes the tile toward you, **Fade** dissolves
+  it in place, **Slide** brings it to the centre, and **Pulse** breathes with
+  soft rings before the screen goes black. **Animation speed** (50–150%),
+  **Motion amount** (0–100%) and **Fade to black** (80–800 ms) tune the feel.
+  Resuming a suspended game keeps its short black fade; the selected
+  transition plays on a cold launch.
+- **Nine animated background styles.** **Settings → Backgrounds** gains a
+  style picker for **Sweep**, **Hoops**, **Dots**, **Curves**, **Lines**,
+  **Splotches**, **Spiral**, **PS3** and **Mesh**. PS3 is a silk-sheet homage
+  to the PS3 XMB, and Mesh is a soft multi-point field; both start with a
+  matching palette while the colours are still stock and never replace custom
+  colours. The animation keeps moving while the carousel scrolls instead of
+  freezing with the shape highlights.
+- **Gradient colour and pattern controls.** Choose **1–5 gradient colors**, a
+  separate **Main background color** with **Main color strength**, and tune
+  each style independently with **Pattern speed**, **Pattern strength**,
+  **Pattern scale**, **Pattern detail**, **Pattern closeness** and **Pattern
+  variation**. The selected style keeps its own tuning, so switching styles
+  preserves the look built for each one. Off keeps the theme's static
+  gradient.
+- **Adjustable floating specks.** The background light motes gain **Speck
+  density**, **Speck drift speed**, a **Speck size** slider (25–200%), a
+  **Speck direction** selector (**Up**, **Down**, **Left**, **Right** or
+  **Random**), plus **Random speck size** and **Random speck glow** toggles.
+  Random gives every mote its own sideways-or-diagonal heading, re-rolls
+  between passes, and never sends one straight up or down. The global size
+  scales the existing random sizes instead of flattening their variation, and
+  the specks work with both animated and static backgrounds.
+- **YouTube Music and Discord.** Sidebar shortcuts open a YouTube Music browser
+  backed by the bundled Switube sysmodule. It opens on the online Discover feed,
+  searches YouTube Music for songs, opens recommendation shelves and plays any
+  track; **Y** switches to the saved Downloads library. The sysmodule exposes
+  online browse commands while keeping the Switube app for offline downloads,
+  and playback continues in the background. The same update adds CardsNX's
+  SwitchCord-derived Discord panel (QR sign-in, DMs, servers, channels, message
+  history and replies), with the account kept on the console for the next boot.
+
+### Credits
+
+- **Upstream SwitchU:** created by [PoloNX](https://github.com/PoloNX); this
+  fork preserves the upstream project, design and GPL licensing. Thanks also to
+  [Xortroll](https://github.com/Xortroll) for uLaunch inspiration, and to
+  [bshurikan](https://github.com/bshurikan),
+  [TomasUribe](https://github.com/TomasUribe) and
+  [Jul879n](https://github.com/Jul879n) for upstream contributions.
+- **YouTube Music:** builds on [Switube](https://github.com/dl3g0/Switube) by
+  **dl3g0** and the CardsNX media client. Switube's own notices also credit
+  **Switify** by **DomazinUS** for the overlay UI design and **BitChord** for
+  the search, filter and browse reference, plus Borealis, libultrahand and its
+  other bundled components.
+- **Discord:** adapted from [SwitchCord](https://github.com/vbe0201/switchcord)
+  by **vbe0201** and contributors, incorporating the HomeNX Discord panel from
+  [CardsNX](https://github.com/ad3333m/CardsNX) by **ad3333m**.
+- **CardsNX:** **ad3333m** created the box-art card HOME design that inspired
+  the bottom game card, and the HomeNX Discord panel used here.
+- **Supporting libraries:** **yyjson** by Yao Yuan and contributors (MIT),
+  **QR Code generator** by Project Nayuki (MIT), **Mbed TLS**, **curl** and
+  **zlib**. Full notices ship in `THIRD_PARTY_NOTICES.md` and in the SD package.
+- **This fork:** maintained by **paparys**, with thanks to everyone who
+  contributed themes, translations, artwork and bug reports.
+
 ## 1.4.2-plus.2 — 2026-12-04
 
 Release asset: `SwitchU-sd.zip` (SD-root layout: `atmosphere/`, `switch/`,

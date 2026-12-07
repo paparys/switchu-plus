@@ -117,7 +117,8 @@ bool GpuDevice::createFramebuffers() {
 }
 
 void GpuDevice::createOffscreenTargets() {
-    // Half-resolution offscreen targets for blur (640x360)
+    // Half-resolution offscreen targets (640x360): 0/1 blur, 2 overlays,
+    // 3..5 the cycling background pattern.
     constexpr uint32_t offW = OFFSCREEN_WIDTH;
     constexpr uint32_t offH = OFFSCREEN_HEIGHT;
 
@@ -136,6 +137,10 @@ void GpuDevice::createOffscreenTargets() {
         totalOff += offSize;
     }
     m_offPool.create(m_dev, totalOff, DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image);
+    if (!m_offPool.block) {
+        logGpu("[GpuDevice] offscreen pool allocation failed (%u bytes)", totalOff);
+        return;
+    }
 
     uint32_t off = 0;
     for (int i = 0; i < NUM_OFFSCREEN; ++i) {

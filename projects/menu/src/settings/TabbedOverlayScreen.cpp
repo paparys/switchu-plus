@@ -299,6 +299,20 @@ static void drawTabGlyph(nxui::Renderer& ren,
         ren.drawLine({c.x, c.y + 1.2f * s}, {c.x, c.y + 8.5f * s}, color, t);
         break;
     }
+    case Glyph::Launch: {
+        // Rounded screen with a play mark and a small motion arc, for Game
+        // Launch. Kept distinct from the screen-treatment sliders.
+        ren.drawRoundedRectOutline({c.x - 9.f * s, c.y - 8.f * s, 18.f * s, 16.f * s},
+                                   color.withAlpha(color.a * 0.55f), 3.f * s, t);
+        ren.drawTriangle({c.x - 3.8f * s, c.y - 5.2f * s},
+                         {c.x + 5.0f * s, c.y},
+                         {c.x - 3.8f * s, c.y + 5.2f * s}, color);
+        ren.drawLine({c.x - 7.2f * s, c.y - 10.5f * s},
+                     {c.x - 4.2f * s, c.y - 10.5f * s}, color, t);
+        ren.drawLine({c.x - 7.2f * s, c.y - 10.5f * s},
+                     {c.x - 7.2f * s, c.y - 7.5f * s}, color, t);
+        break;
+    }
     case Glyph::EyeOff: {
         // Eye with a slash, for Hidden Games.
         ren.drawLine({c.x - 8.5f * s, c.y}, {c.x - 4.0f * s, c.y - 4.2f * s}, color, t);

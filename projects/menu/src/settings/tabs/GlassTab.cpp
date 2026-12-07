@@ -34,6 +34,10 @@ SettingsScreen::Tab settings::tabs::OpacityTab::build(SettingsScreen& screen) {
         colourNames.push_back(i18n.tr(entry.key, entry.fallback));
         colourSwatches.push_back(entry.color);
     }
+    // The opacity layer takes one colour, so its list stops at the palette and
+    // never offers the gradient entry that only the accent selector can use.
+    std::vector<std::string> tintNames = colourNames;
+    std::vector<nxui::Color> tintSwatches = colourSwatches;
     colourNames.push_back(i18n.tr("settings.opacity.colour_gradient", "Gradient"));
     colourSwatches.push_back(nxui::Color(0.52f, 0.44f, 0.96f, 1.f));
 
@@ -50,11 +54,12 @@ SettingsScreen::Tab settings::tabs::OpacityTab::build(SettingsScreen& screen) {
     tint.description = i18n.tr("settings.opacity.tint_desc",
         "Colours the opacity layer behind the top bar, panels, dialogs and "
         "capsules. Theme keeps whatever colour the active theme ships with.");
-    tint.options = colourNames;
-    tint.swatches = colourSwatches;
+    tint.options = tintNames;
+    tint.swatches = tintSwatches;
     tint.intVal = screen.m_opacityTint;
     tint.onChange = [&screen](SettingItem& self) {
-        screen.m_opacityTint = std::clamp(self.intVal, 0, 9);
+        screen.m_opacityTint = std::clamp(self.intVal, 0,
+                                          switchu::ui::accent::count());
         if (screen.m_opacityTintCb)
             screen.m_opacityTintCb(screen.m_opacityTint);
     };
@@ -88,7 +93,8 @@ SettingsScreen::Tab settings::tabs::OpacityTab::build(SettingsScreen& screen) {
     highlight.swatches = colourSwatches;
     highlight.intVal = screen.m_highlightTint;
     highlight.onChange = [&screen](SettingItem& self) {
-        screen.m_highlightTint = std::clamp(self.intVal, 0, 10);
+        screen.m_highlightTint = std::clamp(self.intVal, 0,
+                                            switchu::ui::accent::gradientOption());
         if (screen.m_highlightTintCb)
             screen.m_highlightTintCb(screen.m_highlightTint);
     };
@@ -101,9 +107,11 @@ SettingsScreen::Tab settings::tabs::OpacityTab::build(SettingsScreen& screen) {
         "First color in the animated highlight. Used when Accent color is Gradient.");
     gradientA.options = gradientNames;
     gradientA.swatches = gradientSwatches;
-    gradientA.intVal = std::clamp(screen.m_highlightGradientA, 1, 9) - 1;
+    gradientA.intVal = std::clamp(screen.m_highlightGradientA, 1,
+                                  switchu::ui::accent::count()) - 1;
     gradientA.onChange = [&screen](SettingItem& self) {
-        const int value = std::clamp(self.intVal, 0, 8) + 1;
+        const int value = std::clamp(self.intVal, 0,
+                                     switchu::ui::accent::count() - 1) + 1;
         screen.m_highlightGradientA = value;
         if (screen.m_highlightGradientACb)
             screen.m_highlightGradientACb(value);
@@ -117,9 +125,11 @@ SettingsScreen::Tab settings::tabs::OpacityTab::build(SettingsScreen& screen) {
         "Second color in the animated highlight. Pick a different color for the full effect.");
     gradientB.options = gradientNames;
     gradientB.swatches = gradientSwatches;
-    gradientB.intVal = std::clamp(screen.m_highlightGradientB, 1, 9) - 1;
+    gradientB.intVal = std::clamp(screen.m_highlightGradientB, 1,
+                                  switchu::ui::accent::count()) - 1;
     gradientB.onChange = [&screen](SettingItem& self) {
-        const int value = std::clamp(self.intVal, 0, 8) + 1;
+        const int value = std::clamp(self.intVal, 0,
+                                     switchu::ui::accent::count() - 1) + 1;
         screen.m_highlightGradientB = value;
         if (screen.m_highlightGradientBCb)
             screen.m_highlightGradientBCb(value);

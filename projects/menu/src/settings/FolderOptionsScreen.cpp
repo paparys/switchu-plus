@@ -6,6 +6,7 @@
 #include <nxui/core/Renderer.hpp>
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace {
 
@@ -30,7 +31,7 @@ FolderOptionsScreen::FolderOptionsScreen()
 
 void FolderOptionsScreen::setFolder(const FolderInfo& info) {
     m_folder = info;
-    m_folder.colorIndex = std::clamp(m_folder.colorIndex, 0, 7);
+    m_folder.colorIndex = switchu::folders::clampColorIndex(m_folder.colorIndex);
     m_folder.sizeIndex = std::clamp(m_folder.sizeIndex, 0, 2);
     m_folder.tileSizeIndex = std::clamp(m_folder.tileSizeIndex, 0, 4);
     m_folder.styleIndex = std::clamp(m_folder.styleIndex, 0,
@@ -70,19 +71,16 @@ void FolderOptionsScreen::buildTabs() {
     color.label = i18n.tr("folder.color", "Folder color");
     color.description = i18n.tr("folder.color_desc", "Choose the color used by this folder.");
     color.type = ItemType::Selector;
-    color.options = {
-        i18n.tr("folder.color_blue", "Blue"),
-        i18n.tr("folder.color_green", "Green"),
-        i18n.tr("folder.color_yellow", "Yellow"),
-        i18n.tr("folder.color_orange", "Orange"),
-        i18n.tr("folder.color_red", "Red"),
-        i18n.tr("folder.color_pink", "Pink"),
-        i18n.tr("folder.color_purple", "Purple"),
-        i18n.tr("folder.color_gray", "Gray"),
-    };
-    color.intVal = m_folder.colorIndex;
+    // Build names from the shared folder palette so the label the user reads
+    // and the colour the icon paints stay in the same order.
+    std::vector<std::string> colorNames;
+    colorNames.reserve(switchu::folders::count());
+    for (const auto& entry : switchu::folders::palette())
+        colorNames.push_back(i18n.tr(entry.key, entry.fallback));
+    color.options = std::move(colorNames);
+    color.intVal = switchu::folders::clampColorIndex(m_folder.colorIndex);
     color.onChange = [this](SettingItem& self) {
-        m_folder.colorIndex = std::clamp(self.intVal, 0, 7);
+        m_folder.colorIndex = switchu::folders::clampColorIndex(self.intVal);
         if (m_colorCb) m_colorCb(m_folder.colorIndex);
     };
     appearance.items.push_back(std::move(color));

@@ -98,6 +98,10 @@ public:
                               const Vec2* uvs, int count,
                               const Color& tint = Color::white());
     void drawTextureSub(const Texture* tex, const Rect& src, const Rect& dest, const Color& tint = Color::white());
+    /// Textured source rectangle mapped onto four arbitrary screen-space
+    /// corners (TL, TR, BR, BL). Used for rotated atlas sprites.
+    void drawTextureSubQuad(const Texture* tex, const Rect& src,
+                            const Vec2* corners, const Color& tint = Color::white());
     /// Draw an already framebuffer-shaped capture so it covers the panel under
     /// the current layout projection (wallpaper / leave splash in portrait).
     void drawTextureFramebufferCover(const Texture* tex, const Color& tint = Color::white(),
@@ -129,6 +133,32 @@ public:
                                        float scale = 1.f);
     void drawOffscreenRounded(int target, const Rect& dest, float radius,
                               const Color& tint = Color::white());
+    /// Soft procedural background: render into a sub-viewport of one of the
+    /// pattern targets (caller chooses the linear resolution) and composite only
+    /// that content rectangle with drawPatternTargetCover. The current layout
+    /// projection is kept, so the pattern is framebuffer-shaped in landscape and
+    /// Flip-Grip portrait. The targets cycle with the frame so a previous
+    /// composite read is never overwritten while still in flight. Capture/blur
+    /// never touch them.
+    static constexpr int patternTargetCount() { return GpuDevice::NUM_FB; }
+    static constexpr int patternTargetBase() {
+        return GpuDevice::NUM_OFFSCREEN - patternTargetCount();
+    }
+    static_assert(GpuDevice::NUM_OFFSCREEN == 3 + GpuDevice::NUM_FB,
+                  "offscreen layout: 3 shared targets + one pattern target per swapchain image");
+    /// Returns the target index to composite, or -1 when offscreen is absent.
+    int beginPatternTarget(float renderScale = 1.f);
+    void endPatternTarget();
+    /// Composite the used sub-rectangle of a completed pattern target. The UV
+    /// extent stays inside Renderer, so callers do not duplicate viewport math.
+    void drawPatternTargetCover(int target, const Color& tint = Color::white());
+    /// Monotonic tag for the shared pattern target pool. A caller may keep
+    /// sampling a completed pattern only while this value is unchanged; any
+    /// other pattern pass (or renderer reset) invalidates that cache.
+    std::uint64_t patternEpoch() const { return m_patternEpoch; }
+    // Changes whenever the descriptor table / GPU resources are rebuilt. A
+    // cached texture must rebuild rather than sampling a stale descriptor.
+    std::uint64_t resourceEpoch() const { return m_resourceEpoch; }
     void applyBlur(float radius = 1.0f, int passes = 2);
     void applyWave(float time, float amplitude, float frequency);
 
@@ -141,6 +171,15 @@ public:
     // Scissor/clip stack
     void pushClipRect(const Rect& r);
     void popClipRect();
+
+    // Scoped 2D rotation for procedural content that is normally drawn
+    // axis-aligned (folder chrome, widget faces, text). Every emitted vertex is
+    // rotated around the given logical-space centre until popRotation().
+    // Rounded rectangle/texture helpers fall back to polygon geometry while a
+    // rotation is active because the fragment rounded-box mask is axis-aligned.
+    void pushRotation(float radians, const Vec2& centre);
+    void popRotation();
+    bool rotationActive() const { return m_rotationDepth > 0; }
 
     // Screen dimensions (framebuffer)
     int width()  const { return m_gpu.width(); }
@@ -236,6 +275,8 @@ private:
     bool loadShaders();
     void setupSampler();
     void updateProjection();
+    void bindBlendFactors(DkBlendFactor srcColor, DkBlendFactor dstColor,
+                          DkBlendFactor srcAlpha, DkBlendFactor dstAlpha);
     void bindRenderTarget(int offscreenIdx);
     void restoreRenderTarget();
     void applyBlurRegion(float radius, int passes, const DkScissor* scissor);
@@ -259,6 +300,14 @@ private:
 
     // Clip stack
     std::vector<Rect> m_clipStack;
+    struct Rotation2D {
+        float cos = 1.f;
+        float sin = 0.f;
+        Vec2 centre{};
+    };
+    static constexpr int kMaxRotationDepth = 4;
+    Rotation2D m_rotationStack[kMaxRotationDepth]{};
+    int m_rotationDepth = 0;
 
     // Texture descriptor tracking
     int m_nextDescSlot = 0;
@@ -320,6 +369,12 @@ private:
     // Frame-scoped frosted backdrop shared by GlassPanel. Any other write to
     // offscreen 0 (fresh capture, blur, target bind) invalidates it.
     bool          m_sharedBackdropValid = false;
+    bool          m_patternTargetActive = false;
+    float         m_patternContentUvExtent = 1.f;
+    void drawOffscreenFramebufferCoverUv(int target, const Color& tint,
+                                         float scale, float uvExtent);
+    std::uint64_t m_patternEpoch = 0;
+    std::uint64_t m_resourceEpoch = 0;
     std::uint64_t m_sharedBackdropFrame = 0;
     float         m_sharedBackdropRadius = 0.f;
     int           m_sharedBackdropPasses = 0;

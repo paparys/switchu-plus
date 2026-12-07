@@ -119,9 +119,11 @@ SettingsScreen::Tab settings::tabs::ShortcutsTab::build(SettingsScreen& screen) 
         "First color of the moving gradient on the shortcut strip.");
     gradientA.options = gradientNames;
     gradientA.swatches = gradientSwatches;
-    gradientA.intVal = std::clamp(screen.m_shortcutGradientA, 1, 9) - 1;
+    gradientA.intVal = std::clamp(screen.m_shortcutGradientA, 1,
+                                  switchu::ui::accent::count()) - 1;
     gradientA.onChange = [&screen](SettingItem& self) {
-        const int value = std::clamp(self.intVal, 0, 8) + 1;
+        const int value = std::clamp(self.intVal, 0,
+                                     switchu::ui::accent::count() - 1) + 1;
         screen.m_shortcutGradientA = value;
         if (screen.m_shortcutGradientACb)
             screen.m_shortcutGradientACb(value);
@@ -136,9 +138,11 @@ SettingsScreen::Tab settings::tabs::ShortcutsTab::build(SettingsScreen& screen) 
         "full sweep.");
     gradientB.options = gradientNames;
     gradientB.swatches = gradientSwatches;
-    gradientB.intVal = std::clamp(screen.m_shortcutGradientB, 1, 9) - 1;
+    gradientB.intVal = std::clamp(screen.m_shortcutGradientB, 1,
+                                  switchu::ui::accent::count()) - 1;
     gradientB.onChange = [&screen](SettingItem& self) {
-        const int value = std::clamp(self.intVal, 0, 8) + 1;
+        const int value = std::clamp(self.intVal, 0,
+                                     switchu::ui::accent::count() - 1) + 1;
         screen.m_shortcutGradientB = value;
         if (screen.m_shortcutGradientBCb)
             screen.m_shortcutGradientBCb(value);

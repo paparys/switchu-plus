@@ -80,31 +80,38 @@ void SettingsScreen::setLockProfilesState(std::vector<LockProfileState> profiles
 }
 
 void SettingsScreen::refreshLockProfilesTab() {
-    constexpr int kLockTab = 17;
-    if (kLockTab >= static_cast<int>(m_tabs.size()))
+    // Resolve by stable key rather than by rail position; inserting another
+    // HOME tab must not silently point this refresh at the wrong section.
+    int lockTab = -1;
+    for (int i = 0; i < static_cast<int>(m_tabs.size()); ++i) {
+        if (m_tabs[static_cast<std::size_t>(i)].key == "lockscreen") {
+            lockTab = i;
+            break;
+        }
+    }
+    if (lockTab < 0)
         return;
-    if (kLockTab < static_cast<int>(m_loadingTabs.size()) &&
-        m_loadingTabs[kLockTab]) {
+    if (lockTab < static_cast<int>(m_loadingTabs.size()) &&
+        m_loadingTabs[lockTab]) {
         m_lockProfilesTabDirty = true;
         return;
     }
-
     // If the section is already cached, rebuild its rows so the toggle and
     // four step selectors describe the newly selected profile. A tab that has
     // not been opened yet will read the current state when it is built.
-    const bool loaded = kLockTab < static_cast<int>(m_loadedTabs.size()) &&
-                        m_loadedTabs[kLockTab];
-    if (!loaded && m_tabIndex != kLockTab)
+    const bool loaded = lockTab < static_cast<int>(m_loadedTabs.size()) &&
+                        m_loadedTabs[lockTab];
+    if (!loaded && m_tabIndex != lockTab)
         return;
 
-    Tab refreshed = buildTabNow(kLockTab);
-    refreshed.key = m_tabs[kLockTab].key;
-    m_tabs[kLockTab] = std::move(refreshed);
-    if (kLockTab < static_cast<int>(m_loadedTabs.size()))
-        m_loadedTabs[kLockTab] = true;
-    if (kLockTab < static_cast<int>(m_cachedTabContentWidgets.size()))
-        m_cachedTabContentWidgets[kLockTab].clear();
-    if (m_tabIndex == kLockTab) {
+    Tab refreshed = buildTabNow(lockTab);
+    refreshed.key = m_tabs[lockTab].key;
+    m_tabs[lockTab] = std::move(refreshed);
+    if (lockTab < static_cast<int>(m_loadedTabs.size()))
+        m_loadedTabs[lockTab] = true;
+    if (lockTab < static_cast<int>(m_cachedTabContentWidgets.size()))
+        m_cachedTabContentWidgets[lockTab].clear();
+    if (m_tabIndex == lockTab) {
         clampContentIdx();
         rebuildContentItems();
     }
@@ -174,6 +181,8 @@ void SettingsScreen::buildTabs() {
          .glyph = TabGlyph::Themes,
          .group = i18n.tr("settings.groups.home", "Home Menu"), .groupIcon = 1,
          .key = "backgrounds"},
+        {.name = i18n.tr("settings.tabs.launch", "Launch Animations"),
+         .glyph = TabGlyph::Launch, .key = "launch"},
         {.name = i18n.tr("settings.tabs.appearance", "Icons & Wallpaper"),
          .glyph = TabGlyph::Image, .key = "appearance"},
         {.name = i18n.tr("settings.tabs.steamgriddb", "SteamGridDB"),
@@ -362,6 +371,7 @@ SettingsScreen::Tab SettingsScreen::buildTabNow(int tabIndex) {
     else if (key == "steamgriddb") tab = settings::tabs::SteamGridDbTab::build(*this);
     else if (key == "about") tab = settings::tabs::AboutTab::build(*this);
     else if (key == "backgrounds") tab = settings::tabs::BackgroundsTab::build(*this);
+    else if (key == "launch") tab = settings::tabs::LaunchTab::build(*this);
     else if (key == "appearance") tab = settings::tabs::AppearanceTab::build(*this);
     else if (key == "carousel") tab = settings::tabs::CarouselMovementTab::build(*this);
     else if (key == "treatment") tab = settings::tabs::TreatmentTab::build(*this);
@@ -377,28 +387,18 @@ SettingsScreen::Tab SettingsScreen::buildTabNow(int tabIndex) {
     return tab;
 }
 
-namespace {
-TabbedOverlayScreen::TabGlyph settingsGlyphForIndex(int tabIndex) {
-    using G = TabbedOverlayScreen::TabGlyph;
-    static constexpr G kGlyphs[] = {
-        G::System, G::Accessibility, G::Storage, G::Audio, G::Display, G::Internet,
-        G::SteamGridDb, G::Controllers, G::Bluetooth, G::Sleep, G::About,
-    };
-    if (tabIndex < 0 || tabIndex >= (int)(sizeof(kGlyphs) / sizeof(kGlyphs[0])))
-        return G::None;
-    return kGlyphs[tabIndex];
-}
-} // namespace
-
 SettingsScreen::Tab SettingsScreen::makeLoadingTab(int tabIndex) const {
     Tab tab;
     if (tabIndex >= 0 && tabIndex < static_cast<int>(m_tabs.size())) {
-        tab.name = m_tabs[static_cast<std::size_t>(tabIndex)].name;
-        tab.key = m_tabs[static_cast<std::size_t>(tabIndex)].key;
+        const auto& source = m_tabs[static_cast<std::size_t>(tabIndex)];
+        tab.name = source.name;
+        tab.key = source.key;
+        // Keep the real tab mark while its contents load. The old positional
+        // table drifted out of sync with the rail and showed the wrong glyph.
+        tab.glyph = source.glyph;
     } else {
         tab.name = nxui::I18n::instance().tr("common.loading", "Loading");
     }
-    tab.glyph = settingsGlyphForIndex(tabIndex);
 
     SettingItem item;
     item.label = nxui::I18n::instance().tr("common.loading", "Loading...");

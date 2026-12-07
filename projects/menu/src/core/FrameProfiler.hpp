@@ -14,7 +14,7 @@ struct ScopedPass {
     ~ScopedPass();
 };
 
-// Call once per presented frame with the frame delta. Every 300 frames a
+// Call once per presented frame with the frame delta. Every 900 frames a
 // summary of the frame time and the named passes is written to the debug log.
 void tick(float frameSeconds);
 

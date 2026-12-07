@@ -2,8 +2,11 @@
 
 #include "TabbedOverlayScreen.hpp"
 #include "core/AppLayoutMode.hpp"
+#include <ui/AccentPalette.hpp>
+#include <ui/GradientStyle.hpp>
 #include "core/HomeOrientation.hpp"
 #include "widgets/LockClockFonts.hpp"
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <future>
@@ -26,6 +29,7 @@ class StyleTab;
 class AppearanceTab;
 class CarouselMovementTab;
 class BackgroundsTab;
+class LaunchTab;
 class ShortcutsTab;
 class AllAppsTab;
 class OpacityTab;
@@ -280,14 +284,16 @@ public:
     void onHighlightGradientColorAChange(IntCb cb) { m_highlightGradientACb = std::move(cb); }
     void onHighlightGradientColorBChange(IntCb cb) { m_highlightGradientBCb = std::move(cb); }
     void onHighlightThicknessChange(IntCb cb) { m_highlightThicknessCb = std::move(cb); }
-    void setHighlightTint(int tint) { m_highlightTint = std::clamp(tint, 0, 10); }
+    void setHighlightTint(int tint) {
+        m_highlightTint = std::clamp(tint, 0, switchu::ui::accent::gradientOption());
+    }
     void setHighlightGradientState(int a, int b, int thicknessPx) {
-        m_highlightGradientA = std::clamp(a, 1, 9);
-        m_highlightGradientB = std::clamp(b, 1, 9);
+        m_highlightGradientA = std::clamp(a, 1, switchu::ui::accent::count());
+        m_highlightGradientB = std::clamp(b, 1, switchu::ui::accent::count());
         m_highlightThicknessPx = std::clamp(thicknessPx, 1, 8);
     }
     void setOpacityState(int tint, bool solid) {
-        m_opacityTint = std::clamp(tint, 0, 9);
+        m_opacityTint = std::clamp(tint, 0, switchu::ui::accent::count());
         m_opacitySolid = solid;
     }
     void onCarouselFadeChange(IntCb cb) { m_carouselFadeCb = std::move(cb); }
@@ -323,6 +329,89 @@ public:
     }
     void onBackgroundDriftChange(BoolCb cb) { m_backgroundDriftCb = std::move(cb); }
     void onBackgroundDriftSpeedChange(IntCb cb) { m_backgroundDriftSpeedCb = std::move(cb); }
+    void onBackgroundGradientChange(BoolCb cb) {
+        m_backgroundGradientCb = std::move(cb);
+    }
+    void onBackgroundGradientColorAChange(IntCb cb) {
+        m_backgroundGradientColorACb = std::move(cb);
+    }
+    void onBackgroundGradientColorBChange(IntCb cb) {
+        m_backgroundGradientColorBCb = std::move(cb);
+    }
+    void onBackgroundGradientColorCChange(IntCb cb) {
+        m_backgroundGradientColorCCb = std::move(cb);
+    }
+    void onBackgroundGradientColorDChange(IntCb cb) {
+        m_backgroundGradientColorDCb = std::move(cb);
+    }
+    void onBackgroundGradientColorEChange(IntCb cb) {
+        m_backgroundGradientColorECb = std::move(cb);
+    }
+    void onBackgroundGradientColorCountChange(IntCb cb) {
+        m_backgroundGradientColorCountCb = std::move(cb);
+    }
+    void onBackgroundGradientBaseColorChange(IntCb cb) {
+        m_backgroundGradientBaseColorCb = std::move(cb);
+    }
+    void onBackgroundGradientBaseMixChange(IntCb cb) {
+        m_backgroundGradientBaseMixCb = std::move(cb);
+    }
+    void onBackgroundGradientStyleChange(IntCb cb) {
+        m_backgroundGradientStyleCb = std::move(cb);
+    }
+    // Per-style tuning. The style index is passed along because the slider
+    // always edits the style that is currently selected.
+    void onBackgroundGradientStyleSpeedChange(std::function<void(int, int)> cb) {
+        m_backgroundGradientStyleSpeedCb = std::move(cb);
+    }
+    void onBackgroundGradientStyleIntensityChange(std::function<void(int, int)> cb) {
+        m_backgroundGradientStyleIntensityCb = std::move(cb);
+    }
+    void onBackgroundGradientStyleScaleChange(std::function<void(int, int)> cb) {
+        m_backgroundGradientStyleScaleCb = std::move(cb);
+    }
+    void onBackgroundGradientStyleDetailChange(std::function<void(int, int)> cb) {
+        m_backgroundGradientStyleDetailCb = std::move(cb);
+    }
+    void onBackgroundGradientStyleClosenessChange(std::function<void(int, int)> cb) {
+        m_backgroundGradientStyleClosenessCb = std::move(cb);
+    }
+    void onBackgroundGradientStyleVariationChange(std::function<void(int, int)> cb) {
+        m_backgroundGradientStyleVariationCb = std::move(cb);
+    }
+    void onBackgroundGradientSpecksChange(BoolCb cb) {
+        m_backgroundGradientSpecksCb = std::move(cb);
+    }
+    void onBackgroundGradientSpeckAmountChange(IntCb cb) {
+        m_backgroundGradientSpeckAmountCb = std::move(cb);
+    }
+    void onBackgroundGradientSpeckSpeedChange(IntCb cb) {
+        m_backgroundGradientSpeckSpeedCb = std::move(cb);
+    }
+    void onBackgroundGradientSpeckSizeChange(IntCb cb) {
+        m_backgroundGradientSpeckSizeCb = std::move(cb);
+    }
+    void onBackgroundGradientSpeckDirectionChange(IntCb cb) {
+        m_backgroundGradientSpeckDirectionCb = std::move(cb);
+    }
+    void onBackgroundGradientSpeckRandomSizeChange(BoolCb cb) {
+        m_backgroundGradientSpeckRandomSizeCb = std::move(cb);
+    }
+    void onBackgroundGradientSpeckRandomGlowChange(BoolCb cb) {
+        m_backgroundGradientSpeckRandomGlowCb = std::move(cb);
+    }
+    void onLaunchAnimationStyleChange(IntCb cb) {
+        m_launchAnimationStyleCb = std::move(cb);
+    }
+    void onLaunchAnimationSpeedChange(IntCb cb) {
+        m_launchAnimationSpeedCb = std::move(cb);
+    }
+    void onLaunchAnimationIntensityChange(IntCb cb) {
+        m_launchAnimationIntensityCb = std::move(cb);
+    }
+    void onLaunchAnimationFadeChange(IntCb cb) {
+        m_launchAnimationFadeMsCb = std::move(cb);
+    }
     void setIconPresentationState(int corners, int gridNudge, int lineNudge,
                                   int iconScale = 100, int iconSpacing = 0,
                                   int carouselShrink = 50, int lineNudgeX = 0,
@@ -348,6 +437,198 @@ public:
     }
     void setBackgroundShapesState(bool on) { m_backgroundShapes = on; }
     bool backgroundShapes() const { return m_backgroundShapes; }
+    void setBackgroundGradientState(bool on, int colorA, int colorB,
+                                    int colorC, int colorD, int colorE,
+                                    int colorCount, int style) {
+        m_backgroundGradientAnimated = on;
+        m_backgroundGradientColorA = std::clamp(colorA, 1, switchu::ui::accent::count());
+        m_backgroundGradientColorB = std::clamp(colorB, 1, switchu::ui::accent::count());
+        m_backgroundGradientColorC = std::clamp(colorC, 1, switchu::ui::accent::count());
+        m_backgroundGradientColorD = std::clamp(colorD, 1, switchu::ui::accent::count());
+        m_backgroundGradientColorE = std::clamp(colorE, 1, switchu::ui::accent::count());
+        m_backgroundGradientColorCount = std::clamp(colorCount, 1,
+                                                    switchu::ui::kGradientColorSlots);
+        m_backgroundGradientStyle = std::clamp(style, 0,
+                                               switchu::ui::kGradientStyleCount - 1);
+    }
+    void setBackgroundGradientBaseState(int color, int mix) {
+        m_backgroundGradientBaseColor = std::clamp(color, 0, switchu::ui::accent::count());
+        m_backgroundGradientBaseMix = std::clamp(mix, 0, 100);
+    }
+    void setBackgroundGradientSpecksState(bool on, int amount, int speed,
+                                          int direction = 0,
+                                          bool randomSize = true,
+                                          bool randomGlow = true,
+                                          int sizePct = 100) {
+        m_backgroundGradientSpecks = on;
+        m_backgroundGradientSpeckAmount = std::clamp(amount, 0, 100);
+        m_backgroundGradientSpeckSpeed = std::clamp(speed, 1, 100);
+        m_backgroundGradientSpeckSize = std::clamp(sizePct, 25, 200);
+        m_backgroundGradientSpeckDirection = std::clamp(direction, 0, 4);
+        m_backgroundGradientSpeckRandomSize = randomSize;
+        m_backgroundGradientSpeckRandomGlow = randomGlow;
+    }
+    // One style at a time: the tab pushes the whole set so the sliders it is
+    // not editing keep their values.
+    void setBackgroundGradientStyleTuningState(int style, int speed, int intensity,
+                                              int scale, int detail, int closeness,
+                                              int variation) {
+        const int index = std::clamp(style, 0, switchu::ui::kGradientStyleCount - 1);
+        auto& tuning = m_backgroundGradientStyleTuning[static_cast<std::size_t>(index)];
+        tuning.speed = std::clamp(speed, 25, 200);
+        tuning.intensity = std::clamp(intensity, 0, 150);
+        tuning.scale = std::clamp(scale, 50, 200);
+        tuning.detail = std::clamp(detail, 25, 175);
+        tuning.closeness = std::clamp(closeness, 25, 200);
+        tuning.variation = std::clamp(variation, 0, 200);
+    }
+    int backgroundGradientStyleSpeed(int style) const {
+        return m_backgroundGradientStyleTuning[static_cast<std::size_t>(
+            std::clamp(style, 0, switchu::ui::kGradientStyleCount - 1))].speed;
+    }
+    int backgroundGradientStyleIntensity(int style) const {
+        return m_backgroundGradientStyleTuning[static_cast<std::size_t>(
+            std::clamp(style, 0, switchu::ui::kGradientStyleCount - 1))].intensity;
+    }
+    int backgroundGradientStyleScale(int style) const {
+        return m_backgroundGradientStyleTuning[static_cast<std::size_t>(
+            std::clamp(style, 0, switchu::ui::kGradientStyleCount - 1))].scale;
+    }
+    int backgroundGradientStyleDetail(int style) const {
+        return m_backgroundGradientStyleTuning[static_cast<std::size_t>(
+            std::clamp(style, 0, switchu::ui::kGradientStyleCount - 1))].detail;
+    }
+    int backgroundGradientStyleCloseness(int style) const {
+        return m_backgroundGradientStyleTuning[static_cast<std::size_t>(
+            std::clamp(style, 0, switchu::ui::kGradientStyleCount - 1))].closeness;
+    }
+    int backgroundGradientStyleVariation(int style) const {
+        return m_backgroundGradientStyleTuning[static_cast<std::size_t>(
+            std::clamp(style, 0, switchu::ui::kGradientStyleCount - 1))].variation;
+    }
+    int backgroundGradientBaseColor() const { return m_backgroundGradientBaseColor; }
+    int backgroundGradientBaseMix() const { return m_backgroundGradientBaseMix; }
+    bool backgroundGradientSpecks() const { return m_backgroundGradientSpecks; }
+    int backgroundGradientSpeckAmount() const { return m_backgroundGradientSpeckAmount; }
+    int backgroundGradientSpeckSpeed() const { return m_backgroundGradientSpeckSpeed; }
+    int backgroundGradientSpeckSize() const { return m_backgroundGradientSpeckSize; }
+    int backgroundGradientSpeckDirection() const {
+        return m_backgroundGradientSpeckDirection;
+    }
+    bool backgroundGradientSpeckRandomSize() const {
+        return m_backgroundGradientSpeckRandomSize;
+    }
+    bool backgroundGradientSpeckRandomGlow() const {
+        return m_backgroundGradientSpeckRandomGlow;
+    }
+    void setLaunchAnimationState(int style, int speed, int intensity, int fadeMs) {
+        m_launchAnimationStyle = std::clamp(style, 0, 3);
+        m_launchAnimationSpeed = std::clamp(speed, 50, 150);
+        m_launchAnimationIntensity = std::clamp(intensity, 0, 100);
+        m_launchAnimationFadeMs = std::clamp(fadeMs, 80, 800);
+    }
+    int launchAnimationStyle() const { return m_launchAnimationStyle; }
+    int launchAnimationSpeed() const { return m_launchAnimationSpeed; }
+    int launchAnimationIntensity() const { return m_launchAnimationIntensity; }
+    int launchAnimationFadeMs() const { return m_launchAnimationFadeMs; }
+    bool backgroundGradientAnimated() const { return m_backgroundGradientAnimated; }
+    int backgroundGradientColorA() const { return m_backgroundGradientColorA; }
+    int backgroundGradientColorB() const { return m_backgroundGradientColorB; }
+    int backgroundGradientColorC() const { return m_backgroundGradientColorC; }
+    int backgroundGradientColorD() const { return m_backgroundGradientColorD; }
+    int backgroundGradientColorE() const { return m_backgroundGradientColorE; }
+    int backgroundGradientColorCount() const { return m_backgroundGradientColorCount; }
+    int backgroundGradientStyle() const { return m_backgroundGradientStyle; }
+    void notifyBackgroundGradient(bool on) {
+        if (m_backgroundGradientCb) m_backgroundGradientCb(on);
+    }
+    void notifyBackgroundGradientColorA(int color) {
+        if (m_backgroundGradientColorACb) m_backgroundGradientColorACb(color);
+    }
+    void notifyBackgroundGradientColorB(int color) {
+        if (m_backgroundGradientColorBCb) m_backgroundGradientColorBCb(color);
+    }
+    void notifyBackgroundGradientColorC(int color) {
+        if (m_backgroundGradientColorCCb) m_backgroundGradientColorCCb(color);
+    }
+    void notifyBackgroundGradientColorD(int color) {
+        if (m_backgroundGradientColorDCb) m_backgroundGradientColorDCb(color);
+    }
+    void notifyBackgroundGradientColorE(int color) {
+        if (m_backgroundGradientColorECb) m_backgroundGradientColorECb(color);
+    }
+    void notifyBackgroundGradientColorCount(int count) {
+        if (m_backgroundGradientColorCountCb) m_backgroundGradientColorCountCb(count);
+    }
+    void notifyBackgroundGradientBaseColor(int color) {
+        if (m_backgroundGradientBaseColorCb) m_backgroundGradientBaseColorCb(color);
+    }
+    void notifyBackgroundGradientBaseMix(int mix) {
+        if (m_backgroundGradientBaseMixCb) m_backgroundGradientBaseMixCb(mix);
+    }
+    void notifyBackgroundGradientStyle(int style) {
+        if (m_backgroundGradientStyleCb) m_backgroundGradientStyleCb(style);
+    }
+    void notifyBackgroundGradientStyleSpeed(int style, int speed) {
+        if (m_backgroundGradientStyleSpeedCb)
+            m_backgroundGradientStyleSpeedCb(style, speed);
+    }
+    void notifyBackgroundGradientStyleIntensity(int style, int intensity) {
+        if (m_backgroundGradientStyleIntensityCb)
+            m_backgroundGradientStyleIntensityCb(style, intensity);
+    }
+    void notifyBackgroundGradientStyleScale(int style, int scale) {
+        if (m_backgroundGradientStyleScaleCb)
+            m_backgroundGradientStyleScaleCb(style, scale);
+    }
+    void notifyBackgroundGradientStyleDetail(int style, int detail) {
+        if (m_backgroundGradientStyleDetailCb)
+            m_backgroundGradientStyleDetailCb(style, detail);
+    }
+    void notifyBackgroundGradientStyleCloseness(int style, int closeness) {
+        if (m_backgroundGradientStyleClosenessCb)
+            m_backgroundGradientStyleClosenessCb(style, closeness);
+    }
+    void notifyBackgroundGradientStyleVariation(int style, int variation) {
+        if (m_backgroundGradientStyleVariationCb)
+            m_backgroundGradientStyleVariationCb(style, variation);
+    }
+    void notifyBackgroundGradientSpecks(bool on) {
+        if (m_backgroundGradientSpecksCb) m_backgroundGradientSpecksCb(on);
+    }
+    void notifyBackgroundGradientSpeckAmount(int amount) {
+        if (m_backgroundGradientSpeckAmountCb) m_backgroundGradientSpeckAmountCb(amount);
+    }
+    void notifyBackgroundGradientSpeckSpeed(int speed) {
+        if (m_backgroundGradientSpeckSpeedCb) m_backgroundGradientSpeckSpeedCb(speed);
+    }
+    void notifyBackgroundGradientSpeckSize(int sizePct) {
+        if (m_backgroundGradientSpeckSizeCb) m_backgroundGradientSpeckSizeCb(sizePct);
+    }
+    void notifyBackgroundGradientSpeckDirection(int direction) {
+        if (m_backgroundGradientSpeckDirectionCb)
+            m_backgroundGradientSpeckDirectionCb(direction);
+    }
+    void notifyBackgroundGradientSpeckRandomSize(bool on) {
+        if (m_backgroundGradientSpeckRandomSizeCb)
+            m_backgroundGradientSpeckRandomSizeCb(on);
+    }
+    void notifyBackgroundGradientSpeckRandomGlow(bool on) {
+        if (m_backgroundGradientSpeckRandomGlowCb)
+            m_backgroundGradientSpeckRandomGlowCb(on);
+    }
+    void notifyLaunchAnimationStyle(int style) {
+        if (m_launchAnimationStyleCb) m_launchAnimationStyleCb(style);
+    }
+    void notifyLaunchAnimationSpeed(int speed) {
+        if (m_launchAnimationSpeedCb) m_launchAnimationSpeedCb(speed);
+    }
+    void notifyLaunchAnimationIntensity(int intensity) {
+        if (m_launchAnimationIntensityCb) m_launchAnimationIntensityCb(intensity);
+    }
+    void notifyLaunchAnimationFade(int fadeMs) {
+        if (m_launchAnimationFadeMsCb) m_launchAnimationFadeMsCb(fadeMs);
+    }
     void setBackgroundShapes(bool on) { m_backgroundShapes = on; }
     void setHeroFadeInState(int ms) { m_heroFadeInMs = std::clamp(ms, 0, 10000); }
     void setHeroFadeInMs(int ms) { m_heroFadeInMs = std::clamp(ms, 0, 10000); }
@@ -409,8 +690,8 @@ public:
     void setShortcutStripState(bool on) { m_shortcutStrip = on; }
     void setShortcutGradientState(bool on, int a, int b) {
         m_shortcutGradient = on;
-        m_shortcutGradientA = std::clamp(a, 1, 9);
-        m_shortcutGradientB = std::clamp(b, 1, 9);
+        m_shortcutGradientA = std::clamp(a, 1, switchu::ui::accent::count());
+        m_shortcutGradientB = std::clamp(b, 1, switchu::ui::accent::count());
     }
     void setShortcutFlushTopState(bool on) { m_shortcutFlushTop = on; }
     void setShortcutNudgeYState(int px) {
@@ -512,6 +793,9 @@ public:
     void onSteamGridDbPosterInLineChange(BoolCb cb) {
         m_steamGridDbPosterInLineCb = std::move(cb);
     }
+    void onFanPosterChange(BoolCb cb) {
+        m_fanPosterCb = std::move(cb);
+    }
     void onSteamGridDbLogoInLineChange(BoolCb cb) {
         m_steamGridDbLogoInLineCb = std::move(cb);
     }
@@ -578,13 +862,15 @@ public:
                              bool showInFolders = true,
                              bool showPosterInDynamicLine = true,
                              bool showLogoInDynamicLine = true,
-                             bool showHeroes = true) {
+                             bool showHeroes = true,
+                             bool fanPosterCards = false) {
         m_steamGridDbEnabled = enabled;
         m_steamGridDbHasApiKey = hasApiKey;
         m_steamGridDbShowInGrid = showInGrid;
         m_steamGridDbShowInDynamicLine = showInDynamicLine;
         m_steamGridDbShowInFolders = showInFolders;
         m_steamGridDbShowPosterInDynamicLine = showPosterInDynamicLine;
+        m_steamGridDbFanPoster = fanPosterCards;
         m_steamGridDbShowLogoInDynamicLine = showLogoInDynamicLine;
         m_steamGridDbShowHeroes = showHeroes;
     }
@@ -621,6 +907,7 @@ private:
     friend class settings::tabs::AboutTab;
     friend class settings::tabs::AppearanceTab;
     friend class settings::tabs::CarouselMovementTab;
+    friend class settings::tabs::LaunchTab;
     friend class settings::tabs::LayoutTab;
     friend class settings::tabs::TreatmentTab;
     friend class settings::tabs::StyleTab;
@@ -746,15 +1033,66 @@ private:
     BoolCb m_backgroundDriftCb;
     IntCb m_backgroundDriftSpeedCb;
     BoolCb m_backgroundShapesCb;
+    BoolCb m_backgroundGradientCb;
+    IntCb m_backgroundGradientColorACb;
+    IntCb m_backgroundGradientColorBCb;
+    IntCb m_backgroundGradientColorCCb;
+    IntCb m_backgroundGradientColorDCb;
+    IntCb m_backgroundGradientColorECb;
+    IntCb m_backgroundGradientColorCountCb;
+    IntCb m_backgroundGradientBaseColorCb;
+    IntCb m_backgroundGradientBaseMixCb;
+    IntCb m_backgroundGradientStyleCb;
+    std::function<void(int, int)> m_backgroundGradientStyleSpeedCb;
+    std::function<void(int, int)> m_backgroundGradientStyleIntensityCb;
+    std::function<void(int, int)> m_backgroundGradientStyleScaleCb;
+    std::function<void(int, int)> m_backgroundGradientStyleDetailCb;
+    std::function<void(int, int)> m_backgroundGradientStyleClosenessCb;
+    std::function<void(int, int)> m_backgroundGradientStyleVariationCb;
+    BoolCb m_backgroundGradientSpecksCb;
+    IntCb m_backgroundGradientSpeckAmountCb;
+    IntCb m_backgroundGradientSpeckSpeedCb;
+    IntCb m_backgroundGradientSpeckSizeCb;
+    IntCb m_backgroundGradientSpeckDirectionCb;
+    BoolCb m_backgroundGradientSpeckRandomSizeCb;
+    BoolCb m_backgroundGradientSpeckRandomGlowCb;
+    IntCb m_launchAnimationStyleCb;
+    IntCb m_launchAnimationSpeedCb;
+    IntCb m_launchAnimationIntensityCb;
+    IntCb m_launchAnimationFadeMsCb;
     IntCb m_heroFadeInMsCb;
     bool m_backgroundDrift = false;
     int m_backgroundDriftSpeed = 35;
     bool m_backgroundShapes = true;
+    bool m_backgroundGradientAnimated = false;
+    int m_backgroundGradientColorCount = 2;
+    int m_backgroundGradientBaseColor = 0;
+    int m_backgroundGradientBaseMix = 100;
+    int m_backgroundGradientStyle = 0;
+    std::array<switchu::ui::GradientStyleTuning, switchu::ui::kGradientStyleCount>
+        m_backgroundGradientStyleTuning {};
+    int m_backgroundGradientColorA = 1;
+    int m_backgroundGradientColorB = 9;
+    int m_backgroundGradientColorC = 8;
+    int m_backgroundGradientColorD = 6;
+    int m_backgroundGradientColorE = 4;
+    bool m_backgroundGradientSpecks = true;
+    int m_backgroundGradientSpeckAmount = 55;
+    int m_backgroundGradientSpeckSpeed = 35;
+    int m_backgroundGradientSpeckSize = 100;
+    int m_backgroundGradientSpeckDirection = 0;
+    bool m_backgroundGradientSpeckRandomSize = true;
+    bool m_backgroundGradientSpeckRandomGlow = true;
+    int m_launchAnimationStyle = 0;
+    int m_launchAnimationSpeed = 100;
+    int m_launchAnimationIntensity = 100;
+    int m_launchAnimationFadeMs = 250;
     int m_heroFadeInMs = 3000;
     BoolCb m_steamGridDbEnabledCb;
     BoolCb m_steamGridDbShowHeroesCb;
     std::function<void(bool, bool, bool)> m_steamGridDbViewFlagsCb;
     BoolCb m_steamGridDbPosterInLineCb;
+    BoolCb m_fanPosterCb;
     BoolCb m_steamGridDbLogoInLineCb;
     IntCb m_steamGridDbHeroQualityCb;
     IntCb m_steamGridDbHeroBlurCb;
@@ -864,6 +1202,7 @@ private:
     bool m_steamGridDbShowInDynamicLine = true;
     bool m_steamGridDbShowInFolders = true;
     bool m_steamGridDbShowPosterInDynamicLine = true;
+    bool m_steamGridDbFanPoster = false;
     bool m_steamGridDbShowLogoInDynamicLine = true;
     int m_steamGridDbHeroQuality = 2;
     int m_steamGridDbHeroBlur = 0;

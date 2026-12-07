@@ -13,6 +13,7 @@
 #include <vector>
 #include <functional>
 #include <algorithm>
+#include <cmath>
 
 class OverlayDialog;
 
@@ -82,12 +83,26 @@ public:
         Palette,
         Shortcut,
         EyeOff,
+        Launch,
     };
 
     virtual void show();
     void hide();
     bool isActive() const { return m_active || m_animating; }
     bool isFullyVisible() const { return m_active && !m_animating; }
+    // True while the tab rail or content list is gliding, flinging or being
+    // touched. HOME freezes its animated background pattern for this stretch
+    // so Settings scrolling never pays the shader/target barrier either.
+    bool isScrollMotionActive() const {
+        constexpr float kEpsilon = 0.5f;
+        return std::abs(m_scrollVel) > kEpsilon ||
+               std::abs(m_scrollMomentum) > kEpsilon ||
+               std::abs(m_tabScrollVel) > kEpsilon ||
+               std::abs(m_tabScrollMomentum) > kEpsilon ||
+               std::abs(m_touchScrollVel) > kEpsilon ||
+               m_touchScrolling ||
+               m_contentSlideAnim.value() < 0.999f;
+    }
     bool fullscreenPanel() const { return m_fullscreenPanel; }
     // A frozen HOME frame is stored in offscreen target 2 while this fullscreen
     // overlay is open, so HOME can stop rendering underneath it.

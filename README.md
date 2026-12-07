@@ -8,7 +8,7 @@
     <img src="https://img.shields.io/static/v1?label=license&message=GPLV3&labelColor=111111&color=0057da&style=for-the-badge" alt="License">
   </a>
   <a rel="VERSION" href="https://github.com/paparys/switchu-plus/releases">
-    <img src="https://img.shields.io/static/v1?label=version&message=1.4.2--plus.2&labelColor=111111&color=06f&style=for-the-badge" alt="Version">
+    <img src="https://img.shields.io/static/v1?label=version&message=1.4.2--plus.3&labelColor=111111&color=06f&style=for-the-badge" alt="Version">
   </a>
   <a rel="BUILD" href="https://github.com/paparys/switchu-plus/actions">
       <img src="https://img.shields.io/github/actions/workflow/status/paparys/switchu-plus/switch.yml?branch=master&labelColor=111111&color=06f&style=for-the-badge" alt="Build">
@@ -26,7 +26,7 @@ included manager.
 > [SwitchU by PoloNX](https://github.com/PoloNX/SwitchU), published as
 > **SwitchU Plus** in [`paparys/switchu-plus`](https://github.com/paparys/switchu-plus)
 > and based on upstream v1.4.2. Fork work lives on the `master` branch and is
-> released as `1.4.2-plus.2`. The original project, design and code remain
+> released as `1.4.2-plus.3`. The original project, design and code remain
 > credited to PoloNX and the upstream contributors. Fork-specific changes are
 > maintained by [@paparys](https://github.com/paparys) under the same GPLv3
 > license. This is not an official upstream release.
@@ -151,9 +151,9 @@ card.
   name, then pick a result to jump to its HOME tile.
 - **Minus** or **Change View** cycles **Carousel**, **Shelf (5x2)**,
   **Showcase (3x2)**, **Poster Wall (6x2)**, **Deck (3x2 wide)**, **Cover
-  (2x2)**, **Metro (4x3)**, **Grid (5x3)**, **Flow (poster coverflow)** and
-  **List (rows)**. Inside a folder it toggles the folder's grid and single-row
-  views.
+  (2x2)**, **Metro (4x3)**, **Grid (5x3)**, **Flow (poster coverflow)**, **Fan
+  (center stage)** and **List (rows)**. Inside a folder it toggles the folder's
+  grid and single-row views.
 - **Quick Settings** opens from the battery widget and provides brightness,
   volume, network, music and power controls.
 - **Theme Shop** in the sidebar opens the installed and community theme store.
@@ -166,7 +166,45 @@ card.
 This fork is now **SwitchU Plus** and is based on upstream SwitchU v1.4.2.
 Full release notes for every build live in [CHANGELOG.md](CHANGELOG.md).
 
-**This update (`1.4.2-plus.2`)**
+**Latest release (`1.4.2-plus.3`, 2026-12-07)**
+
+- **Fan HOME layout.** A center-stage row with the focused game large and
+  upright, two angled neighbours either side stepping down into a shallow arc,
+  and the rest dissolving outwards. Fan follows the single-row poster setting
+  and uses the same 2:3 SteamGridDB posters by default; **Force poster cards
+  in Fan layout** also forces posters when single-row poster artwork is off.
+  Turn both poster options off for square cards. Games, folders and widgets
+  all take the same turned silhouette. **Minus** or **Change View** cycles to
+  it with the other HOME layouts.
+- **Launch Animations settings.** A new **Launch Animations** tab chooses the
+  cold-launch hand-off: **Zoom**, **Fade**, **Slide** or **Pulse**, with
+  **Animation speed** (50–150%), **Motion amount** (0–100%) and **Fade to
+  black** (80–800 ms) controls. Resuming a suspended game keeps its short
+  black fade; the selected transition plays on a cold launch.
+- **Animated background gradients, expanded.** **Settings → Backgrounds**
+  offers nine styles — **Sweep**, **Hoops**, **Dots**, **Curves**, **Lines**,
+  **Splotches**, **Spiral**, **PS3** and **Mesh** — with **1–5 gradient
+  colors**, a separate **Main background color** and strength, and per-style
+  tuning for speed, strength, scale, detail, closeness and variation. PS3 is
+  a silk-sheet homage to the PS3 XMB; Mesh is a soft multi-point field. The
+  animation keeps moving while the carousel scrolls, and off keeps the theme's
+  static gradient.
+- **Adjustable floating specks.** The background motes gain **Speck
+  density**, **Speck drift speed**, a **Speck size** slider (25–200%), a
+  **Speck direction** selector (**Up**, **Down**, **Left**, **Right** or
+  **Random**), and **Random speck size** and **Random speck glow** toggles.
+  Random gives every mote its own sideways-or-diagonal heading and re-rolls
+  between passes; it never sends one straight up or down. The size slider
+  scales the existing random sizes rather than flattening their variation.
+- **YouTube Music and Discord clients.** The sidebar gains **YouTube Music**
+  and **Discord** shortcuts. YouTube Music opens on Switube's online **Discover**
+  feed, searches YouTube Music for songs, and plays any track; **Y** switches
+  to the saved **Downloads** library. The SD package ships the matching sysmodule and
+  app, and playback continues in the background. Discord opens the
+  SwitchCord-derived panel with QR sign-in, DMs, servers, channels, message
+  history and replies; it keeps the account on the console for the next boot.
+
+**Previous update (`1.4.2-plus.2`)**
 
 - **Bottom game card.** An optional card under the cover row shows the focused
   game's cover, play time, version and a Play button, with a "..." shortcut to
@@ -215,8 +253,9 @@ Compared with the v1.4.0 base it started from:
   jumps focus to the matching HOME tile.
 - **Playtime tracking** (`sdmc:/config/SwitchU/playtime.json`) and **Recent**
   game ordering.
-- **Ten HOME layouts**: Carousel, Shelf (5x2), Showcase (3x2), Poster Wall
-  (6x2), Deck, Cover, Metro, Grid, Flow (poster coverflow) and List.
+- **Eleven HOME layouts**: Carousel, Shelf (5x2), Showcase (3x2), Poster Wall
+  (6x2), Deck, Cover, Metro, Grid, Flow (poster coverflow), Fan (center stage)
+  and List.
 - **Local wallpapers**, including a preview-before-apply picker, an
   animated-wallpaper toggle and a 5–30 fps cap.
 - **Style** settings tab, including chrome, focus, title capsule, top bar,
@@ -232,7 +271,7 @@ Compared with the v1.4.0 base it started from:
 
 **Changed**
 
-- **Minus** or **Change View** now cycles the ten HOME layouts instead of
+- **Minus** or **Change View** now cycles the eleven HOME layouts instead of
   switching only between grid and single-row.
 - The sidebar exposes seven applet shortcuts, including **All Apps**.
 - **Game order** offers **My order**, **A-Z** and **Recent**.
@@ -260,15 +299,16 @@ SteamGridDB artwork, Manager, MTP, themes, music and accessibility.
 
 - Runs as an Atmosphère `qlaunch` override, so it becomes the HOME menu rather
   than a separate app.
-- Wii U-inspired focus movement, tile depth, page transitions and launch
-  animations.
+- Wii U-inspired focus movement, tile depth and page transitions, with a
+  configurable cold-launch animation (Zoom, Fade, Slide or Pulse).
 - Optional **bottom game card** with the focused game's cover, play time,
   version and Play/options actions, inspired by CardsNX.
-- Ten HOME layouts: **Carousel** (single row), **Shelf (5x2)**, **Showcase
+- Eleven HOME layouts: **Carousel** (single row), **Shelf (5x2)**, **Showcase
   (3x2)**, **Poster Wall (6x2)**, **Deck** (wide cards), **Cover** (large
   covers), **Metro** (wide live tiles), **Grid** (classic 5x3), **Flow**
-  (poster coverflow) and **List** (full-width rows), with an animated switch
-  between them.
+  (poster coverflow), **Fan** (center stage, 2:3 posters by default or square
+  when poster artwork is off; games, folders and widgets all turn together)
+  and **List** (full-width rows), with an animated switch.
 - Page and row navigation designed for both controllers and touch.
 - Multiple user profiles, each with their own saved settings, plus an optional
   default profile.
@@ -323,7 +363,8 @@ SteamGridDB artwork, Manager, MTP, themes, music and accessibility.
 ### Sidebar and shortcuts
 
 - Dedicated applet shortcuts for **Album**, **Mii Editor**, **All Apps**,
-  **Settings**, **Controllers**, **Theme Shop** and **Sleep**.
+  **Settings**, **YouTube Music**, **Controllers**, **Theme Shop**, **Discord**
+  and **Sleep**.
 - In the Carousel layout, the shortcut strip also includes the game search
   field.
 - Up to six pinned game shortcuts in the HOME sidebar.
@@ -333,6 +374,30 @@ SteamGridDB artwork, Manager, MTP, themes, music and accessibility.
   vertical offset are adjustable.
 - Shortcuts and game tiles use the same visual language but have independent
   sizing controls.
+
+### YouTube Music and Discord
+
+- **YouTube Music** opens from the sidebar and controls the background Switube
+  player. It starts on the online **Discover** feed, supports **X** search for
+  songs across YouTube Music, opens recommendation shelves and plays any track.
+  **Y** switches to the saved **Downloads** library. Play/pause,
+  previous/next, queue and playlist pages work in both modes, and playback
+  continues when the menu or a game is in front.
+- The in-menu search and discovery use the same anonymous YouTube Music
+  catalog as the CardsNX client; no account or API key is needed. The bundled
+  **Switube** app remains the place to download tracks for offline play, and
+  those downloads appear under **Y → Downloads**.
+- **Discord** opens from the sidebar and adapts CardsNX's HomeNX panel: QR
+  sign-in, DMs, servers, channels, message history and replies. The account is
+  kept on the console for the next boot.
+- The SD package includes `switch/Switube/Switube.nro`, its overlay and the
+  `atmosphere/contents/4200000000535755` sysmodule (including online browse
+  commands) with its boot flag. Reboot
+  after installing so the sysmodule registers; YouTube Music shows a hint if
+  it is missing. SwitchU uses the documented Switube IPC interface, so no
+  YouTube API key or account is needed.
+- Discord credentials live in `sdmc:/config/SwitchU/discord.json`; remove that
+  file or use **Log out** in the panel to clear them.
 
 ### SteamGridDB artwork
 
@@ -381,15 +446,20 @@ themes and icon packs are kept on the SD card.
 ### Personalization
 
 - **Home layouts:** Carousel, Shelf, Showcase, Poster Wall, Deck, Cover,
-  Metro, Grid, Flow and List. **Minus** or **Change View** cycles them; folders
-  keep their own grid/single-row layout.
+  Metro, Grid, Flow, Fan and List. **Minus** or **Change View** cycles them;
+  folders keep their own grid/single-row layout.
 - **Icons & Wallpaper:** game order, HOME layout, icon corners, corner
   roundness, icon size, spacing, vignette, highlight and horizontal nudges.
   The bottom of the tab contains three save/load layout preset slots, a reset
   action, and All Apps grid columns and rows.
 - **Backgrounds:** preview and pick a local wallpaper, toggle animated
-  playback, cap it from 5 to 30 fps, and tune per-game background resolution,
-  blur, fade-in, slow drift, drift speed and drifting shapes.
+  playback, cap it from 5 to 30 fps; choose an always-moving animated gradient
+  with nine styles (including PS3 and Mesh), one to five colours, a main
+  background colour and per-style tuning; adjust floating specks' density,
+  speed, size, direction and random size/glow; and tune per-game background
+  resolution, blur, fade-in, slow drift, drift speed and drifting shapes.
+- **Launch Animations:** pick Zoom, Fade, Slide or Pulse for a cold launch and
+  tune its speed, motion amount and fade-to-black time.
 - **Style:** panel tint mix, border and rim, panel grain and shadow; focus ring
   thickness, glow, lift and overshoot; title-capsule text scale, corner style
   and strength; top-bar gap and clock/date/battery/profile visibility;
@@ -466,8 +536,9 @@ User music is read from `sdmc:/switch/SwitchU/music/`.
 | **Storage** | System and SD-card usage, installed-game details and uninstall. |
 | **SteamGridDB** | Enable artwork, grid/single-row/folder display, poster/logo options, API key and missing-artwork scan. |
 | **About** | SwitchU version, author, license, source code and acknowledgements. |
-| **Backgrounds** | Preview-before-apply wallpaper picker (PNG, JPEG, WebP, GIF, Motion-JPEG MP4/MOV/M4V), animated-wallpaper toggle and 5–30 fps cap; per-game background resolution, blur, fade-in, drift, drift speed and shapes. |
-| **Icons & Wallpaper** | Game order (My order/A-Z/Recent), HOME layout (Carousel/Shelf/Showcase/Poster Wall/Deck/Cover/Metro/Grid/Flow/List), icon corners, roundness, size, spacing, vignette, highlight and nudges; three layout preset slots with reset; All Apps columns (3–8) and rows (2–5). |
+| **Backgrounds** | Preview-before-apply wallpaper picker (PNG, JPEG, WebP, GIF, Motion-JPEG MP4/MOV/M4V), animated-wallpaper toggle and 5–30 fps cap; animated gradient with nine styles, one to five colours, main-colour strength and per-style tuning; floating specks with density, speed, size, direction and random size/glow; per-game background resolution, blur, fade-in, drift, drift speed and shapes. |
+| **Launch Animations** | Cold-launch transition (Zoom/Fade/Slide/Pulse), animation speed, motion amount and fade-to-black time. |
+| **Icons & Wallpaper** | Game order (My order/A-Z/Recent), HOME layout (Carousel/Shelf/Showcase/Poster Wall/Deck/Cover/Metro/Grid/Flow/Fan/List), icon corners, roundness, size, spacing, vignette, highlight and nudges; three layout preset slots with reset; All Apps columns (3–8) and rows (2–5). |
 | **Carousel settings** | Scroll speed, icon shrink, fade-out, vertical position and motion preset. |
 | **Screen treatment** | Menu roundness, screen dim, vignette, tile shadow, action hints, clock position, game-name visibility and title position. |
 | **Style** | Panel tint, border/rim, grain and shadow; focus ring, glow, lift and overshoot; title capsule; top bar; **Home card** toggle; wallpaper soften/saturation/sharpness/vibrance/noise/tint; page slide; three Look presets. |
@@ -684,6 +755,12 @@ reboot. Manager is safer because it verifies the change and can roll it back.
 
 ## Credits
 
+YouTube Music integration builds on [Switube](https://github.com/dl3g0/Switube)
+by dl3g0 and the CardsNX media client. The Discord client is adapted from
+[SwitchCord](https://github.com/vbe0201/switchcord) and CardsNX's HomeNX panel
+by ad3333m. Both are GPL-3.0-or-later; their notices are included in
+`THIRD_PARTY_NOTICES.md` and the SD package.
+
 SwitchU was created by [PoloNX](https://github.com/PoloNX). This fork preserves
 that credit and the upstream project's licensing.
 
@@ -703,12 +780,25 @@ that credit and the upstream project's licensing.
 - [paparys](https://github.com/paparys) — maintenance of this fork and
   fork-specific UI, cleanup and build changes.
 - [ad3333m](https://github.com/ad3333m) — [CardsNX](https://github.com/ad3333m/CardsNX),
-  the box-art card HOME design that inspired the bottom game card.
+  the box-art card HOME design that inspired the bottom game card, the HomeNX
+  Discord panel, and the media client used as a reference for YouTube Music.
+- [dl3g0](https://github.com/dl3g0) and Switube contributors —
+  [Switube](https://github.com/dl3g0/Switube), the YouTube Music engine and
+  background player. Switube's notices also credit **Switify** by DomazinUS for
+  the overlay UI design and **BitChord** for the search and browse reference.
+- [vbe0201](https://github.com/vbe0201) and SwitchCord contributors —
+  [SwitchCord](https://github.com/vbe0201/switchcord), the Discord client
+  protocol code adapted for the in-menu panel.
+- **yyjson** by Yao Yuan and contributors (MIT) and the **QR Code generator** by
+  Project Nayuki (MIT), with Mbed TLS, curl and zlib linked from devkitPro.
+  Full notices ship in `THIRD_PARTY_NOTICES.md` and the SD package.
+- The PS3 gradient style is an original homage to the PS3 XMB; no Sony code is
+  included.
 
 ## License
 
 SwitchU is licensed under the GNU General Public License v3.0. See
-[LICENSE](https://github.com/paparys/SwitchU/blob/switchu-ui-fork/LICENSE) for
+[LICENSE](https://github.com/paparys/switchu-plus/blob/master/LICENSE) for
 the full text.
 
 The optional MTP component vendors Atmosphère haze and is distributed under

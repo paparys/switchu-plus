@@ -1005,5 +1005,73 @@
       "11": "11月",
       "12": "12月"
     }
+  },
+  "youtube": {
+    "online_subtitle": "オンライン発見",
+    "subtitle": "ダウンロードライブラリ",
+    "ready": "準備完了",
+    "offline": "サービス利用不可",
+    "loading": "読み込み中...",
+    "error": "エラー",
+    "home": "ブラウズ",
+    "online_error_hint": "接続を確認するか、Yでダウンロードを開きます。Aで再試行。",
+    "error_hint": "SDパッケージからSwitube sysmoduleをインストールしてください。Aで再試行。",
+    "empty": "まだ何もありません。",
+    "untitled": "無題",
+    "nothing": "再生していません",
+    "choose": "曲またはプレイリストを選んでください。",
+    "playing": "再生中",
+    "paused": "一時停止中",
+    "buffering": "バッファリング中...",
+    "stopped": "停止",
+    "search": "保存した曲を検索",
+    "search_guide": "ダウンロード内のタイトルまたはアーティスト",
+    "online_search": "YouTube Musicを検索",
+    "online_search_guide": "曲、アーティスト、アルバム名",
+    "timeout": "YouTube Musicの応答が遅すぎます。接続を確認してください。",
+    "hint": {
+      "online": "A 再生/開く   B 閉じる   X 検索   Y ダウンロード   L/R 曲   ZL キュー   ZR プレイリスト   + 一時停止",
+      "downloads": "A 再生/開く   B 閉じる   X 検索   Y オンライン   L/R 曲   ZL キュー   ZR プレイリスト   + 一時停止",
+      "unavailable": "A 再生/開く   B 閉じる   X 検索   Y ホーム   L/R 曲   ZL キュー   ZR プレイリスト   + 一時停止"
+    },
+    "kind": {
+      "song": "曲",
+      "playlist": "プレイリスト",
+      "album": "アルバム",
+      "artist": "アーティスト"
+    },
+    "service_missing": "Switubeのバックグラウンド音楽サービスが実行されていません。SDパッケージからSwitube sysmoduleをインストールし、本体を再起動してください。",
+    "version_mismatch": "SwitubeとSwitchUのYouTube Musicのバージョンが一致しません。Switube sysmoduleを更新してください。",
+    "ipc_error": "Switubeがリクエストを完了できませんでした。もう一度お試しください。",
+    "online_requires_update": "オンライン検索にはSDパッケージの更新済みSwitube sysmoduleが必要です。それまではダウンロードをご利用ください。",
+    "bad_page": "Switubeが互換性のないライブラリページを返しました。",
+    "page_error": "Switubeがこのページを読み込めませんでした。",
+    "bad_item": "読み込み中にSwitubeのライブラリが変更されました。もう一度お試しください。",
+    "bad_status": "Switubeが互換性のない再生状態を返しました。",
+    "sys": {
+      "top_hits": "トップヒッツ",
+
+      "load_error": "YouTube Musicを読み込めませんでした。接続を確認してください。",
+      "search_connection_error": "YouTube Musicの検索に失敗しました。接続を確認してください。",
+      "no_recommendations": "YouTube Musicからおすすめが返されませんでした。",
+      "try_again": "YouTube Musicを読み込めませんでした。もう一度お試しください。",
+      "search_try_again": "YouTube Musicの検索に失敗しました。もう一度お試しください。",
+      "online_unavailable": "オンライン検索は利用できません。",
+      "downloads": "ダウンロード",
+      "music_saved": "SDに保存した音楽",
+      "search_downloads": "ダウンロードを検索",
+      "results": "結果",
+      "no_downloads": "ダウンロードなし",
+      "download_prompt": "Switubeアプリで音楽をダウンロード",
+      "shuffle_all": "すべてシャッフル",
+      "queue": "キュー",
+      "now_playing": "再生中",
+      "read_error": "ダウンロードを読み込めません",
+      "search_failed": "検索に失敗しました",
+      "no_results": "結果なし: ",
+      "results_for": "検索結果: ",
+      "track_count": "%1曲",
+      "no_songs": "曲が見つかりません"
+    }
   }
 }

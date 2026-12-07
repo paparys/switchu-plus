@@ -1,6 +1,7 @@
 #include "FolderStore.hpp"
 
 #include "DebugLog.hpp"
+#include "widgets/FolderPalette.hpp"
 #include <switchu/sd_commit.hpp>
 #include <switch.h>
 #include <nlohmann/json.hpp>
@@ -103,13 +104,15 @@ bool FolderStore::load() {
         if (folder.id == 0 || folder.name.empty() || usedIds.count(folder.id))
             continue;
         try {
-            folder.colorIndex = std::clamp(
-                item.value("color", static_cast<int>(folder.id % 8u)), 0, 7);
+            // New folders keep their original first-eight defaults; users can
+            // choose any extended colour explicitly.
+            folder.colorIndex = clampColorIndex(
+                item.value("color", static_cast<int>(folder.id % kFolderDefaultColorCount)));
             folder.sizeIndex = std::clamp(item.value("size", 1), 0, 2);
             folder.pageCount = std::clamp(item.value("pages", 1), 1, kMaxFolderPages);
             folder.overrideTitleHeroes = item.value("overrideTitleHeroes", false);
         } catch (...) {
-            folder.colorIndex = static_cast<int>(folder.id % 8u);
+            folder.colorIndex = static_cast<int>(folder.id % kFolderDefaultColorCount);
             folder.sizeIndex = 1;
             folder.pageCount = 1;
             folder.overrideTitleHeroes = false;
@@ -238,7 +241,7 @@ std::uint32_t FolderStore::create(std::string name) {
     Folder folder;
     folder.id = id;
     folder.name = std::move(name);
-    folder.colorIndex = static_cast<int>(id % 8u);
+    folder.colorIndex = static_cast<int>(id % kFolderDefaultColorCount);
     folder.sizeIndex = 1;
     m_folders.push_back(std::move(folder));
     return id;
@@ -399,7 +402,7 @@ bool FolderStore::setColorIndex(std::uint32_t folderId, int colorIndex) {
     Folder* folder = find(folderId);
     if (!folder)
         return false;
-    folder->colorIndex = std::clamp(colorIndex, 0, 7);
+    folder->colorIndex = clampColorIndex(colorIndex);
     return true;
 }
 

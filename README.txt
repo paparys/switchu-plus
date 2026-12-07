@@ -1,7 +1,7 @@
 ================================================================================
  SWITCHU
  A Wii U-style custom HOME menu replacement for Nintendo Switch
- Version 1.4.2-plus.2
+ Version 1.4.2-plus.3
  Fork of SwitchU by PoloNX, based on upstream v1.4.2.
  Independently maintained by paparys; not an official upstream release.
 ================================================================================
@@ -53,8 +53,8 @@ Fresh install
   1. Back up your SD card. At minimum, keep a copy of the folders you are
      about to merge into.
 
-  2. Download SwitchU.zip from the latest release:
-     https://github.com/paparys/SwitchU/releases/latest
+  2. Download SwitchU-sd.zip from the latest release:
+     https://github.com/paparys/switchu-plus/releases/latest
 
   3. Extract the archive. A normal release contains:
 
@@ -137,8 +137,8 @@ packs and music are stored on the SD card.
     name, then pick a result to jump to its HOME tile.
   * Minus or Change View cycles Carousel, Shelf (5x2), Showcase (3x2),
     Poster Wall (6x2), Deck (3x2 wide), Cover (2x2), Metro (4x3), Grid (5x3),
-    Flow (poster coverflow) and List (rows). Inside a folder it toggles the
-    folder's grid and single-row views.
+    Flow (poster coverflow), Fan (center stage) and List (rows). Inside a
+    folder it toggles the folder's grid and single-row views.
   * Quick Settings opens from the battery widget and provides brightness,
     volume, network, music and power controls.
   * Theme Shop in the sidebar opens the installed and community theme store.
@@ -153,15 +153,44 @@ packs and music are stored on the SD card.
 
 This fork is SwitchU Plus, based on upstream SwitchU v1.4.2.
 
-This update (1.4.2-plus.2)
---------------------------
+This release (1.4.2-plus.3, 2026-12-07)
+---------------------------------------
+  * Fan HOME layout: the focused game sits large and upright in the center,
+    with two angled neighbours either side stepping down into a shallow arc
+    and the rest dissolving outwards. Fan follows the single-row poster
+    setting and uses the same 2:3 SteamGridDB posters by default; Force poster
+    cards in Fan layout also forces posters when single-row poster artwork is
+    off. Turn both poster options off for square cards. Games, folders and widgets
+    all take the same turned silhouette. Minus or Change View cycles to it
+    with the other layouts.
+  * Launch Animations settings: choose Zoom, Fade, Slide or Pulse for a cold
+    launch, then tune animation speed (50-150%), motion amount (0-100%) and
+    fade-to-black time (80-800 ms). Resuming a suspended game keeps its short
+    black fade.
+  * Expanded animated background gradients: nine styles (Sweep, Hoops, Dots,
+    Curves, Lines, Splotches, Spiral, PS3 and Mesh), one to five gradient
+    colors, a main background color and strength, and per-style speed,
+    strength, scale, detail, closeness and variation. The animation keeps
+    moving while the carousel scrolls.
+  * Adjustable floating specks: density, drift speed, a 25-200% size slider,
+    direction (Up, Down, Left, Right or Random), random size and random glow
+    toggles. Random headings are sideways or diagonal, never straight up or
+    down, and the global size still preserves the random size variation.
+  * YouTube Music and Discord: the sidebar opens Switube's online Discover
+    feed with YouTube Music search and playback, or the saved Downloads
+    library; the bundled sysmodule keeps music playing in the background. The
+    Discord panel adds QR sign-in, DMs, servers, channels, message history and
+    replies.
+
+Previous update (1.4.2-plus.2)
+------------------------------
   * Bottom game card with the focused game's cover, play time, version and
     Play/options actions. It follows the shortcut bar's moving gradient, stays
     put while focus visits the shortcuts or HUD, and is inspired by CardsNX
     by ad3333m (github.com/ad3333m/CardsNX). Toggle it in Style > Home card.
   * Ten HOME layouts: Carousel, Shelf, Showcase, Poster Wall, Deck, Cover,
-    Metro, Grid, Flow (poster coverflow) and List. Minus or Change View
-    cycles them; All Apps remains in the sidebar.
+    Metro, Grid, Flow (poster coverflow) and List. Minus or Change View cycles
+    them; All Apps remains in the sidebar.
   * Refresh Rate target in Display settings (Auto, 60, 70, 72, 75, 90, 100 or
     120 Hz), with frame-rate-independent navigation repeat timing.
   * The bottom card no longer lets carousel covers overlap it and no longer
@@ -177,8 +206,10 @@ Added
     jumps focus to the matching HOME tile.
   * Playtime tracking (sdmc:/config/SwitchU/playtime.json) and Recent game
     ordering.
-  * Ten HOME layouts: Carousel, Shelf (5x2), Showcase (3x2), Poster Wall
-    (6x2), Deck, Cover, Metro, Grid, Flow (poster coverflow) and List.
+  * Eleven HOME layouts: Carousel, Shelf (5x2), Showcase (3x2), Poster Wall
+    (6x2), Deck, Cover, Metro, Grid, Flow (poster coverflow), Fan (center
+    stage, with games, folders and widgets turning together on the arc)
+    and List.
   * Local wallpapers, including a preview-before-apply picker, an
     animated-wallpaper toggle and a 5-30 fps cap.
   * Style settings tab, including chrome, focus, title capsule, top bar,
@@ -193,8 +224,9 @@ Added
 
 Changed
 -------
-  * Minus or Change View now cycles the ten HOME layouts instead of switching
-    only between grid and single-row. All Apps remains in the sidebar.
+  * Minus or Change View now cycles the eleven HOME layouts instead of
+    switching only between grid and single-row. All Apps remains in the
+    sidebar.
   * The sidebar exposes seven applet shortcuts, including All Apps.
   * Game order offers My order, A-Z and Recent.
   * Layout presets and All Apps grid controls sit at the bottom of Icons &
@@ -228,10 +260,12 @@ A complete HOME-menu replacement
     animations.
   * Optional bottom game card with the focused game's cover, play time,
     version and Play/options actions, inspired by CardsNX.
-  * Ten HOME layouts: Carousel (single row), Shelf (5x2), Showcase (3x2),
+  * Eleven HOME layouts: Carousel (single row), Shelf (5x2), Showcase (3x2),
     Poster Wall (6x2), Deck (wide cards), Cover (large covers), Metro (wide
-    live tiles), Grid (5x3), Flow (poster coverflow) and List (full-width
-    rows), with an animated switch between them.
+    live tiles), Grid (5x3), Flow (poster coverflow), Fan (center stage,
+    2:3 posters by default or square when poster artwork is off) and List
+    (full-width rows),
+    with an animated switch between them.
   * Page and row navigation designed for both controllers and touch.
   * Multiple user profiles, each with their own saved settings, plus an
     optional default profile.
@@ -288,7 +322,7 @@ Folders
 Sidebar and shortcuts
 ---------------------
   * Dedicated applet shortcuts for Album, Mii Editor, All Apps, Settings,
-    Controllers, Theme Shop and Sleep.
+    YouTube Music, Controllers, Theme Shop, Discord and Sleep.
   * In the Carousel layout, the shortcut strip also includes the game search
     field.
   * Up to six pinned game shortcuts in the HOME sidebar.
@@ -298,6 +332,24 @@ Sidebar and shortcuts
     vertical offset are adjustable.
   * Shortcuts and game tiles use the same visual language but have independent
     sizing controls.
+
+YouTube Music and Discord
+-------------------------
+  * YouTube Music opens from the sidebar and controls the background Switube
+    player. It starts on the online Discover feed, searches YouTube Music for
+    songs, opens recommendation shelves and plays any track. Y switches to the
+    saved Downloads library. Playback continues while the menu or a game is
+    in front.
+  * Online search and discovery use the anonymous YouTube Music catalog; no
+    account or API key is needed. Use the bundled Switube app to download
+    tracks for offline play; they appear under Y -> Downloads.
+  * Discord opens CardsNX's SwitchCord-derived panel: QR sign-in, DMs,
+    servers, channels, message history and replies.
+  * The SD package includes switch/Switube/Switube.nro, its overlay and the
+    atmosphere/contents/4200000000535755 sysmodule with its boot flag. Reboot
+    after installing so the service registers; no YouTube API key or account
+    is needed.
+  * Discord credentials live in sdmc:/config/SwitchU/discord.json.
 
 SteamGridDB artwork
 -------------------
@@ -349,8 +401,8 @@ themes and icon packs are kept on the SD card.
 Personalization
 ---------------
   * Home layouts: Carousel, Shelf, Showcase, Poster Wall, Deck, Cover,
-    Metro, Grid, Flow and List. Minus or Change View cycles them; folders keep
-    their own grid/single-row layout.
+    Metro, Grid, Flow, Fan and List. Minus or Change View cycles them; folders
+    keep their own grid/single-row layout.
   * Home card: show or hide the focused game's bottom card in Style. Its card
     design is inspired by CardsNX by ad3333m.
   * Icons & Wallpaper: game order, HOME layout, icon corners, corner
@@ -358,8 +410,13 @@ Personalization
     The bottom of the tab contains three save/load layout preset slots, a
     reset action, and All Apps grid columns and rows.
   * Backgrounds: preview and pick a local wallpaper, toggle animated
-    playback, cap it from 5 to 30 fps, and tune per-game background
-    resolution, blur, fade-in, slow drift, drift speed and drifting shapes.
+    playback, cap it from 5 to 30 fps; choose an always-moving animated
+    gradient with nine styles (including PS3 and Mesh), one to five colours,
+    a main background colour and per-style tuning; adjust speck density,
+    drift speed, size, direction and random size/glow; and tune per-game
+    background resolution, blur, fade-in, slow drift, drift speed and shapes.
+  * Launch Animations: pick Zoom, Fade, Slide or Pulse for a cold launch and
+    tune speed, motion amount and fade-to-black time.
   * Style: panel tint mix, border and rim, panel grain and shadow; focus ring
     thickness, glow, lift and overshoot; title-capsule text scale, corner
     style and strength; top-bar gap and clock/date/battery/profile
@@ -466,13 +523,20 @@ About
   SwitchU version, author, license, source code and acknowledgements.
 
 Backgrounds
-  Preview-before-apply wallpaper picker (PNG, JPEG, WebP, GIF, Motion-JPEG
-  MP4/MOV/M4V), animated-wallpaper toggle and 5-30 fps cap; per-game
-  background resolution, blur, fade-in, drift, drift speed and shapes.
+  Preview-before-apply wallpaper picker (PNG, JPEG, WebP, GIF,
+  Motion-JPEG MP4/MOV/M4V), animated-wallpaper toggle and 5-30 fps cap;
+  animated gradient with nine styles, one to five colours, main-colour strength
+  and per-style tuning; floating specks with density, speed, size, direction
+  and random size/glow; per-game background resolution, blur, fade-in, drift,
+  drift speed and shapes.
+
+Launch Animations
+  Cold-launch transition (Zoom/Fade/Slide/Pulse), animation speed, motion
+  amount and fade-to-black time.
 
 Icons & Wallpaper
   Game order (My order/A-Z/Recent), HOME layout (Carousel/Shelf/Showcase/
-  Poster Wall/Deck/Cover/Metro/Grid/Flow/List), icon corners, roundness, size,
+  Poster Wall/Deck/Cover/Metro/Grid/Flow/Fan/List), icon corners, roundness, size,
   spacing, vignette, highlight
   and nudges; three layout preset slots with reset; All Apps columns (3-8)
   and rows (2-5).
@@ -599,8 +663,8 @@ Requirements
 
 Clone
 -----
-    git clone --recursive https://github.com/paparys/SwitchU
-    cd SwitchU
+    git clone --recursive https://github.com/paparys/switchu-plus
+    cd switchu-plus
 
 If you cloned without --recursive:
 
@@ -748,7 +812,15 @@ upstream project's licensing.
   * paparys - maintenance of this fork and fork-specific UI, cleanup and build
     changes.
   * ad3333m - CardsNX (github.com/ad3333m/CardsNX), the box-art card HOME
-    design that inspired the bottom game card.
+    design that inspired the bottom game card, and the HomeNX Discord panel.
+  * dl3g0 - Switube (github.com/dl3g0/Switube), the YouTube Music engine and
+    background player.
+  * vbe0201 and SwitchCord contributors - the Discord client protocol code.
+  * DomazinUS - Switify (github.com/DomazinUS/Switify), whose overlay UI design
+    inspired Switube's presentation.
+  * BitChord - the search, filter and browse reference used by Switube.
+  * Yao Yuan and yyjson contributors - yyjson (MIT), used for Discord JSON.
+  * Project Nayuki - QR Code generator (MIT), used for Discord QR sign-in.
 
 
 ================================================================================
@@ -756,7 +828,7 @@ upstream project's licensing.
 ================================================================================
 
 SwitchU is licensed under the GNU General Public License v3.0. See the LICENSE
-file or https://github.com/paparys/SwitchU/blob/switchu-ui-fork/LICENSE for the
+file or https://github.com/paparys/switchu-plus/blob/master/LICENSE for the
 full text.
 
 The optional MTP component vendors Atmosphere haze and is distributed under

@@ -46,6 +46,13 @@ std::string itemValueText(const TabbedOverlayScreen::SettingItem& item) {
                     0, last);
                 return item.valueLabels[static_cast<std::size_t>(idx)];
             }
+            if (item.valueSpan != 0) {
+                const int value = item.valueBase + static_cast<int>(std::lround(
+                    std::clamp(item.floatVal, 0.f, 1.f) *
+                    static_cast<float>(item.valueSpan)));
+                return (item.valueSigned && value > 0 ? "+" : "") +
+                       std::to_string(value) + item.valueSuffix;
+            }
             int pct = (int)std::round(std::clamp(item.floatVal, 0.f, 1.f) * 100.f);
             return std::to_string(pct) + " " + i18n.tr("accessibility.value.percent", "percent");
         }

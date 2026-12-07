@@ -570,7 +570,8 @@ int IconStreamer::releaseUnusedGpuMemoryDrip(int maxCount) {
             break;
         if (!slot || slot->appIndex >= 0 || !slot->texture.valid())
             continue;
-        // Move-assign empty Texture → retireGpuResources() (waitIdle + free).
+        // Move-assign empty Texture → retireGpuResources() (deferred retire,
+        // no waitIdle).
         slot->texture = nxui::Texture{};
         ++released;
     }

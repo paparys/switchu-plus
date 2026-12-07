@@ -201,7 +201,10 @@ public:
     void endTextureUploadBatch();
     void waitForTextureUploads();
 
-    static constexpr int NUM_OFFSCREEN = 3;
+    // Three targets share scene capture and blur ping-pong. Three more are
+    // reserved for the soft background pattern and cycle with the swapchain,
+    // so a previous frame's composite read can never race the next clear.
+    static constexpr int NUM_OFFSCREEN = 6;
     dk::Image&       offscreenImage(int i)       { return m_offImages[i]; }
     const dk::Image& offscreenImage(int i) const { return m_offImages[i]; }
     bool offscreenReady() const { return m_offscreenReady; }
@@ -216,7 +219,7 @@ public:
 
     // Stubs for pool-based allocation (SDL2 uses SDL_CreateTexture directly)
     void resetImagePool() {}
-    static constexpr int NUM_OFFSCREEN = 3;
+    static constexpr int NUM_OFFSCREEN = 6;
     bool offscreenReady() const { return false; }
     uint64_t imageMemoryUsed() const { return 0; }
     uint64_t imageMemoryBudget() const { return UINT64_MAX; }

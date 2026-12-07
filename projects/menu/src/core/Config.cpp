@@ -1,5 +1,7 @@
 #include "Config.hpp"
 #include "FolderStore.hpp"
+#include <ui/AccentPalette.hpp>
+#include <ui/GradientStyle.hpp>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -25,6 +27,76 @@ void readJsonOpt(const nlohmann::json& j, const char* key, T& out) {
         } catch (...) {
         }
     }
+}
+
+// Fixed-size per-style tuning arrays. A short or partly non-integer array
+// leaves the remaining entries at their defaults instead of rejecting the
+// whole key; the setter maps one JSON value onto one struct field.
+template <std::size_t N, typename Apply>
+void readJsonTuningArray(const nlohmann::json& j, const char* key,
+                         std::array<switchu::ui::GradientStyleTuning, N>& out,
+                         Apply apply) {
+    auto it = j.find(key);
+    if (it == j.end() || !it->is_array())
+        return;
+    const std::size_t count = std::min<std::size_t>(it->size(), N);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto& value = (*it)[i];
+        if (value.is_number_integer())
+            apply(out[i], value.get<int>());
+    }
+}
+
+constexpr int kAccentPaletteVersion = 2;
+
+void migrateAccentPaletteTint(nlohmann::json& obj) {
+    auto it = obj.find("highlightTint");
+    if (it != obj.end() && it->is_number_integer()
+        && it->get<int>() == 10) {
+        *it = switchu::ui::accent::gradientOption();
+    }
+}
+
+// Version 1 had nine accent colours and used index 10 for the highlight
+// gradient. Version 2 appends colours, so 10 now means Black and the gradient
+// moved to gradientOption(). Migrate each layer (main settings and every
+// profile) from its own version: an old profile can be merged into a main file
+// that was already upgraded. A layer that has no version is pre-version-2.
+void migrateAccentPaletteJson(nlohmann::json& obj) {
+    if (!obj.is_object())
+        return;
+    int version = 0;
+    readJsonOpt(obj, "accentPaletteVersion", version);
+    if (version >= kAccentPaletteVersion)
+        return;
+
+    migrateAccentPaletteTint(obj);
+    for (int slot = 0; slot < 3; ++slot) {
+        const std::string key = "lookPreset" + std::to_string(slot + 1);
+        auto it = obj.find(key);
+        if (it != obj.end() && it->is_object())
+            migrateAccentPaletteTint(*it);
+    }
+    obj["accentPaletteVersion"] = kAccentPaletteVersion;
+}
+
+// Auto used to mean "no main colour" and defaulted the strength to 45. Auto
+// now paints Gradient color 1, so lift that old default to a full background
+// once per layer; a later deliberate 45 is preserved by the revision.
+void migrateGradientBaseJson(nlohmann::json& obj) {
+    if (!obj.is_object())
+        return;
+    int revision = 0;
+    readJsonOpt(obj, "backgroundGradientBaseRevision", revision);
+    if (revision >= 1)
+        return;
+    int color = 0;
+    int mix = 45;
+    readJsonOpt(obj, "backgroundGradientBaseColor", color);
+    readJsonOpt(obj, "backgroundGradientBaseMix", mix);
+    if (color == 0 && mix == 45)
+        obj["backgroundGradientBaseMix"] = 100;
+    obj["backgroundGradientBaseRevision"] = 1;
 }
 
 std::string normalizeProfileUid(std::string uid) {
@@ -122,7 +194,9 @@ bool AppConfig::load() {
             // Truncated or half-written: fall through to the backup.
         }
     }
-    if (!parsed) return false;
+    if (!parsed || !j.is_object()) return false;
+    migrateAccentPaletteJson(j);
+    migrateGradientBaseJson(j);
 
     readJsonOpt(j, "activeProfileUid", activeProfileUid);
     activeProfileUid = normalizeProfileUid(activeProfileUid);
@@ -144,6 +218,8 @@ bool AppConfig::load() {
                 nlohmann::json userJson;
                 uf >> userJson;
                 if (userJson.is_object()) {
+                    migrateAccentPaletteJson(userJson);
+                    migrateGradientBaseJson(userJson);
                     for (auto it = userJson.begin(); it != userJson.end();) {
                         if (isGlobalConfigKey(it.key()))
                             it = userJson.erase(it);
@@ -226,6 +302,7 @@ bool AppConfig::load() {
     readJsonOpt(j, "steamGridDbShowInDynamicLine", steamGridDbShowInDynamicLine);
     readJsonOpt(j, "steamGridDbShowInFolders", steamGridDbShowInFolders);
     readJsonOpt(j, "steamGridDbShowPosterInDynamicLine", steamGridDbShowPosterInDynamicLine);
+    readJsonOpt(j, "fanPosterCards", fanPosterCards);
     readJsonOpt(j, "steamGridDbShowLogoInDynamicLine", steamGridDbShowLogoInDynamicLine);
     readJsonOpt(j, "steamGridDbAspect", steamGridDbAspect);
     readJsonOpt(j, "steamGridDbApiKey", steamGridDbApiKey);
@@ -254,8 +331,8 @@ bool AppConfig::load() {
     readJsonOpt(j, "shortcutGradient", shortcutGradient);
     readJsonOpt(j, "shortcutGradientA", shortcutGradientA);
     readJsonOpt(j, "shortcutGradientB", shortcutGradientB);
-    shortcutGradientA = std::clamp(shortcutGradientA, 1, 9);
-    shortcutGradientB = std::clamp(shortcutGradientB, 1, 9);
+    shortcutGradientA = std::clamp(shortcutGradientA, 1, switchu::ui::accent::count());
+    shortcutGradientB = std::clamp(shortcutGradientB, 1, switchu::ui::accent::count());
     readJsonOpt(j, "shortcutFlushTop", shortcutFlushTop);
     readJsonOpt(j, "shortcutNudgeY", shortcutNudgeY);
     readJsonOpt(j, "iconSpacing", iconSpacing);
@@ -394,6 +471,45 @@ bool AppConfig::load() {
     readJsonOpt(j, "backgroundDrift", backgroundDrift);
     readJsonOpt(j, "backgroundDriftSpeed", backgroundDriftSpeed);
     readJsonOpt(j, "backgroundShapes", backgroundShapes);
+    readJsonOpt(j, "backgroundGradientAnimated", backgroundGradientAnimated);
+    readJsonOpt(j, "backgroundGradientStyle", backgroundGradientStyle);
+    readJsonTuningArray(j, "backgroundGradientStyleSpeed",
+                        backgroundGradientStyleTuning,
+                        [](auto& tuning, int value) { tuning.speed = value; });
+    readJsonTuningArray(j, "backgroundGradientStyleIntensity",
+                        backgroundGradientStyleTuning,
+                        [](auto& tuning, int value) { tuning.intensity = value; });
+    readJsonTuningArray(j, "backgroundGradientStyleScale",
+                        backgroundGradientStyleTuning,
+                        [](auto& tuning, int value) { tuning.scale = value; });
+    readJsonTuningArray(j, "backgroundGradientStyleDetail",
+                        backgroundGradientStyleTuning,
+                        [](auto& tuning, int value) { tuning.detail = value; });
+    readJsonTuningArray(j, "backgroundGradientStyleCloseness",
+                        backgroundGradientStyleTuning,
+                        [](auto& tuning, int value) { tuning.closeness = value; });
+    readJsonTuningArray(j, "backgroundGradientStyleVariation",
+                        backgroundGradientStyleTuning,
+                        [](auto& tuning, int value) { tuning.variation = value; });
+    readJsonOpt(j, "backgroundGradientColorCount", backgroundGradientColorCount);
+    readJsonOpt(j, "backgroundGradientBaseColor", backgroundGradientBaseColor);
+    readJsonOpt(j, "backgroundGradientBaseMix", backgroundGradientBaseMix);
+    readJsonOpt(j, "backgroundGradientColorA", backgroundGradientColorA);
+    readJsonOpt(j, "backgroundGradientColorB", backgroundGradientColorB);
+    readJsonOpt(j, "backgroundGradientColorC", backgroundGradientColorC);
+    readJsonOpt(j, "backgroundGradientColorD", backgroundGradientColorD);
+    readJsonOpt(j, "backgroundGradientColorE", backgroundGradientColorE);
+    readJsonOpt(j, "backgroundGradientSpecks", backgroundGradientSpecks);
+    readJsonOpt(j, "backgroundGradientSpeckAmount", backgroundGradientSpeckAmount);
+    readJsonOpt(j, "backgroundGradientSpeckSpeed", backgroundGradientSpeckSpeed);
+    readJsonOpt(j, "backgroundGradientSpeckSize", backgroundGradientSpeckSize);
+    readJsonOpt(j, "backgroundGradientSpeckDirection", backgroundGradientSpeckDirection);
+    readJsonOpt(j, "backgroundGradientSpeckRandomSize", backgroundGradientSpeckRandomSize);
+    readJsonOpt(j, "backgroundGradientSpeckRandomGlow", backgroundGradientSpeckRandomGlow);
+    readJsonOpt(j, "launchAnimationStyle", launchAnimationStyle);
+    readJsonOpt(j, "launchAnimationSpeed", launchAnimationSpeed);
+    readJsonOpt(j, "launchAnimationIntensity", launchAnimationIntensity);
+    readJsonOpt(j, "launchAnimationFadeMs", launchAnimationFadeMs);
     readJsonOpt(j, "heroFadeInMs", heroFadeInMs);
     readJsonOpt(j, "sortMode", sortMode);
     readJsonOpt(j, "alphaOrder", alphaOrder);
@@ -592,10 +708,10 @@ bool AppConfig::load() {
     accessibilitySpeechRate = std::clamp(accessibilitySpeechRate, 120, 320);
     sortMode = std::clamp(sortMode, 0, 2);
     steamGridDbAspect = std::clamp(steamGridDbAspect, 0, 3);
-    opacityTint = std::clamp(opacityTint, 0, 9);
-    highlightTint = std::clamp(highlightTint, 0, 10);
-    highlightGradientA = std::clamp(highlightGradientA, 1, 9);
-    highlightGradientB = std::clamp(highlightGradientB, 1, 9);
+    opacityTint = std::clamp(opacityTint, 0, switchu::ui::accent::count());
+    highlightTint = std::clamp(highlightTint, 0, switchu::ui::accent::gradientOption());
+    highlightGradientA = std::clamp(highlightGradientA, 1, switchu::ui::accent::count());
+    highlightGradientB = std::clamp(highlightGradientB, 1, switchu::ui::accent::count());
     highlightThicknessPx = std::clamp(highlightThicknessPx, 1, 8);
     iconAspect = std::clamp(iconAspect, 0, 2);
     iconCorners = std::clamp(iconCorners, 0, 1);
@@ -645,10 +761,10 @@ bool AppConfig::load() {
     backdropTintPct = std::clamp(backdropTintPct, 0, 100);
     pageSlideMs = std::clamp(pageSlideMs, 150, 600);
     for (auto& look : lookPresets) {
-        look.opacityTint = std::clamp(look.opacityTint, 0, 9);
-        look.highlightTint = std::clamp(look.highlightTint, 0, 10);
-        look.highlightGradientA = std::clamp(look.highlightGradientA, 1, 9);
-        look.highlightGradientB = std::clamp(look.highlightGradientB, 1, 9);
+        look.opacityTint = std::clamp(look.opacityTint, 0, switchu::ui::accent::count());
+        look.highlightTint = std::clamp(look.highlightTint, 0, switchu::ui::accent::gradientOption());
+        look.highlightGradientA = std::clamp(look.highlightGradientA, 1, switchu::ui::accent::count());
+        look.highlightGradientB = std::clamp(look.highlightGradientB, 1, switchu::ui::accent::count());
         look.highlightThicknessPx = std::clamp(look.highlightThicknessPx, 1, 8);
         look.panelTintMix = std::clamp(look.panelTintMix, 0, 100);
         look.panelBorderPct = std::clamp(look.panelBorderPct, 0, 200);
@@ -685,6 +801,34 @@ bool AppConfig::load() {
     lineNudgeX = std::clamp(lineNudgeX, -25, 25);
     wallpaperFps = std::clamp(wallpaperFps, 5, 30);
     backgroundDriftSpeed = std::clamp(backgroundDriftSpeed, 1, 100);
+    backgroundGradientStyle = std::clamp(backgroundGradientStyle, 0,
+                                         switchu::ui::kGradientStyleCount - 1);
+    for (auto& tuning : backgroundGradientStyleTuning) {
+        tuning.speed = std::clamp(tuning.speed, 25, 200);
+        tuning.intensity = std::clamp(tuning.intensity, 0, 150);
+        tuning.scale = std::clamp(tuning.scale, 50, 200);
+        tuning.detail = std::clamp(tuning.detail, 25, 175);
+        tuning.closeness = std::clamp(tuning.closeness, 25, 200);
+        tuning.variation = std::clamp(tuning.variation, 0, 200);
+    }
+    backgroundGradientColorCount = std::clamp(backgroundGradientColorCount, 1,
+                                              switchu::ui::kGradientColorSlots);
+    backgroundGradientBaseColor = std::clamp(backgroundGradientBaseColor, 0,
+                                             switchu::ui::accent::count());
+    backgroundGradientBaseMix = std::clamp(backgroundGradientBaseMix, 0, 100);
+    backgroundGradientColorA = std::clamp(backgroundGradientColorA, 1, switchu::ui::accent::count());
+    backgroundGradientColorB = std::clamp(backgroundGradientColorB, 1, switchu::ui::accent::count());
+    backgroundGradientColorC = std::clamp(backgroundGradientColorC, 1, switchu::ui::accent::count());
+    backgroundGradientColorD = std::clamp(backgroundGradientColorD, 1, switchu::ui::accent::count());
+    backgroundGradientColorE = std::clamp(backgroundGradientColorE, 1, switchu::ui::accent::count());
+    backgroundGradientSpeckAmount = std::clamp(backgroundGradientSpeckAmount, 0, 100);
+    backgroundGradientSpeckSpeed = std::clamp(backgroundGradientSpeckSpeed, 1, 100);
+    backgroundGradientSpeckSize = std::clamp(backgroundGradientSpeckSize, 25, 200);
+    backgroundGradientSpeckDirection = std::clamp(backgroundGradientSpeckDirection, 0, 4);
+    launchAnimationStyle = std::clamp(launchAnimationStyle, 0, 3);
+    launchAnimationSpeed = std::clamp(launchAnimationSpeed, 50, 150);
+    launchAnimationIntensity = std::clamp(launchAnimationIntensity, 0, 100);
+    launchAnimationFadeMs = std::clamp(launchAnimationFadeMs, 80, 800);
     heroFadeInMs = std::clamp(heroFadeInMs, 0, 10000);
     if (themePreset.empty()) themePreset = "Default Light";
     if (!hasShowCoverKey) {
@@ -780,14 +924,16 @@ bool AppConfig::save(bool writeUserSettings) const {
     j["steamGridDbShowInDynamicLine"] = steamGridDbShowInDynamicLine;
     j["steamGridDbShowInFolders"] = steamGridDbShowInFolders;
     j["steamGridDbShowPosterInDynamicLine"] = steamGridDbShowPosterInDynamicLine;
+    j["fanPosterCards"] = fanPosterCards;
     j["steamGridDbShowLogoInDynamicLine"] = steamGridDbShowLogoInDynamicLine;
     j["steamGridDbAspect"] = std::clamp(steamGridDbAspect, 0, 3);
     j["steamGridDbApiKey"] = steamGridDbApiKey;
-    j["opacityTint"] = std::clamp(opacityTint, 0, 9);
+    j["opacityTint"] = std::clamp(opacityTint, 0, switchu::ui::accent::count());
     j["opacitySolid"] = opacitySolid;
-    j["highlightTint"] = std::clamp(highlightTint, 0, 10);
-    j["highlightGradientA"] = std::clamp(highlightGradientA, 1, 9);
-    j["highlightGradientB"] = std::clamp(highlightGradientB, 1, 9);
+    j["accentPaletteVersion"] = kAccentPaletteVersion;
+    j["highlightTint"] = std::clamp(highlightTint, 0, switchu::ui::accent::gradientOption());
+    j["highlightGradientA"] = std::clamp(highlightGradientA, 1, switchu::ui::accent::count());
+    j["highlightGradientB"] = std::clamp(highlightGradientB, 1, switchu::ui::accent::count());
     j["highlightThicknessPx"] = std::clamp(highlightThicknessPx, 1, 8);
     j["iconAspect"] = std::clamp(iconAspect, 0, 2);
     j["iconCorners"] = std::clamp(iconCorners, 0, 1);
@@ -800,8 +946,8 @@ bool AppConfig::save(bool writeUserSettings) const {
     j["shortcutNudgeXRight"] = std::clamp(shortcutNudgeXRight, -25, 25);
     j["shortcutStrip"] = shortcutStrip;
     j["shortcutGradient"] = shortcutGradient;
-    j["shortcutGradientA"] = std::clamp(shortcutGradientA, 1, 9);
-    j["shortcutGradientB"] = std::clamp(shortcutGradientB, 1, 9);
+    j["shortcutGradientA"] = std::clamp(shortcutGradientA, 1, switchu::ui::accent::count());
+    j["shortcutGradientB"] = std::clamp(shortcutGradientB, 1, switchu::ui::accent::count());
     j["shortcutFlushTop"] = shortcutFlushTop;
     j["shortcutNudgeY"] = std::clamp(shortcutNudgeY, -24, 24);
     j["iconSpacing"] = std::clamp(iconSpacing, -50, 100);
@@ -907,6 +1053,53 @@ bool AppConfig::save(bool writeUserSettings) const {
     j["backgroundDrift"] = backgroundDrift;
     j["backgroundDriftSpeed"] = std::clamp(backgroundDriftSpeed, 1, 100);
     j["backgroundShapes"] = backgroundShapes;
+    j["backgroundGradientAnimated"] = backgroundGradientAnimated;
+    j["backgroundGradientStyle"] = std::clamp(backgroundGradientStyle, 0, switchu::ui::kGradientStyleCount - 1);
+    {
+        nlohmann::json speed = nlohmann::json::array();
+        nlohmann::json intensity = nlohmann::json::array();
+        nlohmann::json scale = nlohmann::json::array();
+        nlohmann::json detail = nlohmann::json::array();
+        nlohmann::json closeness = nlohmann::json::array();
+        nlohmann::json variation = nlohmann::json::array();
+        for (int i = 0; i < switchu::ui::kGradientStyleCount; ++i) {
+            const auto& tuning = backgroundGradientStyleTuning[
+                static_cast<std::size_t>(i)];
+            speed.push_back(std::clamp(tuning.speed, 25, 200));
+            intensity.push_back(std::clamp(tuning.intensity, 0, 150));
+            scale.push_back(std::clamp(tuning.scale, 50, 200));
+            detail.push_back(std::clamp(tuning.detail, 25, 175));
+            closeness.push_back(std::clamp(tuning.closeness, 25, 200));
+            variation.push_back(std::clamp(tuning.variation, 0, 200));
+        }
+        j["backgroundGradientStyleSpeed"] = std::move(speed);
+        j["backgroundGradientStyleIntensity"] = std::move(intensity);
+        j["backgroundGradientStyleScale"] = std::move(scale);
+        j["backgroundGradientStyleDetail"] = std::move(detail);
+        j["backgroundGradientStyleCloseness"] = std::move(closeness);
+        j["backgroundGradientStyleVariation"] = std::move(variation);
+    }
+    j["backgroundGradientColorCount"] = std::clamp(backgroundGradientColorCount, 1, switchu::ui::kGradientColorSlots);
+    j["backgroundGradientBaseColor"] = std::clamp(backgroundGradientBaseColor, 0,
+                                                  switchu::ui::accent::count());
+    j["backgroundGradientBaseMix"] = std::clamp(backgroundGradientBaseMix, 0, 100);
+    j["backgroundGradientBaseRevision"] = 1;
+    j["backgroundGradientColorA"] = std::clamp(backgroundGradientColorA, 1, switchu::ui::accent::count());
+    j["backgroundGradientColorB"] = std::clamp(backgroundGradientColorB, 1, switchu::ui::accent::count());
+    j["backgroundGradientColorC"] = std::clamp(backgroundGradientColorC, 1, switchu::ui::accent::count());
+    j["backgroundGradientColorD"] = std::clamp(backgroundGradientColorD, 1, switchu::ui::accent::count());
+    j["backgroundGradientColorE"] = std::clamp(backgroundGradientColorE, 1, switchu::ui::accent::count());
+    j["backgroundGradientSpecks"] = backgroundGradientSpecks;
+    j["backgroundGradientSpeckAmount"] = std::clamp(backgroundGradientSpeckAmount, 0, 100);
+    j["backgroundGradientSpeckSpeed"] = std::clamp(backgroundGradientSpeckSpeed, 1, 100);
+    j["backgroundGradientSpeckSize"] = std::clamp(backgroundGradientSpeckSize, 25, 200);
+    j["backgroundGradientSpeckDirection"] = std::clamp(backgroundGradientSpeckDirection, 0, 4);
+    j["backgroundGradientSpeckRandomSize"] = backgroundGradientSpeckRandomSize;
+    j["backgroundGradientSpeckRandomGlow"] = backgroundGradientSpeckRandomGlow;
+    j["launchAnimationStyle"] = std::clamp(launchAnimationStyle, 0, 3);
+    j["launchAnimationSpeed"] = std::clamp(launchAnimationSpeed, 50, 150);
+    j["launchAnimationIntensity"] = std::clamp(launchAnimationIntensity, 0, 100);
+    j["launchAnimationFadeMs"] = std::clamp(launchAnimationFadeMs, 80, 800);
     j["heroFadeInMs"] = std::clamp(heroFadeInMs, 0, 10000);
     j["sortMode"] = std::clamp(sortMode, 0, 2);
     j["alphaOrder"] = alphaOrder;
