@@ -8,6 +8,7 @@
 #include "core/DebugLog.hpp"
 #include "ui/UiStyle.hpp"
 #include "ui/FocusHighlight.hpp"
+#include "ui/TextFit.hpp"
 #include <nxui/core/Renderer.hpp>
 #include <nxui/core/Font.hpp>
 #include <nxui/core/ThreadPool.hpp>
@@ -873,13 +874,18 @@ void GlossyIcon::drawFanTiltedTile(nxui::Renderer& ren, const nxui::Rect& r) {
     }
 
     // The shadow turns with the card so the fan reads as one lifted surface.
-    nxui::Vec2 shadow[29];
-    for (int i = 0; i < count; ++i) {
-        shadow[i] = nxui::Vec2{pts[i].x + 1.5f, pts[i].y + 6.f};
+    // It follows the same depth/strength sliders as an upright tile, so a
+    // zero depth removes it instead of leaving a fixed polygon.
+    if (m_shadowOffsetY > 0.01f && m_shadowAlpha > 0.001f) {
+        nxui::Vec2 shadow[29];
+        for (int i = 0; i < count; ++i) {
+            shadow[i] = nxui::Vec2{pts[i].x + 1.5f,
+                                   pts[i].y + m_shadowOffsetY};
+        }
+        ren.drawPolygon(shadow, count,
+                        nxui::Color(0.02f, 0.04f, 0.06f,
+                                    m_shadowAlpha * 0.8f * m_opacity));
     }
-    ren.drawPolygon(shadow, count,
-                    nxui::Color(0.02f, 0.04f, 0.06f,
-                                0.16f * m_opacity));
 
     nxui::Color body = baseColor();
     body.a = std::max(0.42f, body.a) * m_opacity;
@@ -1288,7 +1294,11 @@ void GlossyIcon::onRender(nxui::Renderer& ren) {
     // keeps the innermost layer, one quad, because that is the tile the
     // eye follows while the row moves.
     const bool focusedTile = m_focusScale.value() > 1.0005f;
-    if (shadowStrength > 0.001f && (!m_scrollLowDetail || focusedTile)) {
+    // Depth 0 means no tile shadow, as the slider promises. Strength alone used
+    // to leave a centred halo under every tile at 0 px.
+    const bool shadowEnabled = m_shadowOffsetY > 0.01f;
+    if (shadowEnabled && shadowStrength > 0.001f
+        && (!m_scrollLowDetail || focusedTile)) {
         // Three concentric layers: the tile covers their cores, so all that
         // shows around it is a soft falloff instead of a hard offset copy.
         constexpr float kSpread[3] = {7.f, 3.5f, 0.f};
@@ -1539,16 +1549,10 @@ void GlossyIcon::drawTitleOverlay(nxui::Renderer& ren, const nxui::Rect& r,
     if (!m_titleOverlayValid
         || std::abs(m_titleOverlayMaxW - maxW) > 0.25f
         || std::abs(m_titleOverlayScale - scale) > 0.001f) {
-        std::string label = m_title;
-        if (m_font->measure(label).x * scale > maxW) {
-            const std::string dots = "...";
-            while (!label.empty()
-                   && m_font->measure(label + dots).x * scale > maxW)
-                label.pop_back();
-            if (!label.empty())
-                label += dots;
-        }
-        m_titleOverlayLabel = std::move(label);
+        // Whole-codepoint ellipsis: accented and CJK titles used to end in a
+        // broken byte when the old loop popped half a UTF-8 sequence.
+        m_titleOverlayLabel =
+            switchu::ui::text::ellipsize(m_font, m_title, maxW, scale);
         m_titleOverlayMaxW = maxW;
         m_titleOverlayScale = scale;
         m_titleOverlayTextH = m_titleOverlayLabel.empty()
@@ -2179,14 +2183,16 @@ void GlossyIcon::onContentRender(nxui::Renderer& ren) {
             const float textX = art.right() + 14.f * s;
             const float trail = (m_showPlaytimeBadge ? 86.f : 8.f) * s;
             const float avail = std::max(24.f, card.right() - textX - trail);
-            float textScale = 0.78f * s;
-            if (measured.x > 0.f)
-                textScale = std::min(textScale, avail / measured.x);
+            // Keep one type size across the row and clip the title instead of
+            // shrinking long names by a few percent next to short ones.
+            const float textScale = 0.78f * s;
+            const std::string shown =
+                switchu::ui::text::ellipsize(m_font, m_title, avail, textScale);
             const nxui::Color titleColor =
                 m_themeMode == nxui::ThemeMode::Light
                 ? nxui::Color(0.06f, 0.08f, 0.12f, 0.92f * m_opacity)
                 : nxui::Color(1.f, 1.f, 1.f, 0.96f * m_opacity);
-            ren.drawText(m_title,
+            ren.drawText(shown,
                 {textX, card.y + (card.height - measured.y * textScale) * 0.5f},
                 m_font, titleColor, textScale);
         }

@@ -8,7 +8,7 @@
     <img src="https://img.shields.io/static/v1?label=license&message=GPLV3&labelColor=111111&color=0057da&style=for-the-badge" alt="License">
   </a>
   <a rel="VERSION" href="https://github.com/paparys/switchu-plus/releases">
-    <img src="https://img.shields.io/static/v1?label=version&message=1.4.2--plus.3&labelColor=111111&color=06f&style=for-the-badge" alt="Version">
+    <img src="https://img.shields.io/static/v1?label=version&message=1.4.2--plus.4&labelColor=111111&color=06f&style=for-the-badge" alt="Version">
   </a>
   <a rel="BUILD" href="https://github.com/paparys/switchu-plus/actions">
       <img src="https://img.shields.io/github/actions/workflow/status/paparys/switchu-plus/switch.yml?branch=master&labelColor=111111&color=06f&style=for-the-badge" alt="Build">
@@ -26,7 +26,7 @@ included manager.
 > [SwitchU by PoloNX](https://github.com/PoloNX/SwitchU), published as
 > **SwitchU Plus** in [`paparys/switchu-plus`](https://github.com/paparys/switchu-plus)
 > and based on upstream v1.4.2. Fork work lives on the `master` branch and is
-> released as `1.4.2-plus.3`. The original project, design and code remain
+> released as `1.4.2-plus.4`. The original project, design and code remain
 > credited to PoloNX and the upstream contributors. Fork-specific changes are
 > maintained by [@paparys](https://github.com/paparys) under the same GPLv3
 > license. This is not an official upstream release.
@@ -166,7 +166,43 @@ card.
 This fork is now **SwitchU Plus** and is based on upstream SwitchU v1.4.2.
 Full release notes for every build live in [CHANGELOG.md](CHANGELOG.md).
 
-**Latest release (`1.4.2-plus.3`, 2026-12-07)**
+**Latest release (`1.4.2-plus.4`, 2026-12-14)**
+
+- **The YouTube Music screen is rebuilt.** A header band with the source and the
+  player state, a search strip, a two column body (song list and player card),
+  46 px rows with an accent bar, an "SD" chip and a scrollbar, one shared modal
+  frame for the four pickers, and a notice line above the footer. The error and
+  empty states share one block, and long lists carry hairlines and a faint
+  zebra stripe.
+- **The song cover turns on a record disc.** The player card finds the cover in
+  the downloads index (or the `<id>.jpg` next to the song) and draws it as a
+  64-segment disc. The speed ramps to 2.2 rad/s while sound plays and slows to a
+  stop on pause, the groove ticks near the rim turn with it, and a fixed sheen,
+  a rim and a punched centre hole keep the record look. The card also has a
+  progress ring with a position knob, a round knob on the time bar and a
+  breathing status dot.
+- **Touch and pad reach every point.** A tap moves the cursor to the row under
+  the finger, and a tap on the row that already has the cursor confirms it, so
+  one tap never jumps a step. The pad chain runs from the song list to "Add to
+  playlist", "Playlists", the footer loop pill and the header download chip,
+  Left and Right walk the two card buttons, and every stop shows a focus ring.
+- **Playlists hold downloaded songs and play them.** The "Add to playlist"
+  button, the tall picker and the R3 playlist tools all save into
+  `sdmc:/config/Switube/menu_playlists.json`. A song keeps its YouTube ID, taken
+  from the downloads index, and an older entry is looked up by title and artist
+  when the playlist plays, so a playlist finds the files on the card. The
+  "Playlists" panel starts a playlist, flips its loop flag and shows every saved
+  song, and an add now reloads the file first so it can never replace the songs
+  the playlist already held.
+- **The game goes quiet while YouTube Music plays.** The service reads the game
+  title ID the way Horizon OC does, writes volume 0 every 100 ms, and never
+  mutes both SwitchU title IDs. Settings > YouTube Music gains a "Mute game
+  audio" switch.
+- **Playlist tooling in Settings > YouTube Music.** Create, rename, reset and
+  clear saved playlists, see how many songs each one holds, choose whether the
+  R3 playlist tools appear in the player, and resume the last song at start.
+
+**Previous update (`1.4.2-plus.3`, 2026-12-07)**
 
 - **Fan HOME layout.** A center-stage row with the focused game large and
   upright, two angled neighbours either side stepping down into a shallow arc,
@@ -203,8 +239,9 @@ Full release notes for every build live in [CHANGELOG.md](CHANGELOG.md).
   original eight until an extended colour is chosen.
 - **YouTube Music and Discord clients.** The sidebar gains **YouTube Music**
   and **Discord** shortcuts. YouTube Music opens on Switube's online **Discover**
-  feed, searches YouTube Music for songs, and plays any track; **Y** switches
-  to the saved **Downloads** library. The SD package ships the matching sysmodule and
+  feed, searches YouTube Music for songs, and plays any track; **ZL** saves the
+  selected song to the SD card, and **Y** switches to the saved **Downloads**
+  library. The SD package ships the matching sysmodule and
   app, and playback continues in the background. Discord opens the
   SwitchCord-derived panel with QR sign-in, DMs, servers, channels, message
   history and replies; it keeps the account on the console for the next boot.
@@ -284,7 +321,9 @@ Compared with the v1.4.0 base it started from:
 - **Minus** or **Change View** now cycles the eleven HOME layouts instead of
   switching only between grid and single-row.
 - The sidebar exposes seven applet shortcuts, including **All Apps**.
-- **Game order** offers **My order**, **A-Z** and **Recent**.
+- **Game order** offers **My order**, **A-Z** and **Recent**. **Recent games
+  first** pins recently opened games to the first icons without moving the
+  rest of a hand-made layout.
 - Layout presets and All Apps grid controls sit at the bottom of **Icons &
   Wallpaper** instead of separate rail entries.
 
@@ -341,7 +380,9 @@ SteamGridDB artwork, Manager, MTP, themes, music and accessibility.
   matched against installed game names; choosing one jumps focus to that game
   on HOME.
 - **Game order** can be **My order**, **A-Z** or **Recent**. Recent uses the
-  last time each game was opened.
+  last time each game was opened. It applies to grid and single-row layouts.
+  With **My order**, **Recent games first** pins recent games to the front of
+  every HOME layout and leaves the other games in your manual order.
 - **Playtime** is tracked per title, shown on HOME tiles and in All Apps, and
   stored in `sdmc:/config/SwitchU/playtime.json`.
 - Per-game tiles can be rearranged by moving them on the HOME menu.
@@ -377,11 +418,18 @@ SteamGridDB artwork, Manager, MTP, themes, music and accessibility.
   and **Sleep**.
 - In the Carousel layout, the shortcut strip also includes the game search
   field.
-- Up to six pinned game shortcuts in the HOME sidebar.
+- Up to six pinned game shortcuts in the HOME sidebar. A game opened from a
+  shortcut suspends like a tile game; press **X** on the tile or the shortcut
+  to close it.
 - Each pinned game can be assigned to the left or right side of the shortcut
   area.
 - Shortcut size, position, single-strip background, moving gradient and
   vertical offset are adjustable.
+- **Shortcut layout** offers CardsNX's card presentation: **Row** (bare
+  glyphs), **Cards** (each shortcut on a frosted card with its name) and
+  **Halo** (cards with a focus halo and a lifted artwork).
+- The shortcut glyphs use a matching rounded-tile set rebuilt from the
+  CardsNX icon direction.
 - Shortcuts and game tiles use the same visual language but have independent
   sizing controls.
 
@@ -394,9 +442,11 @@ SteamGridDB artwork, Manager, MTP, themes, music and accessibility.
   previous/next, queue and playlist pages work in both modes, and playback
   continues when the menu or a game is in front.
 - The in-menu search and discovery use the same anonymous YouTube Music
-  catalog as the CardsNX client; no account or API key is needed. The bundled
-  **Switube** app remains the place to download tracks for offline play, and
-  those downloads appear under **Y → Downloads**.
+  catalog as the CardsNX client; no account or API key is needed. Press **ZL**
+  on a song to download it: the audio, artwork and metadata go to
+  `sdmc:/config/Switube/downloads`, and **Y → Downloads** lists every saved song
+  and plays it from the SD card with no network. The bundled **Switube** app
+  and the Tesla overlay read the same folder.
 - **Discord** opens from the sidebar and adapts CardsNX's HomeNX panel: QR
   sign-in, DMs, servers, channels, message history and replies. The account is
   kept on the console for the next boot.
@@ -548,7 +598,7 @@ User music is read from `sdmc:/switch/SwitchU/music/`.
 | **About** | SwitchU version, author, license, source code and acknowledgements. |
 | **Backgrounds** | Preview-before-apply wallpaper picker (PNG, JPEG, WebP, GIF, Motion-JPEG MP4/MOV/M4V), animated-wallpaper toggle and 5–30 fps cap; animated gradient with nine styles, one to five colours, main-colour strength and per-style tuning; floating specks with density, speed, size, direction and random size/glow; per-game background resolution, blur, fade-in, drift, drift speed and shapes. |
 | **Launch Animations** | Cold-launch transition (Zoom/Fade/Slide/Pulse), animation speed, motion amount and fade-to-black time. |
-| **Icons & Wallpaper** | Game order (My order/A-Z/Recent), HOME layout (Carousel/Shelf/Showcase/Poster Wall/Deck/Cover/Metro/Grid/Flow/Fan/List), icon corners, roundness, size, spacing, vignette, highlight and nudges; three layout preset slots with reset; All Apps columns (3–8) and rows (2–5). |
+| **Icons & Wallpaper** | Game order (My order/A-Z/Recent), Recent games first, HOME layout (Carousel/Shelf/Showcase/Poster Wall/Deck/Cover/Metro/Grid/Flow/Fan/List), icon corners, roundness, size, spacing, vignette, highlight and nudges; three layout preset slots with reset; All Apps columns (3–8) and rows (2–5). |
 | **Carousel settings** | Scroll speed, icon shrink, fade-out, vertical position and motion preset. |
 | **Screen treatment** | Menu roundness, screen dim, vignette, tile shadow, action hints, clock position, game-name visibility and title position. |
 | **Style** | Panel tint, border/rim, grain and shadow; focus ring, glow, lift and overshoot; title capsule; top bar; **Home card** toggle; wallpaper soften/saturation/sharpness/vibrance/noise/tint; page slide; three Look presets. |
@@ -796,10 +846,11 @@ that credit and the upstream project's licensing.
   fork-specific UI, cleanup and build changes.
 - [ad3333m](https://github.com/ad3333m) — [CardsNX](https://github.com/ad3333m/CardsNX),
   the box-art card HOME design that inspired the bottom game card, the HomeNX
-  Discord panel, and the media client used as a reference for YouTube Music.
-  CardsNX credits **Cyan** for the lock screen, Discord token sign-in, the
-  music player and RAM fixes; the Discord sign-in and music-player reference
-  derive from that work.
+  Discord panel, the media client used as a reference for YouTube Music, the
+  Cards / Halo shortcut layouts, and the shortcut icon artwork. CardsNX
+  credits **Cyan** for the lock screen, Discord token sign-in, the music
+  player and RAM fixes; the Discord sign-in and music-player reference derive
+  from that work.
 - [dl3g0](https://github.com/dl3g0) and Switube contributors —
   [Switube](https://github.com/dl3g0/Switube), the YouTube Music engine and
   background player. Switube's notices also credit **Switify** by DomazinUS for

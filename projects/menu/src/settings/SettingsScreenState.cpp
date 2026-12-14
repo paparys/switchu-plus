@@ -105,7 +105,11 @@ void SettingsScreen::refreshLockProfilesTab() {
         return;
 
     Tab refreshed = buildTabNow(lockTab);
+    // A builder owns rows and name, never rail identity. Keep the group and
+    // icon attached to the slot when the rows are rebuilt.
     refreshed.key = m_tabs[lockTab].key;
+    refreshed.glyph = m_tabs[lockTab].glyph;
+    refreshed.group = m_tabs[lockTab].group;
     m_tabs[lockTab] = std::move(refreshed);
     if (lockTab < static_cast<int>(m_loadedTabs.size()))
         m_loadedTabs[lockTab] = true;
@@ -149,61 +153,80 @@ void SettingsScreen::buildTabs() {
     m_footerHintsText.clear();
     m_footerHintsKey = -1;
     m_footerAutoSaveText.clear();
-    // Grouped rather than chronological: system and hardware first, then the
-    // HOME look, and the personal screens. Related screens are
-    // folded together (presets under Icons & Wallpaper, opacity under Screen
-    // treatment, docked rows under Display) so the rail stays short. The stable
-    // key survives tab reordering and localisation.
+    // Console layout: four top-level groups, then the screens that belong to
+    // each one. The rail reads like a console settings menu instead of a flat
+    // list of twenty items. Stable keys keep saved focus and dispatch intact.
+    const std::string consoleGroup =
+        i18n.tr("settings.groups.console", "Console");
+    const std::string connectionsGroup =
+        i18n.tr("settings.groups.connections", "Connections");
+    const std::string appearanceGroup =
+        i18n.tr("settings.groups.appearance", "Appearance");
+    const std::string personalGroup =
+        i18n.tr("settings.groups.personal", "Personal");
     m_tabs = {
-        // --- System ---
+        // --- Console ---
         {.name = i18n.tr("settings.tabs.system", "System"),
          .glyph = TabGlyph::System,
-         .group = i18n.tr("settings.groups.system", "System"), .groupIcon = 0,
-         .key = "system"},
+         .group = consoleGroup, .key = "system"},
         {.name = i18n.tr("settings.tabs.display", "Display"),
-         .glyph = TabGlyph::Display, .key = "display"},
+         .glyph = TabGlyph::Display, .group = consoleGroup, .key = "display"},
         {.name = i18n.tr("settings.tabs.audio", "Audio"),
-         .glyph = TabGlyph::Audio, .key = "audio"},
-        {.name = i18n.tr("settings.tabs.internet", "Internet"),
-         .glyph = TabGlyph::Internet, .key = "internet"},
-        {.name = i18n.tr("settings.tabs.controllers", "Controllers"),
-         .glyph = TabGlyph::Controllers, .key = "controllers"},
-        {.name = i18n.tr("settings.tabs.bluetooth", "Bluetooth"),
-         .glyph = TabGlyph::Bluetooth, .key = "bluetooth"},
+         .glyph = TabGlyph::Audio, .group = consoleGroup, .key = "audio"},
         {.name = i18n.tr("settings.tabs.sleep", "Sleep"),
-         .glyph = TabGlyph::Sleep, .key = "sleep"},
+         .glyph = TabGlyph::Sleep, .group = consoleGroup, .key = "sleep"},
         {.name = i18n.tr("settings.tabs.storage", "Storage"),
-         .glyph = TabGlyph::Storage, .key = "storage"},
+         .glyph = TabGlyph::Storage, .group = consoleGroup, .key = "storage"},
         {.name = i18n.tr("settings.tabs.about", "About"),
-         .glyph = TabGlyph::About, .key = "about"},
-        // --- HOME look ---
+         .glyph = TabGlyph::About, .group = consoleGroup, .key = "about"},
+        // --- Connections ---
+        {.name = i18n.tr("settings.tabs.internet", "Internet"),
+         .glyph = TabGlyph::Internet, .group = connectionsGroup,
+         .key = "internet"},
+        {.name = i18n.tr("settings.tabs.controllers", "Controllers"),
+         .glyph = TabGlyph::Controllers, .group = connectionsGroup,
+         .key = "controllers"},
+        {.name = i18n.tr("settings.tabs.bluetooth", "Bluetooth"),
+         .glyph = TabGlyph::Bluetooth, .group = connectionsGroup,
+         .key = "bluetooth"},
+        // --- Appearance ---
         {.name = i18n.tr("settings.tabs.backgrounds", "Backgrounds"),
-         .glyph = TabGlyph::Themes,
-         .group = i18n.tr("settings.groups.home", "Home Menu"), .groupIcon = 1,
+         .glyph = TabGlyph::Themes, .group = appearanceGroup,
          .key = "backgrounds"},
-        {.name = i18n.tr("settings.tabs.launch", "Launch Animations"),
-         .glyph = TabGlyph::Launch, .key = "launch"},
         {.name = i18n.tr("settings.tabs.appearance", "Icons & Wallpaper"),
-         .glyph = TabGlyph::Image, .key = "appearance"},
-        {.name = i18n.tr("settings.tabs.steamgriddb", "SteamGridDB"),
-         .glyph = TabGlyph::SteamGridDb, .key = "steamgriddb"},
+         .glyph = TabGlyph::Image, .group = appearanceGroup,
+         .key = "appearance"},
         {.name = i18n.tr("settings.tabs.carousel", "Carousel settings"),
-         .glyph = TabGlyph::Carousel, .key = "carousel"},
+         .glyph = TabGlyph::Carousel, .group = appearanceGroup,
+         .key = "carousel"},
         {.name = i18n.tr("settings.tabs.treatment", "Screen treatment"),
-         .glyph = TabGlyph::Treatment, .key = "treatment"},
+         .glyph = TabGlyph::Treatment, .group = appearanceGroup,
+         .key = "treatment"},
         {.name = i18n.tr("settings.tabs.style", "Style"),
-         .glyph = TabGlyph::Palette, .key = "style"},
+         .glyph = TabGlyph::Palette, .group = appearanceGroup,
+         .key = "style"},
+        {.name = i18n.tr("settings.tabs.launch", "Launch Animations"),
+         .glyph = TabGlyph::Launch, .group = appearanceGroup,
+         .key = "launch"},
         {.name = i18n.tr("settings.tabs.shortcuts", "Shortcuts"),
-         .glyph = TabGlyph::Shortcut, .key = "shortcuts"},
+         .glyph = TabGlyph::Shortcut, .group = appearanceGroup,
+         .key = "shortcuts"},
+        {.name = i18n.tr("settings.tabs.steamgriddb", "SteamGridDB"),
+         .glyph = TabGlyph::SteamGridDb, .group = appearanceGroup,
+         .key = "steamgriddb"},
         // --- Personal ---
-        {.name = i18n.tr("settings.tabs.hidden", "Hidden Games"),
-         .glyph = TabGlyph::EyeOff,
-         .group = i18n.tr("settings.groups.personal", "Personal"), .groupIcon = 2,
-         .key = "hidden"},
         {.name = i18n.tr("settings.tabs.lockscreen", "Lock Screen"),
-         .glyph = TabGlyph::LockScreen, .key = "lockscreen"},
+         .glyph = TabGlyph::LockScreen, .group = personalGroup,
+         .key = "lockscreen"},
         {.name = i18n.tr("settings.tabs.accessibility", "Accessibility"),
-         .glyph = TabGlyph::Accessibility, .key = "accessibility"},
+         .glyph = TabGlyph::Accessibility, .group = personalGroup,
+         .key = "accessibility"},
+        {.name = i18n.tr("settings.tabs.hidden", "Hidden Games"),
+         .glyph = TabGlyph::EyeOff, .group = personalGroup,
+         .key = "hidden"},
+        {.name = i18n.tr("settings.tabs.youtube", "YouTube Music"),
+         .glyph = TabGlyph::Music, .group = personalGroup,
+         .key = "youtube"},
     };
     m_loadedTabs.assign(m_tabs.size(), false);
     m_loadingTabs.assign(m_tabs.size(), false);
@@ -225,9 +248,9 @@ void SettingsScreen::drawOverlayHeader(nxui::Renderer& ren, const nxui::Rect& pa
     if (m_headerTitleText.empty())
         m_headerTitleText = i18n.tr("settings.title", "Settings");
 
-    // Product name as a quiet eyebrow; the active section is the headline.
-    // The row descriptions live up here, so the list itself stays one line per
-    // setting. Focused row first, otherwise the tab's opening description.
+    // Console hierarchy: Settings / group on one quiet line, the active page
+    // as the headline, then the focused row's description. No nested shelf or
+    // side tab; typography and one accent rule do the framing.
     const SettingItem* focused = focusedSettingItem();
     std::string description;
     if (focused && !focused->description.empty()) {
@@ -241,18 +264,52 @@ void SettingsScreen::drawOverlayHeader(nxui::Renderer& ren, const nxui::Rect& pa
         }
     }
 
-    shell::drawOverlayHeader(ren, {
-        .panel = panel,
-        .theme = m_theme,
-        .font = m_font,
-        .smallFont = m_smallFont,
-        .eyebrow = m_headerTitleText,
-        .headline = (m_tabIndex >= 0 && m_tabIndex < (int)m_tabs.size())
-            ? m_tabs[(std::size_t)m_tabIndex].name : std::string(),
-        .description = description,
-        .height = overlayHeaderHeight(),
-        .opacity = opacity,
-    });
+    const std::string group =
+        (m_tabIndex >= 0 && m_tabIndex < (int)m_tabs.size())
+            ? m_tabs[(std::size_t)m_tabIndex].group : std::string();
+    const std::string headline =
+        (m_tabIndex >= 0 && m_tabIndex < (int)m_tabs.size())
+            ? m_tabs[(std::size_t)m_tabIndex].name : std::string();
+    const float x = panel.x + 30.f;
+    const nxui::Color accent = m_theme->cursorNormal;
+
+    // Breadcrumb. Draw the pieces separately so walking focus never allocates
+    // a concatenated title string.
+    float crumbX = x;
+    const float crumbY = panel.y + 17.f;
+    constexpr float kCrumbScale = 0.56f;
+    ren.drawText(m_headerTitleText, {crumbX, crumbY}, m_smallFont,
+                 m_theme->textSecondary.withAlpha(0.64f * opacity), kCrumbScale);
+    crumbX += m_smallFont->measure(m_headerTitleText).x * kCrumbScale;
+    if (!group.empty()) {
+        ren.drawText("  /  ", {crumbX, crumbY}, m_smallFont,
+                     accent.withAlpha(0.72f * opacity), kCrumbScale);
+        crumbX += m_smallFont->measure("  /  ").x * kCrumbScale;
+        ren.drawText(group, {crumbX, crumbY}, m_smallFont,
+                     m_theme->textSecondary.withAlpha(0.82f * opacity), kCrumbScale);
+    }
+
+    ren.drawText(headline, {x, panel.y + 32.f}, m_font,
+                 m_theme->textPrimary.withAlpha(opacity), chrome::kTypeHeader);
+
+    if (!description.empty()) {
+        const float descY = panel.y + 78.f;
+        ren.drawRoundedRect({x, descY + 3.f, 2.f, 15.f},
+                            accent.withAlpha(0.78f * opacity), 1.f);
+        ren.pushClipRect({x + 12.f, descY,
+                          std::max(0.f, panel.width - 60.f), 24.f});
+        ren.drawText(description, {x + 12.f, descY}, m_smallFont,
+                     m_theme->textSecondary.withAlpha(0.88f * opacity),
+                     chrome::kTypeRow);
+        ren.popClipRect();
+    }
+
+    const float dividerY = panel.y + overlayHeaderHeight() - 10.f;
+    ren.drawRect({x, dividerY,
+                  std::max(0.f, panel.width - 60.f), 1.f},
+                 m_theme->panelBorder.withAlpha(0.18f * opacity));
+    ren.drawRoundedRect({x, dividerY - 1.f, 48.f, 3.f},
+                        accent.withAlpha(0.55f * opacity), 1.5f);
 }
 
 void SettingsScreen::drawOverlayFooter(nxui::Renderer& ren, const nxui::Rect& panel,
@@ -380,6 +437,7 @@ SettingsScreen::Tab SettingsScreen::buildTabNow(int tabIndex) {
     else if (key == "hidden") tab = settings::tabs::HiddenGamesTab::build(*this);
     else if (key == "lockscreen") tab = settings::tabs::LockScreenTab::build(*this);
     else if (key == "accessibility") tab = settings::tabs::AccessibilityTab::build(*this);
+    else if (key == "youtube") tab = settings::tabs::MusicTab::build(*this);
     else tab = makeLoadingTab(tabIndex);
 
     if (tab.key.empty() && tabIndex >= 0 && tabIndex < static_cast<int>(m_tabs.size()))
@@ -393,9 +451,10 @@ SettingsScreen::Tab SettingsScreen::makeLoadingTab(int tabIndex) const {
         const auto& source = m_tabs[static_cast<std::size_t>(tabIndex)];
         tab.name = source.name;
         tab.key = source.key;
-        // Keep the real tab mark while its contents load. The old positional
-        // table drifted out of sync with the rail and showed the wrong glyph.
+        // Rail identity stays with the slot while its contents load. Replacing
+        // it with a builder result must not drop the icon or the group heading.
         tab.glyph = source.glyph;
+        tab.group = source.group;
     } else {
         tab.name = nxui::I18n::instance().tr("common.loading", "Loading");
     }
@@ -444,6 +503,11 @@ void SettingsScreen::pollTabLoaders() {
         }
         if (loaded.key.empty())
             loaded.key = m_tabs[i].key;
+        // Tab builders only produce rows and a localized name. The slot keeps
+        // its rail mark and group so the heading and icon never move or vanish
+        // when the async content arrives.
+        loaded.glyph = m_tabs[i].glyph;
+        loaded.group = m_tabs[i].group;
         m_tabs[i] = std::move(loaded);
         if (i < m_loadedTabs.size())
             m_loadedTabs[i] = true;
@@ -563,6 +627,10 @@ void SettingsScreen::applyLookPresetName(int slot, const std::string& name) {
 
 void SettingsScreen::onContentUpdate(float dt) {
     pollTabLoaders();
+    if (m_ytPlaylistRefreshPending) {
+        m_ytPlaylistRefreshPending = false;
+        rebuildCurrentTab();
+    }
     if (m_uiFontRebuildPending) {
         m_uiFontRebuildPending = false;
         // New face: row heights and pill widths were measured with the old one.

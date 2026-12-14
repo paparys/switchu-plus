@@ -8,6 +8,7 @@
 #include "third_party/qrcodegen.hpp"
 #include "util/strings.h"
 
+#include <nxui/Theme.hpp>
 #include <nxui/core/Animation.hpp>
 #include <nxui/core/GpuDevice.hpp>
 #include <nxui/core/I18n.hpp>
@@ -34,21 +35,76 @@ constexpr float kRailIcon = 48.f;
 constexpr float kChatTextX = 62.f;
 constexpr float kChatTextW = kPanelW - kChatTextX - 20.f;
 
-// Discord's dark theme.
+// Discord's dark theme, worn over the menu's current theme. The panel keeps
+// Discord's layout, but its surfaces, text and accent come from the same
+// palette as the rest of HOME so it reads as one system rather than a
+// hardcoded second product.
 nxui::Color rgb(int r, int g, int b, float a) { return nxui::Color(r / 255.f, g / 255.f, b / 255.f, a); }
-nxui::Color bgPrimary(float a) { return rgb(49, 51, 56, a); }    // chat
-nxui::Color bgSecondary(float a) { return rgb(43, 45, 49, a); }  // DM list
-nxui::Color bgTertiary(float a) { return rgb(30, 31, 34, a); }
-nxui::Color bgUser(float a) { return rgb(35, 36, 40, a); }       // your account
-nxui::Color bgSelected(float a) { return rgb(64, 66, 73, a); }
-nxui::Color bgInput(float a) { return rgb(56, 58, 64, a); }
-nxui::Color textNormal(float a) { return rgb(219, 222, 225, a); }
-nxui::Color textHeader(float a) { return rgb(242, 243, 245, a); }
-nxui::Color textMuted(float a) { return rgb(148, 155, 164, a); }
-nxui::Color blurple(float a) { return rgb(88, 101, 242, a); }
-nxui::Color blurpleDark(float a) { return rgb(71, 82, 196, a); }
+
+const nxui::Theme* g_theme = nullptr;
+
+nxui::Color mixColor(const nxui::Color& a, const nxui::Color& b, float t) {
+    return nxui::Color(a.r + (b.r - a.r) * t,
+                       a.g + (b.g - a.g) * t,
+                       a.b + (b.b - a.b) * t,
+                       1.f);
+}
+
+nxui::Color withAlpha(const nxui::Color& c, float a) {
+    return nxui::Color(c.r, c.g, c.b, c.a * a);
+}
+
+nxui::Color bgPrimary(float a) {   // chat
+    if (!g_theme) return rgb(49, 51, 56, a);
+    return withAlpha(mixColor(g_theme->panelBase, g_theme->background, 0.18f), 0.94f * a);
+}
+nxui::Color bgSecondary(float a) { // DM list
+    if (!g_theme) return rgb(43, 45, 49, a);
+    return withAlpha(mixColor(g_theme->panelBase, g_theme->background, 0.45f), 0.94f * a);
+}
+nxui::Color bgTertiary(float a) {
+    if (!g_theme) return rgb(30, 31, 34, a);
+    return withAlpha(mixColor(g_theme->background, rgb(0, 0, 0, 1.f), 0.25f), 0.96f * a);
+}
+nxui::Color bgUser(float a) {      // your account
+    if (!g_theme) return rgb(35, 36, 40, a);
+    return withAlpha(mixColor(g_theme->panelBase, g_theme->background, 0.30f), 0.96f * a);
+}
+nxui::Color bgSelected(float a) {
+    if (!g_theme) return rgb(64, 66, 73, a);
+    return withAlpha(mixColor(mixColor(g_theme->panelBase, g_theme->background, 0.30f),
+                              g_theme->cursorNormal, 0.18f), 0.96f * a);
+}
+nxui::Color bgInput(float a) {
+    if (!g_theme) return rgb(56, 58, 64, a);
+    return withAlpha(mixColor(g_theme->panelBase, g_theme->background, 0.35f), 0.92f * a);
+}
+nxui::Color textNormal(float a) {
+    return g_theme ? withAlpha(g_theme->textSecondary, a) : rgb(219, 222, 225, a);
+}
+nxui::Color textHeader(float a) {
+    return g_theme ? withAlpha(g_theme->textPrimary, a) : rgb(242, 243, 245, a);
+}
+nxui::Color textMuted(float a) {
+    return g_theme ? withAlpha(g_theme->textSecondary, 0.62f * a) : rgb(148, 155, 164, a);
+}
+nxui::Color blurple(float a) {
+    return g_theme ? withAlpha(g_theme->cursorNormal, a) : rgb(88, 101, 242, a);
+}
+nxui::Color blurpleDark(float a) {
+    if (!g_theme) return rgb(71, 82, 196, a);
+    return withAlpha(mixColor(g_theme->cursorNormal, g_theme->background, 0.35f), a);
+}
 nxui::Color red(float a) { return rgb(242, 63, 67, a); }
 nxui::Color green(float a) { return rgb(35, 165, 90, a); }
+
+float panelRadius() {
+    return g_theme ? std::clamp(g_theme->panelCornerRadius, 16.f, 30.f) : 14.f;
+}
+
+float rowRadius() {
+    return g_theme ? std::clamp(g_theme->cellCornerRadius * 0.6f, 8.f, 16.f) : 6.f;
+}
 
 std::string statusLabel(const std::string& s) {
     auto& i18n = nxui::I18n::instance();
@@ -301,6 +357,11 @@ void DiscordPanel::finishClose() {
         m_closePending = false;
         if (m_cb.onClosed) m_cb.onClosed();
     }
+}
+
+void DiscordPanel::setTheme(const nxui::Theme* theme) {
+    // One owner: the panel's free drawing helpers read this file-local palette.
+    g_theme = theme;
 }
 
 void DiscordPanel::bindInput() {
@@ -1090,9 +1151,9 @@ void DiscordPanel::drawRail(nxui::Renderer& ren, const nxui::Rect& area, float a
                              m_smallFont, textHeader(a), 0.74f);
             }
         }
-        if (open || unread) { // the white pill at the edge
+        if (open || unread) { // the unread pill at the edge, in the chrome ink
             const float ph = open ? 40.f : 8.f;
-            ren.drawRoundedRect({area.x, y + (kRailIcon - ph) * 0.5f, 4.f, ph}, nxui::Color(1.f, 1.f, 1.f, a), 2.f);
+            ren.drawRoundedRect({area.x, y + (kRailIcon - ph) * 0.5f, 4.f, ph}, textHeader(a), 2.f);
         }
         if (mentions > 0) {
             const std::string n = mentions > 99 ? "99+" : std::to_string(mentions);
@@ -1105,7 +1166,7 @@ void DiscordPanel::drawRail(nxui::Renderer& ren, const nxui::Rect& area, float a
         }
         if (open && m_column == 0) // the controller is on the bar: ring the open server
             ren.drawRoundedRectOutline({icon.x - 4.f, icon.y - 4.f, icon.width + 8.f, icon.height + 8.f},
-                                       nxui::Color(1.f, 1.f, 1.f, 0.9f * a), radius + 4.f, 2.5f);
+                                       withAlpha(textHeader(a), 0.9f), radius + 4.f, 2.5f);
         if (i == 0) // the divider under DMs
             ren.drawRect({area.x + (kRailW - 32.f) * 0.5f, y + kRailIcon + 4.f, 32.f, 2.f}, rgb(53, 54, 60, a));
     }
@@ -1176,7 +1237,7 @@ void DiscordPanel::drawRows(nxui::Renderer& ren, const nxui::Rect& area, float a
             continue;
         }
         if (r.kind == Row::Channel) {
-            if (sel) ren.drawRoundedRect({x, row.y + 2.f, w, h - 4.f}, bgSelected(a), 6.f);
+            if (sel) ren.drawRoundedRect({x, row.y + 2.f, w, h - 4.f}, bgSelected(a), rowRadius());
             const float cy = row.y + h * 0.5f;
             const nxui::Color ic = (sel || r.unread) ? textHeader(a) : textMuted(a);
             if (r.voice) { // a speaker for voice channels (their text chat opens)
@@ -1196,21 +1257,25 @@ void DiscordPanel::drawRows(nxui::Renderer& ren, const nxui::Rect& area, float a
                 ren.drawText(n, {x + w - 10.f - bw + (bw - nw) * 0.5f, cy - 8.f}, m_smallFont,
                              nxui::Color(1.f, 1.f, 1.f, a), 0.7f);
             } else if (r.unread) {
-                ren.drawRoundedRect({area.x, cy - 4.f, 4.f, 8.f}, nxui::Color(1.f, 1.f, 1.f, a), 2.f);
+                ren.drawRoundedRect({area.x, cy - 4.f, 4.f, 8.f}, textHeader(a), 2.f);
             }
             continue;
         }
         if (r.kind == Row::Button && r.primary) {
             const nxui::Rect b{x + 8.f, row.y + 6.f, w - 16.f, h - 12.f};
-            ren.drawRoundedRect(b, sel ? blurpleDark(a) : blurple(a), 5.f);
-            if (sel) ren.drawRoundedRectOutline(b, nxui::Color(1.f, 1.f, 1.f, 0.85f * a), 5.f, 2.f);
+            const float br = std::max(6.f, rowRadius() * 0.7f);
+            ren.drawRoundedRect(b, sel ? blurpleDark(a) : blurple(a), br);
+            if (sel)
+                ren.drawRoundedRectOutline(b, withAlpha(g_theme ? g_theme->textPrimary
+                                                              : nxui::Color::white(), 0.85f * a),
+                                           br, 2.f);
             const float tw = m_font->measure(r.text).x * 0.72f;
             ren.drawText(r.text, {b.x + (b.width - tw) * 0.5f, b.y + 10.f}, m_font, nxui::Color(1.f, 1.f, 1.f, a), 0.72f);
             continue;
         }
 
         const nxui::Color rowBg = sel ? bgSelected(a) : bgSecondary(a);
-        if (sel) ren.drawRoundedRect(row, rowBg, 6.f);
+        if (sel) ren.drawRoundedRect(row, rowBg, rowRadius());
         const float av = r.kind == Row::Account ? 38.f : 34.f;
         const float ax = x + 8.f, ay = row.y + (h - av) * 0.5f;
         if (r.kind == Row::Button) {
@@ -1251,8 +1316,8 @@ void DiscordPanel::drawRows(nxui::Renderer& ren, const nxui::Rect& area, float a
             ren.drawRoundedRect({x + w - 12.f - bw, cy - 10.f, bw, 20.f}, red(a), 10.f);
             ren.drawText(n, {x + w - 12.f - bw + (bw - nw) * 0.5f, cy - 8.f}, m_smallFont,
                          nxui::Color(1.f, 1.f, 1.f, a), 0.7f);
-        } else if (r.unread) { // Discord's white pill at the edge
-            ren.drawRoundedRect({area.x, cy - 4.f, 4.f, 8.f}, nxui::Color(1.f, 1.f, 1.f, a), 2.f);
+        } else if (r.unread) { // Discord's unread pill, in the chrome ink
+            ren.drawRoundedRect({area.x, cy - 4.f, 4.f, 8.f}, textHeader(a), 2.f);
         }
         if (r.current) { // the account in use: a green tick
             const nxui::Vec2 c{x + w - 22.f, cy};
@@ -1267,7 +1332,7 @@ void DiscordPanel::drawRows(nxui::Renderer& ren, const nxui::Rect& area, float a
 // Your account, pinned to the bottom like Discord's user panel.
 void DiscordPanel::drawMe(nxui::Renderer& ren, const nxui::Rect& area, float a) {
     auto& i18n = nxui::I18n::instance();
-    ren.drawRoundedRect(area, bgUser(a), 14.f);
+    ren.drawRoundedRect(area, bgUser(a), panelRadius());
     ren.drawRect({area.x, area.y, area.width, 16.f}, bgUser(a)); // square top corners
     int meIndex = -1;
     for (int i = 0; i < (int)m_rows.size(); ++i)
@@ -1275,7 +1340,7 @@ void DiscordPanel::drawMe(nxui::Renderer& ren, const nxui::Rect& area, float a) 
     const bool sel = meIndex >= 0 && meIndex == m_sel && listFocused();
     const nxui::Rect inner{area.x + 8.f, area.y + 7.f, area.width - 16.f, area.height - 14.f};
     if (meIndex >= 0) m_hits.push_back({meIndex, inner});
-    if (sel) ren.drawRoundedRect(inner, bgSelected(a), 6.f);
+    if (sel) ren.drawRoundedRect(inner, bgSelected(a), rowRadius());
 
     const bool ready = m_service && m_service->state() == DiscordService::State::Ready;
     std::string name = ready ? clean(m_service->myName()) : std::string();
@@ -1430,8 +1495,27 @@ void DiscordPanel::onRender(nxui::Renderer& ren) {
 
     ren.drawRect({0.f, 0.f, 1280.f, 720.f}, nxui::Color(0.f, 0.f, 0.f, 0.35f * a));
     const nxui::Rect p = panelRect();
-    ren.drawRoundedRect(p, m_view == View::Chat ? bgPrimary(a) : bgSecondary(a), 14.f);
-    ren.drawRoundedRectOutline(p, bgTertiary(a), 14.f, 1.f);
+    const float radius = panelRadius();
+    // The menu's glass elevation: a soft drop shadow, one body fill, a quiet
+    // top sheen and a rim from the theme, so Discord sits on HOME instead of
+    // floating over it as a flat grey slab.
+    ren.drawRoundedRect({p.x - 6.f, p.y + 8.f, p.width + 12.f, p.height},
+                        nxui::Color(0.f, 0.f, 0.f, 0.18f * a), radius + 6.f);
+    ren.drawRoundedRect(p, m_view == View::Chat ? bgPrimary(a) : bgSecondary(a), radius);
+    if (g_theme) {
+        ren.drawGradientRect({p.x + 2.f, p.y + 2.f, p.width - 4.f, 88.f},
+                             withAlpha(g_theme->panelHighlight, 0.09f * a),
+                             nxui::Color(g_theme->panelHighlight.r,
+                                         g_theme->panelHighlight.g,
+                                         g_theme->panelHighlight.b, 0.f));
+        ren.drawRoundedRectOutline(p,
+                                   withAlpha(g_theme->panelBorder, 0.55f * a),
+                                   radius, 1.f);
+        ren.drawRoundedRect({p.x + 22.f, p.y, p.width - 44.f, 2.f},
+                            withAlpha(g_theme->cursorNormal, 0.55f * a), 1.f);
+    } else {
+        ren.drawRoundedRectOutline(p, bgTertiary(a), radius, 1.f);
+    }
 
     using S = DiscordService::State;
     const S st = m_service->state();
@@ -1442,7 +1526,7 @@ void DiscordPanel::onRender(nxui::Renderer& ren) {
         drawChat(ren, {body.x, body.y, body.width, body.height - kInputH}, a);
     } else if (railShown()) {
         // The server bar down the left, the DMs or channels beside it.
-        ren.drawRoundedRect({p.x, p.y, kRailW + 16.f, kPanelH - kMeH}, bgTertiary(a), 14.f);
+        ren.drawRoundedRect({p.x, p.y, kRailW + 16.f, kPanelH - kMeH}, bgTertiary(a), radius);
         ren.drawRect({p.x + kRailW, p.y, 16.f, kPanelH - kMeH}, bgSecondary(a));
         drawRail(ren, {p.x, p.y, kRailW, kPanelH - kMeH}, a);
         drawRows(ren, {p.x + kRailW, body.y, kPanelW - kRailW, body.height - kMeH}, a);

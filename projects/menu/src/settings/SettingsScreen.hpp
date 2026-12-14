@@ -33,6 +33,7 @@ class LaunchTab;
 class ShortcutsTab;
 class AllAppsTab;
 class OpacityTab;
+class MusicTab;
 }
 
 class SettingsScreen : public TabbedOverlayScreen {
@@ -148,6 +149,56 @@ public:
         m_heroBackdropBlurCb = std::move(cb);
     }
     void onSortModeChange(IntCb cb) { m_sortModeCb = std::move(cb); }
+    void onRecentFirstChange(BoolCb cb) { m_recentFirstCb = std::move(cb); }
+    void setRecentFirstState(bool on) { m_recentFirst = on; }
+    bool recentFirst() const { return m_recentFirst; }
+    void setRecentFirst(bool on) { m_recentFirst = on; }
+    void notifyRecentFirst(bool on) { if (m_recentFirstCb) m_recentFirstCb(on); }
+    // YouTube Music tab: audio quality, the screen shortcut and the saved
+    // playlist edits. The owning app keeps the Config value and the service.
+    void onYouTubeMusicHighQualityChange(BoolCb cb) {
+        m_ytMusicHighQualityCb = std::move(cb);
+    }
+    void setYouTubeMusicHighQualityState(bool on) { m_ytMusicHighQuality = on; }
+    bool youtubeMusicHighQuality() const { return m_ytMusicHighQuality; }
+    void notifyYouTubeMusicHighQuality(bool on) {
+        if (m_ytMusicHighQualityCb) m_ytMusicHighQualityCb(on);
+    }
+    void onYouTubeMusicAutoResumeChange(BoolCb cb) {
+        m_ytMusicAutoResumeCb = std::move(cb);
+    }
+    void onYouTubeGameMuteChange(BoolCb cb) { m_ytGameMuteCb = std::move(cb); }
+    void setYouTubeGameMuteState(bool on) { m_ytGameMute = on; }
+    bool youtubeGameMute() const { return m_ytGameMute; }
+    void notifyYouTubeGameMute(bool on) {
+        if (m_ytGameMuteCb) m_ytGameMuteCb(on);
+    }
+    void onYouTubePlaylistToolsChange(BoolCb cb) {
+        m_ytPlaylistToolsCb = std::move(cb);
+    }
+    void setYouTubePlaylistToolsState(bool on) { m_ytPlaylistTools = on; }
+    bool youtubePlaylistTools() const { return m_ytPlaylistTools; }
+    void notifyYouTubePlaylistTools(bool on) {
+        if (m_ytPlaylistToolsCb) m_ytPlaylistToolsCb(on);
+    }
+    // The YouTube Music page changed the saved playlist file. Rebuild the page
+    // on the next frame, never inside the row callback.
+    void scheduleYouTubePlaylistRefresh() { m_ytPlaylistRefreshPending = true; }
+    void setYouTubeMusicAutoResumeState(bool on) { m_ytMusicAutoResume = on; }
+    bool youtubeMusicAutoResume() const { return m_ytMusicAutoResume; }
+    void notifyYouTubeMusicAutoResume(bool on) {
+        if (m_ytMusicAutoResumeCb) m_ytMusicAutoResumeCb(on);
+    }
+    void onOpenYouTubeMusic(VoidCb cb) { m_openYouTubeMusicCb = std::move(cb); }
+    void notifyOpenYouTubeMusic() {
+        if (m_openYouTubeMusicCb) m_openYouTubeMusicCb();
+    }
+    void onResetYouTubePlaylists(VoidCb cb) {
+        m_resetYouTubePlaylistsCb = std::move(cb);
+    }
+    void notifyResetYouTubePlaylists() {
+        if (m_resetYouTubePlaylistsCb) m_resetYouTubePlaylistsCb();
+    }
     void onAlphaOrderChange(BoolCb cb) { m_alphaOrderCb = std::move(cb); }
     void setAlphaOrderState(bool on) { m_alphaOrder = on; }
     bool alphaOrder() const { return m_alphaOrder; }
@@ -240,6 +291,7 @@ public:
     LockProfileState* selectedLockProfile();
     const LockProfileState* selectedLockProfile() const;
     void onShortcutEdgeChange(IntCb cb) { m_shortcutEdgeCb = std::move(cb); }
+    void onShortcutLayoutChange(IntCb cb) { m_shortcutLayoutCb = std::move(cb); }
     void onShortcutNudgeChange(IntCb cb) { m_shortcutNudgeXCb = std::move(cb); }
     void onShortcutNudgeRightChange(IntCb cb) {
         m_shortcutNudgeXCbRight = std::move(cb);
@@ -655,10 +707,14 @@ public:
     // explains the focused row, flat single-line rows, and a footer with the
     // controller hints.
     float overlayHeaderHeight() const override { return 116.f; }
+    // A little wider than the stock rail so icons and long category names fit
+    // without squeezing the page.
+    float overlayTabWidth() const override { return 292.f; }
     void drawOverlayHeader(nxui::Renderer&, const nxui::Rect&, float) override;
     float overlayFooterHeight() const override { return 34.f; }
     void drawOverlayFooter(nxui::Renderer&, const nxui::Rect&, float) override;
     bool showsRowDescriptions() const override { return false; }
+    bool usesConsoleSettingsStyle() const override { return true; }
 
     void onBackgroundShapesChange(BoolCb cb) { m_backgroundShapesCb = std::move(cb); }
     void onHeroFadeInChange(IntCb cb) { m_heroFadeInMsCb = std::move(cb); }
@@ -686,6 +742,9 @@ public:
         m_shortcutEdge = std::clamp(edge, 0, 1);
         m_shortcutNudgeX = std::clamp(nudgeLeft, -25, 25);
         m_shortcutNudgeXRight = std::clamp(nudgeRight, -25, 25);
+    }
+    void setShortcutLayoutModeState(int layout) {
+        m_shortcutLayoutMode = std::clamp(layout, 0, 2);
     }
     void setShortcutStripState(bool on) { m_shortcutStrip = on; }
     void setShortcutGradientState(bool on, int a, int b) {
@@ -914,6 +973,7 @@ private:
     friend class settings::tabs::ShortcutsTab;
     friend class settings::tabs::AllAppsTab;
     friend class settings::tabs::OpacityTab;
+    friend class settings::tabs::MusicTab;
 
     BoolCb m_wireframeCb;
     IntCb m_refreshRateCb;
@@ -950,6 +1010,19 @@ private:
     LockPadCodeCb m_lockPadCodeCb;
     std::function<void(std::uint64_t)> m_restoreHiddenCb;
     IntCb m_sortModeCb;
+    BoolCb m_recentFirstCb;
+    bool m_recentFirst = false;
+    BoolCb m_ytMusicHighQualityCb;
+    bool m_ytMusicHighQuality = false;
+    BoolCb m_ytMusicAutoResumeCb;
+    bool m_ytMusicAutoResume = false;
+    BoolCb m_ytGameMuteCb;
+    bool m_ytGameMute = true;
+    BoolCb m_ytPlaylistToolsCb;
+    bool m_ytPlaylistTools = true;
+    bool m_ytPlaylistRefreshPending = false;
+    VoidCb m_openYouTubeMusicCb;
+    VoidCb m_resetYouTubePlaylistsCb;
     BoolCb m_alphaOrderCb;
     bool m_alphaOrder = false;
     BoolCb m_dockedOverridesCb;
@@ -967,6 +1040,7 @@ private:
     int m_sortMode = 0;
     std::vector<std::pair<std::uint64_t, std::string>> m_hiddenGames;
     IntCb m_shortcutEdgeCb;
+    IntCb m_shortcutLayoutCb;
     IntCb m_shortcutNudgeXCb;
     IntCb m_shortcutNudgeXCbRight;
     BoolCb m_shortcutStripCb;
@@ -1188,6 +1262,7 @@ private:
     bool m_lockProfileRefreshPending = false;
     bool m_lockProfilesTabDirty = false;
     int m_shortcutEdge = 0;
+    int m_shortcutLayoutMode = 0;
     int m_shortcutNudgeX = 0;
     int m_shortcutNudgeXRight = 0;
     int m_iconSpacing = 0;

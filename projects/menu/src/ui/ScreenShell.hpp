@@ -101,20 +101,20 @@ inline void drawOverlayHeader(nxui::Renderer& ren,
                            34.f};
     if (!spec.description.empty()) {
         ren.drawRoundedRect(shelf,
-                            spec.theme->panelBase.withAlpha(0.28f * spec.opacity),
+                            spec.theme->panelBase.withAlpha(0.18f * spec.opacity),
                             chrome::kRadiusControl);
         ren.drawRoundedRectOutline(
-            shelf, spec.theme->panelBorder.withAlpha(0.12f * spec.opacity),
+            shelf, spec.theme->panelBorder.withAlpha(0.10f * spec.opacity),
             chrome::kRadiusControl, 1.f);
         ren.drawRoundedRect({shelf.x + 9.f, shelf.y + 9.f, 3.f, 16.f},
                             accent.withAlpha(0.82f * spec.opacity), 1.5f);
     }
 
-    ren.pushClipRect({shelf.x + 18.f, shelf.y + 2.f,
+    ren.pushClipRect({textX, shelf.y + 2.f,
                       std::max(0.f, shelf.width - 24.f),
                       shelf.height - 4.f});
     if (!spec.description.empty()) {
-        ren.drawText(spec.description, {shelf.x + 20.f, shelf.y + 7.f},
+        ren.drawText(spec.description, {textX, shelf.y + 7.f},
                      spec.smallFont,
                      spec.theme->textSecondary.withAlpha(0.88f * spec.opacity),
                      chrome::kTypeRow);

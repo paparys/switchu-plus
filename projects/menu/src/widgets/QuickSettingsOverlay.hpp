@@ -54,6 +54,9 @@ public:
 
     struct MusicUiState {
         std::string nowPlaying;
+        // Non-empty when another player owns audio (for example YouTube
+        // Music). The card names the source and skips local cover lookups.
+        std::string source;
         bool playing = false;
         bool shuffle = false;
         MusicRepeatMode repeat = MusicRepeatMode::All;
@@ -287,9 +290,11 @@ private:
     struct PlaylistRow {
         PlaylistRowKind kind = PlaylistRowKind::Track;
         int trackIndex = -1;       // Track rows only
-        int trackCount = 0;        // Folder rows: tracks in album
         std::string folder;        // album key (empty for root tracks)
-        std::string label;
+        // Render-ready text. Rebuilt with the row so the draw path does not
+        // format the folder count or allocate an art cache key every frame.
+        std::string displayLabel;
+        std::string artKey;
         bool indented = false;
     };
 

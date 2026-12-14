@@ -1,5 +1,6 @@
 #include "WiiUMenuApp.hpp"
 #include "ui/UiStyle.hpp"
+#include "ui/ChromeTokens.hpp"
 #include "ui/FocusHighlight.hpp"
 #include <switch.h>
 #include <switchu/control_cache.hpp>
@@ -12,6 +13,10 @@
 #include "themeshop/ThemeHttp.hpp"
 #include "widgets/AdaptiveIconLoad.hpp"
 #include "widgets/GlossyIcon.hpp"
+#include <switube/ipc_client.h>
+#include <switube/ipc_protocol.h>
+#include <switube/status_cache.hpp>
+#include <chrono>
 #include "DebugLog.hpp"
 #ifdef SWITCHU_MENU
 #include "smi_commands.hpp"
@@ -569,6 +574,13 @@ void WiiUMenuApp::createSettings() {
     refreshLockProfilesState();
     refreshHiddenGamesState();
     m_settings->setSortModeState(m_config.sortMode);
+    m_settings->setRecentFirstState(m_config.recentFirst);
+    m_settings->setYouTubeMusicHighQualityState(m_config.ytMusicHighQuality);
+    m_settings->setYouTubeMusicAutoResumeState(m_config.ytMusicAutoResume);
+    m_settings->setYouTubePlaylistToolsState(m_config.ytPlaylistTools);
+    m_settings->setYouTubeGameMuteState(m_config.ytGameMute);
+    // Keep the SD file the sysmodule reads in step with the saved setting.
+    YouTubeMusicScreen::setGameMuteEnabled(m_config.ytGameMute);
     m_settings->setAlphaOrderState(m_config.alphaOrder);
     m_settings->setDockedState(m_config.dockedSizeOverrides, m_config.dockedIconScale, m_config.dockedShortcutScale);
     m_settings->setDockedCarouselState(m_config.dockedCarouselX, m_config.dockedCarouselY);
@@ -582,6 +594,7 @@ void WiiUMenuApp::createSettings() {
     m_settings->setSidebarScaleState(m_config.sidebarScale);
     m_settings->setShortcutLayoutState(m_config.shortcutEdge, m_config.shortcutNudgeX,
                                        m_config.shortcutNudgeXRight);
+    m_settings->setShortcutLayoutModeState(m_config.shortcutLayout);
     m_settings->setShortcutStripState(m_config.shortcutStrip);
     m_settings->setShortcutGradientState(m_config.shortcutGradient,
                                          m_config.shortcutGradientA,
@@ -737,6 +750,9 @@ void WiiUMenuApp::createSettings() {
         m_config.iconShadowOffset = std::clamp(m_settings->iconShadowOffset(), 0, 20);
         m_config.iconShadowAlpha = std::clamp(m_settings->iconShadowAlpha(), 0, 60);
         m_config.save();
+        // Apply straight to the live icons. The old path only refreshed the
+        // presentation after a rebuild, so the slider looked stuck.
+        applyIconShadows();
         applyIconPresentation();
     });
     m_settings->onIconOverlayChange([this]() {
@@ -941,6 +957,53 @@ void WiiUMenuApp::createSettings() {
         m_config.save();
         reflowHomeGrid();
     });
+    m_settings->onRecentFirstChange([this](bool on) {
+        if (m_config.recentFirst == on)
+            return;
+        m_config.recentFirst = on;
+        m_config.save();
+        reflowHomeGrid();
+    });
+    m_settings->onYouTubeMusicHighQualityChange([this](bool on) {
+        if (m_config.ytMusicHighQuality == on)
+            return;
+        m_config.ytMusicHighQuality = on;
+        m_config.save();
+        // The screen sends the new value the next time it connects.
+        if (m_youtubeMusic) m_youtubeMusic->setHighQuality(on);
+    });
+    m_settings->onYouTubeMusicAutoResumeChange([this](bool on) {
+        if (m_config.ytMusicAutoResume == on)
+            return;
+        m_config.ytMusicAutoResume = on;
+        m_config.save();
+    });
+    m_settings->onYouTubeGameMuteChange([this](bool on) {
+        if (m_config.ytGameMute == on)
+            return;
+        m_config.ytGameMute = on;
+        m_config.save();
+        YouTubeMusicScreen::setGameMuteEnabled(on);
+    });
+    m_settings->onYouTubePlaylistToolsChange([this](bool on) {
+        if (m_config.ytPlaylistTools == on)
+            return;
+        m_config.ytPlaylistTools = on;
+        m_config.save();
+        if (m_youtubeMusic) m_youtubeMusic->setPlaylistToolsEnabled(on);
+    });
+    m_settings->onOpenYouTubeMusic([this]() {
+        if (m_settings) m_settings->hide();
+        openYouTubeMusic();
+    });
+    m_settings->onResetYouTubePlaylists([this]() {
+        YouTubeMusicScreen::clearSavedPlaylistEdits();
+        if (m_settings) {
+            m_settings->requestToast(nxui::I18n::instance().tr(
+                "settings.youtube.reset_done", "Saved playlist changes cleared."));
+            m_settings->scheduleYouTubePlaylistRefresh();
+        }
+    });
     m_settings->onAlphaOrderChange([this](bool on) {
         if (m_config.alphaOrder == on)
             return;
@@ -1031,6 +1094,14 @@ void WiiUMenuApp::createSettings() {
         if (m_config.shortcutEdge == edge)
             return;
         m_config.shortcutEdge = edge;
+        m_config.save();
+        applySidebarPresentation();
+    });
+    m_settings->onShortcutLayoutChange([this](int layout) {
+        layout = std::clamp(layout, 0, 2);
+        if (m_config.shortcutLayout == layout)
+            return;
+        m_config.shortcutLayout = layout;
         m_config.save();
         applySidebarPresentation();
     });
@@ -1873,6 +1944,7 @@ void WiiUMenuApp::ensureDiscordPanel() {
     m_discordPanel->setSmallFont(&m_fontSmall);
     m_discordPanel->setGpu(&app().gpu(), &app().renderer());
     m_discordPanel->setLogoPath(std::string(SD_ASSETS) + "/icons/default/discord.png");
+    m_discordPanel->setTheme(&m_homeChrome);
     m_discordPanel->setService(&m_discord);
 
     DiscordPanel::Callbacks cb;
@@ -1928,6 +2000,8 @@ void WiiUMenuApp::ensureYouTubeMusicScreen() {
     m_youtubeMusic->setFont(&m_fontNormal);
     m_youtubeMusic->setSmallFont(&m_fontSmall);
     m_youtubeMusic->setTheme(&m_theme);
+    m_youtubeMusic->setHighQuality(m_config.ytMusicHighQuality);
+    m_youtubeMusic->setPlaylistToolsEnabled(m_config.ytPlaylistTools);
     YouTubeMusicScreen::Callbacks cb;
     cb.onClosed = [this]() {
         nxui::Widget* target = m_dialogReturnFocus;
@@ -1960,6 +2034,21 @@ void WiiUMenuApp::ensureYouTubeMusicScreen() {
     };
     cb.onNavigate = [this]() { m_audio.playSfx(Sfx::Navigate); };
     cb.onActivate = [this]() { m_audio.playSfx(Sfx::Activate); };
+    cb.onTrackSeen = [this](const std::string& title, const std::string& artist) {
+        recordYouTubeMusicTrack(title, artist);
+    };
+    cb.onRenameRequested = [this](const std::string& current,
+                                  std::function<void(const std::string&)> accept) {
+        auto& i18n = nxui::I18n::instance();
+        requestTextEntry(i18n.tr("youtube.rename_title", "Rename playlist"),
+                         i18n.tr("youtube.rename_guide", "Playlist name"),
+                         current, 64, false,
+                         [this, accept = std::move(accept)](const std::string& name) {
+                             if (accept) accept(name);
+                             if (m_youtubeMusic && m_youtubeMusic->isActive())
+                                 focusManager().setFocus(m_youtubeMusic.get());
+                         });
+    };
     m_youtubeMusic->setCallbacks(std::move(cb));
     if (m_overlayLayer) m_overlayLayer->addChild(m_youtubeMusic);
 }
@@ -1972,6 +2061,14 @@ void WiiUMenuApp::openYouTubeMusic() {
         return;
     ensureYouTubeMusicScreen();
     if (!m_youtubeMusic || m_youtubeMusic->isActive()) return;
+    // One audio source at a time: the menu's own music stops when YouTube
+    // Music opens, so the two players never mix.
+    if (m_audio.isPlaying()) {
+        m_audio.togglePlayPause();
+        m_config.musicEnabled = false;
+        persistMusicPlaybackState(false);
+        m_config.save();
+    }
     m_dialogReturnFocus = focusManager().current();
     m_youtubeMusic->show();
     focusManager().setFocus(m_youtubeMusic.get());
@@ -2025,36 +2122,83 @@ void WiiUMenuApp::createQuickSettings() {
         m_config.sfxVolume = value;
         m_audio.setSfxVolume(value);
     };
-    callbacks.onMusicPlayPause = [this]() {
+    // One status read per refresh lets the Quick Settings music card show
+    // YouTube Music. The read comes from the poller thread's cache, never from
+    // the service itself, so a slow or stopped service cannot freeze the menu.
+    auto readSwitubeStatus = [](SwitubeIpcStatus& out) {
+        return switube_status::status(out);
+    };
+    // The status card now reads the poller cache, so the shared session is
+    // opened on the first transport button press instead of every refresh.
+    auto ensureSwitubeSession = []() {
+        if (switubeIpcIsActive()) return true;
+        if (!switubeIpcIsRegistered()) return false;
+        return R_SUCCEEDED(switubeIpcInitialize());
+    };
+    callbacks.onMusicPlayPause = [this, ensureSwitubeSession]() {
+        if (m_switubeMusicActive) {
+            if (ensureSwitubeSession()) switubeIpcPlayPause();
+            return;
+        }
         m_audio.togglePlayPause();
         m_config.musicEnabled = m_audio.isPlaying();
         persistMusicPlaybackState(false);
         m_config.save();
     };
-    callbacks.onMusicPrev = [this]() {
+    callbacks.onMusicPrev = [this, ensureSwitubeSession]() {
+        if (m_switubeMusicActive) {
+            if (ensureSwitubeSession()) switubeIpcPrevious();
+            return;
+        }
         m_audio.prevTrack();
         persistMusicPlaybackState(false);
         m_config.musicEnabled = true;
         m_config.save();
     };
-    callbacks.onMusicNext = [this]() {
+    callbacks.onMusicNext = [this, ensureSwitubeSession]() {
+        if (m_switubeMusicActive) {
+            if (ensureSwitubeSession()) switubeIpcNext();
+            return;
+        }
         m_audio.nextTrack();
         persistMusicPlaybackState(false);
         m_config.musicEnabled = true;
         m_config.save();
     };
-    callbacks.onMusicToggleShuffle = [this]() {
+    callbacks.onMusicToggleShuffle = [this, ensureSwitubeSession]() {
+        if (m_switubeMusicActive) {
+            if (!ensureSwitubeSession()) return;
+            const bool next = !m_switubeMusicShuffle;
+            if (R_SUCCEEDED(switubeIpcSetShuffle(next)))
+                m_switubeMusicShuffle = next;
+            return;
+        }
         m_audio.setShuffle(!m_audio.shuffle());
         persistMusicPlaybackState(false);
         m_config.save();
     };
-    callbacks.onMusicCycleRepeat = [this]() {
+    callbacks.onMusicCycleRepeat = [this, ensureSwitubeSession]() {
+        if (m_switubeMusicActive) {
+            if (!ensureSwitubeSession()) return;
+            const unsigned next =
+                m_switubeMusicRepeat == static_cast<unsigned>(SwitubeRepeatMode_All)
+                    ? static_cast<unsigned>(SwitubeRepeatMode_One)
+                    : (m_switubeMusicRepeat == static_cast<unsigned>(SwitubeRepeatMode_One)
+                           ? static_cast<unsigned>(SwitubeRepeatMode_Off)
+                           : static_cast<unsigned>(SwitubeRepeatMode_All));
+            if (R_SUCCEEDED(switubeIpcSetRepeatMode(
+                    static_cast<SwitubeRepeatMode>(next))))
+                m_switubeMusicRepeat = next;
+            return;
+        }
         const int next = (static_cast<int>(m_audio.repeatMode()) + 1) % 3;
         m_audio.setRepeatMode(static_cast<MusicRepeatMode>(next));
         persistMusicPlaybackState(false);
         m_config.save();
     };
     callbacks.onMusicSelectTrack = [this](int index) {
+        // Two players must never run at once: pause YouTube Music first.
+        if (m_switubeMusicActive) switubeIpcPause();
         m_audio.playTrackAt(index);
         m_config.musicEnabled = true;
         persistMusicPlaybackState(false);
@@ -2066,11 +2210,66 @@ void WiiUMenuApp::createQuickSettings() {
         persistMusicPlaybackState(false);
         m_config.save();
     };
-    callbacks.onMusicSeek = [this](float seconds) {
+    callbacks.onMusicSeek = [this, ensureSwitubeSession](float seconds) {
+        if (m_switubeMusicActive) {
+            if (!ensureSwitubeSession()) return;
+            if (seconds < 0.f) seconds = 0.f;
+            switubeIpcSeek(static_cast<std::uint32_t>(seconds * 1000.f));
+            return;
+        }
         m_audio.seekTo(seconds);
     };
-    callbacks.onMusicQueryState = [this]() {
+    callbacks.onMusicQueryState = [this, readSwitubeStatus]() {
         QuickSettingsOverlay::MusicUiState state;
+        SwitubeIpcStatus yt{};
+        const bool ytHasTrack = readSwitubeStatus(yt) &&
+                                (yt.flags & SwitubeStatusFlag_HasTrack) != 0;
+        const bool ytPlaying = ytHasTrack &&
+            (yt.playback_state == SwitubePlaybackState_Playing ||
+             yt.playback_state == SwitubePlaybackState_Buffering);
+        // A stopped or paused YouTube track is the last played song: it stays
+        // on the card until local music plays.
+        const bool showYt = ytHasTrack && (ytPlaying || !m_audio.isPlaying());
+        m_switubeMusicActive = showYt;
+        // The query runs inside the Quick Settings draw loop, so it only
+        // reports state. Starting or stopping music here could stall the menu.
+        if (showYt) {
+            std::string title;
+            for (char c : yt.title) {
+                if (c == '\0') break;
+                title.push_back(c);
+            }
+            state.nowPlaying = title.empty() ? std::string("YouTube Music") : title;
+            // The last song survives a reboot for the auto resume option.
+            if (!title.empty()) {
+                std::string artist;
+                for (char c : yt.artist) {
+                    if (c == '\0') break;
+                    artist.push_back(c);
+                }
+                recordYouTubeMusicTrack(title, artist);
+            }
+            state.source = "YouTube Music";
+            state.playing = ytPlaying;
+            m_switubeMusicShuffle = (yt.flags & SwitubeStatusFlag_Shuffle) != 0;
+            m_switubeMusicRepeat = (yt.flags & SwitubeStatusFlag_RepeatOne)
+                ? static_cast<unsigned>(SwitubeRepeatMode_One)
+                : ((yt.flags & SwitubeStatusFlag_RepeatAll)
+                       ? static_cast<unsigned>(SwitubeRepeatMode_All)
+                       : static_cast<unsigned>(SwitubeRepeatMode_Off));
+            state.shuffle = m_switubeMusicShuffle;
+            state.repeat = m_switubeMusicRepeat == static_cast<unsigned>(SwitubeRepeatMode_All)
+                ? MusicRepeatMode::All
+                : (m_switubeMusicRepeat == static_cast<unsigned>(SwitubeRepeatMode_One)
+                       ? MusicRepeatMode::One
+                       : MusicRepeatMode::Off);
+            state.volume = m_audio.volume();
+            state.positionSeconds = static_cast<float>(yt.position_ms) / 1000.f;
+            state.durationSeconds = static_cast<float>(yt.duration_ms) / 1000.f;
+            state.currentIndex = -1;
+            state.hasAlbumFolders = false;
+            return state;
+        }
         state.nowPlaying = m_audio.currentDisplayTitle();
         if (state.nowPlaying.empty())
             state.nowPlaying = nxui::I18n::instance().tr(
@@ -2550,6 +2749,11 @@ void WiiUMenuApp::clearSteamGridDbArtwork(std::uint64_t titleId,
         managerKind = SteamGridDbManager::ArtworkKind::GridSquare;
 
     const bool removed = SteamGridDbManager::clearArtwork(titleId, managerKind);
+    if (removed && titleId < kFolderTitleIdPrefix
+        && (managerKind == SteamGridDbManager::ArtworkKind::Icon
+            || managerKind == SteamGridDbManager::ArtworkKind::GridSquare)) {
+        invalidateHomeInfoCardIcon(titleId);
+    }
     auto& i18n = nxui::I18n::instance();
     const std::string msg = removed
         ? i18n.tr("game.steamgriddb.cleared", "SteamGridDB artwork cleared.")
@@ -2761,6 +2965,11 @@ void WiiUMenuApp::syncSteamGridDb() {
 #ifdef NXUI_BACKEND_DEKO3D
             app().renderer().reclaimReleasedTextureSlotsAfterIdle();
 #endif
+            if (result.titleId < kFolderTitleIdPrefix
+                && (result.kind == SteamGridDbManager::ArtworkKind::Icon
+                    || result.kind == SteamGridDbManager::ArtworkKind::GridSquare)) {
+                invalidateHomeInfoCardIcon(result.titleId);
+            }
             m_gameArtwork.erase(result.titleId);
             if (m_recentWidgetAssetTitleId == result.titleId) {
                 m_recentWidgetAssetTitleId = 0;
@@ -3252,6 +3461,9 @@ void WiiUMenuApp::createAllAppsScreen() {
     m_allAppsScreen->setFont(&m_fontNormal);
     m_allAppsScreen->setSmallFont(&m_fontSmall);
     m_allAppsScreen->setTheme(&m_theme);
+    m_allAppsScreen->setIconShadow(
+        static_cast<float>(std::clamp(m_config.iconShadowOffset, 0, 20)),
+        static_cast<float>(std::clamp(m_config.iconShadowAlpha, 0, 60)) / 100.f);
     m_allAppsScreen->configure(&app().gpu(), &app().renderer());
     m_allAppsScreen->setIconDataLoader(
         [this](std::uint64_t id) { return loadAllAppsIconData(id); });
@@ -5144,8 +5356,9 @@ void WiiUMenuApp::applyStyleSettings() {
         m_titlePill->setBackgroundStrength(m_config.titleBackgroundPct);
     }
     if (m_infoCard) {
-        m_infoCard->setPanelOpacity(
-            static_cast<float>(std::clamp(m_config.titleBackgroundPct, 0, 100)) / 100.f);
+        // One universal opacity layer: the Opacity colour / solid setting owns
+        // the card instead of the title-capsule strength doing it a second time.
+        m_infoCard->setPanelOpacity(1.f);
         m_infoCard->setCornerRadius(m_theme.panelCornerRadius * uiRadiusScale());
     }
     if (m_topHud) {
@@ -6083,7 +6296,7 @@ void WiiUMenuApp::applyHomeChrome() {
             accent = mix(accent, 0.35f);
         }
         m_infoCard->setBaseColor(base.withAlpha(
-            chrome.mode == nxui::ThemeMode::Dark ? 0.80f : 0.74f));
+            switchu::ui::chrome::kWorkingAlpha));
         // Carry the shortcut bar's moving gradient onto the card. It is only a
         // gradient when the shortcuts actually have their continuous plate;
         // otherwise the card keeps its flat chrome fill. The stops go through
@@ -6112,11 +6325,9 @@ void WiiUMenuApp::applyHomeChrome() {
         m_infoCard->setTextColor(chrome.textPrimary);
         m_infoCard->setSecondaryTextColor(chrome.textSecondary);
         m_infoCard->setAccentColor(accent);
-        // The card replaces the title capsule, so the capsule-strength slider is
-        // its opacity control too; the Opacity tab's colour and solid mode are
-        // resolved by GlassPanel on top of this.
-        m_infoCard->setPanelOpacity(
-            static_cast<float>(std::clamp(m_config.titleBackgroundPct, 0, 100)) / 100.f);
+        // Match the other working panels: the Opacity tab's colour and solid
+        // mode are resolved by GlassPanel, with no extra capsule multiplier.
+        m_infoCard->setPanelOpacity(1.f);
         m_infoCard->setCornerRadius(m_theme.panelCornerRadius * uiRadiusScale());
     }
     if (m_profileLock)
@@ -6293,6 +6504,12 @@ void WiiUMenuApp::applyTheme() {
     applyHomeChrome();
     if (m_profileCarousel)
         m_profileCarousel->setTheme(&m_theme);
+    // The media panels follow theme changes while they are open (or next time
+    // they open), so Discord and YouTube Music never keep an old palette.
+    if (m_discordPanel)
+        m_discordPanel->setTheme(&m_homeChrome);
+    if (m_youtubeMusic)
+        m_youtubeMusic->setTheme(&m_homeChrome);
     DebugLog::log("[theme-apply] widget recolor HUD done");
 
     m_userSelect->setTheme(&m_theme);
@@ -6663,16 +6880,24 @@ void WiiUMenuApp::syncColourIconContrast() {
         || std::fabs(prev.sat - hsl.sat) > 0.0005f
         || std::fabs(prev.light - hsl.light) > 0.0005f;
 
-    m_sidebar.setIconHslAdjust(hsl);
-    if (m_layoutFlip)
-        m_layoutFlip->setIconHslAdjust(hsl);
-    if (m_orientationBtn)
-        m_orientationBtn->setIconHslAdjust(hsl);
-    m_sidebar.setColourIconContrast(adaptColour);
-    if (m_layoutFlip)
-        m_layoutFlip->setColourIconContrast(adaptColour);
-    if (m_orientationBtn)
-        m_orientationBtn->setColourIconContrast(adaptColour);
+    // Runs every frame from updateHeroAwareChrome. Push state into the
+    // sidebar only when it actually changed; the old path walked every
+    // shortcut button on every idle frame.
+    const bool adaptChanged = adaptColour != m_sidebar.colourIconContrast();
+    if (hslChanged) {
+        m_sidebar.setIconHslAdjust(hsl);
+        if (m_layoutFlip)
+            m_layoutFlip->setIconHslAdjust(hsl);
+        if (m_orientationBtn)
+            m_orientationBtn->setIconHslAdjust(hsl);
+    }
+    if (adaptChanged || hslChanged) {
+        m_sidebar.setColourIconContrast(adaptColour);
+        if (m_layoutFlip)
+            m_layoutFlip->setColourIconContrast(adaptColour);
+        if (m_orientationBtn)
+            m_orientationBtn->setColourIconContrast(adaptColour);
+    }
 
     if (hslChanged) {
         // Rebake colour glyphs (and Change View) with the new HSL adjust.
@@ -6696,10 +6921,28 @@ void WiiUMenuApp::applyMotionStyle() {
         m_cursor->setMotionStyle(style);
 }
 
+void WiiUMenuApp::applyIconShadows() {
+    const float offset = static_cast<float>(
+        std::clamp(m_config.iconShadowOffset, 0, 20));
+    const float alpha = static_cast<float>(
+        std::clamp(m_config.iconShadowAlpha, 0, 60)) / 100.f;
+    if (m_grid) {
+        for (const auto& icon : m_grid->allIcons()) {
+            if (icon)
+                icon->setShadow(offset, alpha);
+        }
+    }
+    if (m_infoCard)
+        m_infoCard->setIconShadow(offset, alpha);
+    if (m_allAppsScreen)
+        m_allAppsScreen->setIconShadow(offset, alpha);
+}
+
 void WiiUMenuApp::applyIconPresentation() {
     // Every icon push also re-asserts the motion style, so a style picked in
     // Settings survives a reflow that rebuilds the grid widget tree.
     applyMotionStyle();
+    applyIconShadows();
     if (!m_grid)
         return;
     const bool cardOnHome = m_config.showInfoCard && m_openFolderId == 0;
@@ -6963,6 +7206,7 @@ void WiiUMenuApp::applySidebarPresentation() {
     m_sidebar.setChromeStyle(radius, border);
     m_sidebar.setButtonScale(m_config.sidebarScale);
     m_sidebar.setStripEdge(m_config.shortcutEdge);
+    m_sidebar.setShortcutLayout(m_config.shortcutLayout);
     m_sidebar.setStripNudge(
         static_cast<float>(std::clamp(m_config.shortcutNudgeX, -25, 25)) * 12.8f,
         static_cast<float>(std::clamp(m_config.shortcutNudgeXRight, -25, 25)) * 12.8f);
@@ -7309,7 +7553,7 @@ void WiiUMenuApp::launchPinnedTitle(std::uint64_t titleId) {
         for (const auto& icon : m_grid->allIcons()) {
             if (!icon || icon->titleId() != titleId)
                 continue;
-            activateApplication(icon.get(), entry, titleId, icon->title(), true);
+            activateApplication(icon.get(), entry, titleId, icon->title());
             return;
         }
     }
@@ -7341,7 +7585,17 @@ void WiiUMenuApp::launchPinnedTitle(std::uint64_t titleId) {
 }
 
 void WiiUMenuApp::refreshPinnedIcons() {
+    // Do not pay an SD read or a texture upload while the row is moving. The
+    // retry counter re-arms, so the icon lands on the first idle frame.
+    if (m_grid && (m_grid->isDynamicLineScrolling() || m_grid->isTransitioning())) {
+        m_pinIconRetryFrames = 3;
+        return;
+    }
     const auto& pins = m_sidebar.pinButtons();
+    // One SD read and texture upload per call. Six blank sockets used to load
+    // all their icons in one frame on the boot/return path, which showed up as
+    // a stutter before the shortcuts settled. The frame loop walks the rest.
+    bool attempted = false;
     for (int slot = 0; slot < SidebarManager::kPinnedSlotCount; ++slot) {
         const std::uint64_t id = shortcutSlotId(m_config.gameShortcuts, slot);
         if (id == 0 || slot >= static_cast<int>(pins.size()) || !pins[slot])
@@ -7349,14 +7603,23 @@ void WiiUMenuApp::refreshPinnedIcons() {
         AppletButton* btn = pins[static_cast<std::size_t>(slot)].get();
         if (btn->icon() && btn->icon()->valid())
             continue;
-        auto iconData = AppListLoader::loadIconData(id, false);
-        if (iconData.empty()) {
-            if (const auto* held = m_iconStreamer.compressedIcon(id);
-                held && !held->empty()) {
-                iconData = *held;
+        if (attempted)
+            continue;
+        attempted = true;
+        std::vector<std::uint8_t> iconData;
+        if (const auto* held = m_iconStreamer.compressedIcon(id);
+            held && !held->empty()) {
+            iconData = *held;
+        } else {
+            iconData = AppListLoader::loadIconData(id, false);
+        }
+        if (!iconData.empty()) {
+            // Cache write is a disk operation: keep it off the frame path.
+            auto bytes = iconData;
+            m_threadPool.submit([id, bytes = std::move(bytes)]() mutable {
                 switchu::control_cache::writeIcon(
-                    id, iconData.data(), iconData.size());
-            }
+                    id, bytes.data(), bytes.size());
+            });
         }
         const bool bound = m_sidebar.setGameShortcutIcon(
             slot, iconData, app().gpu(), app().renderer());
@@ -7364,17 +7627,26 @@ void WiiUMenuApp::refreshPinnedIcons() {
                       slot, static_cast<unsigned long>(id),
                       static_cast<unsigned>(iconData.size()), bound ? 1 : 0);
     }
+    bool blank = false;
+    for (int slot = 0; slot < SidebarManager::kPinnedSlotCount && !blank; ++slot) {
+        const std::uint64_t id = shortcutSlotId(m_config.gameShortcuts, slot);
+        if (id == 0 || slot >= static_cast<int>(pins.size()) || !pins[slot])
+            continue;
+        const AppletButton* btn = pins[static_cast<std::size_t>(slot)].get();
+        blank = !btn->icon() || !btn->icon()->valid();
+    }
+    m_pinIconRetryFrames = blank ? 3 : 0;
 }
 
 void WiiUMenuApp::applyGameShortcuts() {
-    for (int slot = 0; slot < 6; ++slot)
-        m_sidebar.clearGameShortcut(slot);
     for (int slot = 0; slot < 6; ++slot) {
         const std::uint64_t id = shortcutSlotId(m_config.gameShortcuts, slot);
         m_sidebar.setGameShortcutSide(slot,
             shortcutSlotSide(m_config.gameShortcutSides, slot, m_config.shortcutSide));
-        if (id == 0)
+        if (id == 0) {
+            m_sidebar.clearGameShortcut(slot);
             continue;
+        }
         std::string title;
         for (const auto& entry : m_allApps) {
             if (entry.titleId == id) {
@@ -7384,23 +7656,23 @@ void WiiUMenuApp::applyGameShortcuts() {
         }
         if (title.empty())
             continue;
-        auto iconData = AppListLoader::loadIconData(id, false);
-        if (iconData.empty()) {
-            // The grid receives its icons inline from the daemon catalogue; the
-            // SD cache the loader reads can still be empty. Reuse the bytes the
-            // streamer is holding and park them in that cache so the retry path
-            // (and the next boot) finds them too.
-            if (const auto* held = m_iconStreamer.compressedIcon(id);
-                held && !held->empty()) {
-                iconData = *held;
+        // Bind the socket now and let the frame loop fill the icon. The bytes
+        // already in the streamer are free; anything else would be a blocking
+        // SD read per pin on the HOME build path.
+        const auto* held = m_iconStreamer.compressedIcon(id);
+        const std::vector<std::uint8_t> emptyIcon;
+        const auto& iconData = (held && !held->empty()) ? *held : emptyIcon;
+        if (!iconData.empty()) {
+            auto bytes = iconData;
+            m_threadPool.submit([id, bytes = std::move(bytes)]() mutable {
                 switchu::control_cache::writeIcon(
-                    id, iconData.data(), iconData.size());
-            }
+                    id, bytes.data(), bytes.size());
+            });
         }
         DebugLog::log("[shortcuts] bind slot=%d tid=%016lX bytes=%u",
                       slot, static_cast<unsigned long>(id),
                       static_cast<unsigned>(iconData.size()));
-        m_sidebar.setGameShortcut(slot, title, iconData,
+        m_sidebar.setGameShortcut(slot, id, title, iconData,
                                   app().gpu(), app().renderer(),
                                   [this, id]() {
             m_audio.playSfx(Sfx::Activate);
@@ -7416,9 +7688,9 @@ void WiiUMenuApp::applyGameShortcuts() {
     // grid's left/right pin targets have to be rebuilt once the sides are set.
     configureDynamicLineNavigation();
     // A socket bound here can miss its icon when the control cache has not been
-    // written yet; the frame loop retries a few times while any pin is blank.
-    m_pinIconRetryFrames = 120;
-    m_pinIconRetryAttempts = 3;
+    // written yet. The frame loop fills one blank socket at a time.
+    m_pinIconRetryFrames = 1;
+    m_pinIconRetryAttempts = 40;
 }
 
 void WiiUMenuApp::toggleGameShortcut(std::uint64_t titleId) {

@@ -8,6 +8,296 @@ All notable changes to **SwitchU Plus** (the `paparys/switchu-plus` fork of
 > broken — rails, chrome, overlays and tiles can be misaligned, overlapping or
 > clipped. Treat every non-landscape orientation as experimental.
 
+## Unreleased
+
+Nothing yet.
+
+## 1.4.2-plus.4 — 2026-12-14
+
+This release is the YouTube Music update: a rebuilt screen, a turning record
+disc that shows the song cover, playlists that hold and play the songs saved on
+the card, a working game mute, and touch and pad input that reaches every
+point.
+
+### Added
+
+- **Playlist picker in YouTube Music.** A touch button on the now-playing
+  card opens a playlist list. Tap a playlist (or press A) to put the current
+  song into it. The picker also works with the d-pad.
+- **Playlist maker in Settings > YouTube Music.** A new "Create playlist" row
+  adds a playlist by name. Rename and Remove still work on every saved
+  playlist, and each row shows how many songs it holds.
+- **Menu sound stays on.** The mute now leaves both SwitchU title IDs alone,
+  0100000000001000 (qlaunch slot) and 010000000000FFFF (menu NSP), because a
+  console showed the running menu reports the second ID.
+- **Game mute now opens the volume service.** The log showed
+  `aud:a open failed 0x00004B59`, which is libnx error 2345-0037 (wrong firmware
+  version). A sysmodule does not always learn the firmware version, so the
+  service reads it from set:sys and sets it before it opens aud:a.
+- **Game mute startup fixes.** The service now opens pm:dmnt before aud:a, so
+  the log tells whether services work at all. It retries aud:a every two
+  seconds and writes the result code on failure. The process handle table grew
+  from 64 to 512, because a full table makes the aud:a open fail.
+- **Game ID read the Horizon OC way.** The service uses pm:dmnt for the
+  application process ID and pminfo for the title ID, and reads the result
+  0x20f as "the menu is running", which Horizon OC does. Only that title keeps
+  its sound.
+- **Every song added to a playlist is kept.** Adding a song now reloads the
+  playlist file first, and the writer starts from the file on the card and
+  changes only the playlist it owns. An add can no longer replace the songs a
+  playlist already held with one song.
+- **Left/Right reach the card buttons, and playlists find the downloaded
+  files.** Right from the song list enters "Add to playlist", Right again
+  reaches "Playlists", and Left comes back. A song added to a playlist now gets
+  its YouTube ID from the downloads index, and an older entry without an ID is
+  looked up by title and artist when the playlist plays, so it finds the file on
+  the card.
+- **Touch confirms on the selected row, with no timer.** A tap in a panel or on
+  a song row moves the cursor to that row. A tap on the row that already has the
+  cursor confirms it, with no time window and no timer state. The header
+  download chip is now as wide as the parts it draws, so it has no spare padding.
+- **Touch selects first, and every point is on the d-pad.** A tap in a panel
+  or on a song row now only moves the cursor to that row; a second tap on the
+  same row confirms it, and a drag scrolls the list. The d-pad chain runs from
+  the song list to "Add to playlist", "Playlists", the footer loop pill and the
+  header download chip, each with a focus ring and an "A" action. The loop pill
+  and the header chip use shared rect helpers, so drawing, touch and focus agree.
+- **The record disc now turns, and the player card got a polish pass.** The
+  disc speed ramps to 2.2 rad/s while sound plays and slows to a stop on pause,
+  rotating groove ticks near the rim and the drawn fallback note turn too, so
+  the movement shows even without a cover file. The card has a progress ring
+  around the disc with a position knob, a round knob on the time bar, a
+  breathing status dot, and two soft shadows under the card.
+- **YouTube Music consistency and navigation pass.** The card buttons work
+  from an empty list too, R3 opens the Playlists panel on a page that is not a
+  playlist, Left/Right page every panel, the playlist tools gained "Add current
+  song to playlist", every panel shares one row grid and one selected-row style,
+  the error and empty states share one block, and the header, column heading and
+  rows got hairlines and a faint zebra stripe.
+- **The YouTube Music player shows the song cover on a turning record disc.**
+  The screen finds the cover in the downloads index (or the `<id>.jpg` next to
+  the song) and draws it as a 64-segment disc that turns at about one radian
+  per second while music plays and holds when paused. It keeps a rim, a groove
+  ring, a fixed sheen and a punched-out centre hole. Left/Right jump eight
+  rows, the list scroll eases instead of jumping, and a focused card button
+  shows a small "A" key cap.
+- **Touch and d-pad reach the YouTube Music buttons.** The menu treated the
+  open YouTube Music screen as a panel that owns input, so the screen never got
+  a touch event. Touch now reaches it. Down from the last song row moves the
+  focus to "Add to playlist" and then "Playlists", A presses the focused
+  button, and the focus draws a bright ring.
+- **New YouTube Music screen layout.** A header band with the source and the
+  player state, a search strip, a two column body (song list and player card),
+  cleaner rows with an accent bar, an "SD" chip and a scrollbar, one shared
+  modal frame for the four pickers, and a notice line above the footer. All
+  touch rects come from the same helpers as the drawing.
+- **A "Playlists" button on the YouTube Music player card.** It opens a list of
+  the saved playlists: A starts one, X switches its loop on or off, B closes
+  it, and a tap works on every row. The "Add to playlist" button now answers a
+  tap even when the touch started outside it, and it opens without the music
+  service, so a song row can reach a playlist at any time.
+- **The YouTube Music screen finds playlists and shows an "Add to playlist"
+  button.** Every playlist the player lists, and every playlist page the user
+  opens, is remembered and offered in the picker. With no playlist yet, the
+  picker opens with "New playlist..." so a song can always reach a playlist.
+  The now-playing card button is bigger and carries the full label.
+- **Playlists can hold downloaded songs and play from the menu or the
+  overlay.** The R3 playlist panel has "Add downloaded song" (the new song goes
+  right after the selected row), "Play playlist" and "Loop playlist". A song
+  keeps its YouTube ID, so the saved list plays in playlist order. Both players
+  show the running playlist name, and a small shared file,
+  `sdmc:/config/Switube/running_playlist.json`, carries the name, the loop flag
+  and the song IDs. The overlay's Playlists page starts a playlist, shows the
+  running one and flips its loop flag. Loop uses repeat-all in the sysmodule.
+- **"Mute game audio" toggle in Settings > YouTube Music.** Turn it off to stop
+  the game mute at once, with no file change on the SD card. The background
+  service then gives the game or homebrew its volume back.
+- **Playlist picker in the Switube overlay.** The Now playing page lists the
+  saved playlists and adds the current song with one press.
+- The menu, Settings and the overlay share one small file,
+  `sdmc:/config/Switube/menu_playlists.json`, so a playlist made in Settings
+  appears in both pickers. The file is local: YouTube Music's own account
+  playlist is not changed, because the sysmodule has no playlist edit command.
+
+### Fixed
+
+- **Game and homebrew audio mutes while YouTube Music plays.**
+  The mute now works like sys-tune's per-game volume: the service writes
+  volume 0 to the game process every 100 ms while music plays, because a title
+  resets its audio volume when its own audio output starts. One write was not
+  enough. The title is read with pminfo (pm:dmnt stays as the fallback), the
+  SwitchU menu and qlaunch are never muted, and the saved volume comes back
+  when the music pauses or a game closes. The mute is also applied within a
+  few seconds of boot instead of after 20 seconds. A failed volume read no
+  longer stops the mute; it restores to 1.00 in that case. The log names the
+  process ID, the saved volume and a failed read or write. The title ID decides
+  the mute: only the menu title ID 0100000000001000 keeps its sound, and every
+  other title ID is muted, games and homebrew alike. The Album applet is muted
+  as well, so homebrew opened from the Album goes quiet like a game.
+- **Quick Settings and YouTube Music no longer freeze.** The menu reads song,
+  page and capability data from a small background thread. A slow, busy or
+  stopped Switube service can no longer stop the menu from drawing, so the home
+  menu stays usable.
+
+### Added
+
+- **Playlist settings live in the YouTube Music page.** **Settings → Personal →
+  YouTube Music** now shows a **Playlist tools in the player** switch and one
+  row for each saved playlist, with **Rename** on Select and **Reset** on ×.
+  The page lists the saved song count, and **Clear playlist changes** still
+  removes all of them. A rebuild after a rename or reset happens on the next
+  frame, so the list never changes under a pressed row.
+- **Resume the last YouTube Music song at start.** **Settings → Personal →
+  YouTube Music** gains **Resume last song at start**. When it is on, the menu
+  plays your last YouTube Music song from the Download library about three
+  seconds after it boots, so no network is needed. The menu's own music pauses
+  first, and a game that is already suspended is left alone. The last song is
+  saved while the music plays, from the YouTube Music screen or the Quick
+  Settings card. The option waits for the lock screen or profile picker to close
+  before it starts.
+- **YouTube Music settings page.** **Settings → Personal** gains a **YouTube
+  Music** page. It shows if the music service runs, turns high quality audio on
+  or off, opens the YouTube Music screen, and clears the saved playlist names
+  and song orders. High quality is saved in the menu config and sent to the
+  Switube service each time the screen connects.
+- **Rename and reorder playlists in the menu.** On a page that opens from a
+  playlist, album or song group, press **R3** for the **Playlist** panel:
+  **Rename playlist**, **Move song up**, **Move song down** and **Reset order and
+  name**. Songs play by their own page index, so a new order changes only the
+  list. Names and orders are saved in
+  `sdmc:/config/Switube/menu_playlists.json` and apply again the next time the
+  page opens.
+- **The game is muted while music plays.** While YouTube Music plays, the
+  running game's own volume is set to zero, so the music is clear. The menu
+  keeps its sounds: SwitchU, the album and the background service are never
+  muted. When the music pauses or stops, or another app comes forward, the
+  game's volume is restored to the value it had. This uses the system
+  `aud:a` process volume on firmware 11.0.0 and newer (`audout:a` on older
+  firmware), so the game's own volume slider does not fight it. Pausing the
+  music restores the game volume within a fifth of a second, and the overlay's
+  **Stop background playback** pauses first so a game is never left silent.
+  The audio service opens on its own thread, so it can never delay the IPC
+  that the menu screens wait on.
+- **Quick Settings shows YouTube Music.** The music card shows one song with a
+  **YouTube Music** tag: the current song, or the last played song when the
+  music is paused or stopped. Its play, previous, next, repeat, shuffle and
+  seek controls drive the background service. Local music returns when you
+  start a local track. Opening YouTube Music from the menu pauses local music.
+- **Loop control at the bottom of YouTube Music.** The new footer bar holds the
+  loop mode (**off / all / one**) with **L3**, away from the **Download** button
+  in the header. The song list also gets a cleaner header, a record disc on the
+  now-playing card, and accent dots on section rows.
+- **Tesla overlay v0.2.4.** The overlay is the English build and matches this
+  release. Copy `Switube.ovl` from the SD package to update it.
+- **Download music from YouTube Music.** The song list now has a **Download**
+  button: select a song and press **ZL**. Switube saves the audio, the artwork
+  and the metadata to `sdmc:/config/Switube/downloads`, so the song plays from
+  the SD card with no network. The button shows live progress, and a saved song
+  gets a check mark in the list. Press **Y** for the **Downloads** library to
+  find and play every saved song; **ZR** opens the queue. The Switube app and
+  the Tesla overlay read the same folder, so a song saved in the menu is also
+  there.
+- **CardsNX shortcut icons.** The nine HOME shortcuts use a matching
+  rounded-tile set rebuilt from the [CardsNX](https://github.com/ad3333m/CardsNX)
+  icon direction: Album, Mii Editor, Controllers, Sleep, Theme Shop, Settings,
+  All Apps, YouTube Music and Discord. Every tile shares one gradient, rim and
+  glyph size, so the row reads as one console icon set. Album is a photo again,
+  and the old checkerboard power art is gone.
+- **Recent games first.** A new toggle under **Settings → Icons & Wallpaper →
+  Game order** pins recently opened games to the first cells of **My order**.
+  Grid layouts swap only with an icon in the way; Carousel, Flow and Fan move
+  recent games to the front of the row and leave each other game in its manual
+  order. Gaps, folders and widgets keep their places. A-Z and Recent ignore
+  the toggle.
+- **Cards and Halo shortcut layouts.** **Settings → Shortcuts** gains a
+  **Shortcut layout** picker after CardsNX's Look options. **Row** keeps the
+  bare glyphs. **Cards** gives every shortcut a frosted card with its name on a
+  plate underneath, like a CardsNX game card. **Halo** adds a soft wash and an
+  accent ring around the focused shortcut, and lifts its artwork slightly.
+
+### Changed
+
+- **A pinned refresh rate locks to the display.** Choosing **60 Hz** (or any
+  rate that is a whole number of panel refreshes) now waits for the display's
+  own vblank. The old path slept a free-running 16.67 ms timer, which slipped
+  against the panel clock and dropped one frame every few seconds — the
+  stutter felt while scrolling. Rates the panel cannot divide keep the timer.
+  A moving row also skips the Frame Tap and memory-inventory SD polls,
+  folder-composite GPU uploads and texture retirement, so scroll frames stay
+  inside the 16.7 ms budget instead of landing on a finished background job.
+  A glide ends by restoring tile detail over two frames — the focused tile
+  first — instead of giving every visible tile its captions, glass and shadows
+  back on one frame.
+- **Bottom HOME card follows the focused game and stays light.** It shows only
+  the game's square icon, never the tall poster. While an icon loads, the card
+  uses its own square placeholder. Icons load through the All Apps path with a
+  console fallback, decode at 128 px, and stay in an eight-icon cache that
+  reuses GPU slots. Version metadata is read on the same background loader, so
+  the render thread does no SD read when the row stops. Several icon loads may
+  finish after a fast scroll without blocking the new title. Fitted title text
+  is cached too, so scrolling back over a game does not measure or decode it
+  again. The name updates while the row moves.
+- **Tile shadow controls reach every game icon.** The depth and strength
+  sliders now update HOME, Fan and All Apps immediately. Depth 0 removes the
+  normal tile halo, the Fan polygon shadow and the HOME card thumbnail seat.
+- **Bottom HOME card polish.** The game name sits on its own line above the
+  play-time row, the square thumbnail is the game icon even on poster layouts,
+  and the plate uses the shared Opacity setting and panel-shadow strength. The
+  card no longer rebuilds its text when the artwork pointer swaps, and version
+  reads plus square-icon decodes stay off the frame path.
+- **Console settings layout.** Settings now reads like a console menu: four
+  groups (**Console**, **Connections**, **Appearance**, **Personal**), category
+  icons in the rail, one neutral page surface, a solid focus outline, a
+  breadcrumb header, quieter value selectors and section markers. Game options,
+  folder options and automatic theme use the same header hierarchy.
+- **Frosted Settings backdrop.** Settings and the Theme Shop now soften the
+  captured HOME screen behind their glass sheet. The active page reads as the
+  front layer instead of competing with sharp tiles and labels behind it.
+- **Lighter list chrome.** All Apps reuses its header, footer and focused-title
+  strings, and Quick Settings builds playlist folder labels and cover keys with
+  the row list. Long lists no longer rebuild the same strings on every frame.
+- **Consistent finish across the menu.** Fullscreen Settings and Theme Shop
+  pages get a soft top sheen and floor shade, overlay header descriptions line
+  up with their titles, and install/update dialogs use the same accent tick and
+  caption sizes as the rest of the chrome. Game options, folder options and
+  automatic theme use the same header scale. List rows keep one title size and
+  ellipsize long names instead of shrinking them, and long tile captions no
+  longer split accented characters.
+- **Hero backdrop scrolling.** The per-focus SD-card checks are gone from the
+  render thread, titles with no hero art hold the last backdrop while you
+  sweep instead of flashing the wallpaper, and cached heroes cut in while the
+  row moves instead of restarting the long fade at every game.
+- **Game order works in every HOME layout.** Carousel, Flow and Fan now apply
+  **A-Z** and **Recent** to their game cells while folders and widgets stay
+  anchored. Before this, the Game order selector only changed a grid.
+- **Focus stays put when order changes.** Rebuilding HOME from Settings no
+  longer parks the grid on the first game; the last selected tile keeps focus.
+- **Shortcut launches stay open.** A game opened from the shortcut row now
+  suspends like a game opened from its tile. Press **X** on the suspended tile
+  or on the pinned shortcut to close it. The old shortcut-only auto-close on
+  the next HOME return is gone.
+- **Pinned shortcut icons load one at a time.** A blank socket fills from the
+  streamer when possible, then from one SD read on a later idle frame. The
+  cache write runs on the worker pool, and a moving carousel postpones the
+  read. Six blocking reads on the HOME return path no longer land in one
+  frame.
+- **YouTube Music wears the menu theme.** The browser now uses the HOME glass
+  panel, theme rim, accent bar, accent pills and rounded cards instead of a
+  flat near-black sheet. Song rows are cards, the source and status sit in
+  pills, and the playing track has an accent cover tile, progress bar and
+  state pill.
+- **Discord wears the menu theme.** The panel keeps Discord's layout and
+  server rail, but its surfaces, text and accent now come from the active
+  theme. It has the same shadow, top sheen, rim and rounded cards as the rest
+  of HOME.
+
+### Credits
+
+- Shortcut icon direction and the Discord mark from **CardsNX** by
+  **ad3333m** (GPL-3.0), the same project credited for the media and Discord
+  reference. The rounded-tile shortcut set is rebuilt for SwitchU Plus. See
+  `THIRD_PARTY_NOTICES.md`.
+
 ## 1.4.2-plus.3 — 2026-12-07
 
 ### Added

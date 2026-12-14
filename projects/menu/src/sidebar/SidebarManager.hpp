@@ -15,6 +15,8 @@
 #include <array>
 #include <vector>
 
+namespace nxui { class Font; }
+
 class SidebarManager {
 public:
     struct Actions {
@@ -62,7 +64,8 @@ public:
     // Controllers / Sleep / Theme Shop / Settings, so adding a game cannot take
     // an applet shortcut away. An empty socket stays hidden.
     static constexpr int kPinnedSlotCount = 6;
-    void setGameShortcut(int slot, const std::string& label,
+    void setGameShortcut(int slot, std::uint64_t titleId,
+                         const std::string& label,
                          const std::vector<std::uint8_t>& iconData,
                          nxui::GpuDevice& gpu, nxui::Renderer& ren,
                          std::function<void()> action);
@@ -75,6 +78,12 @@ public:
     void setChromeStyle(float cornerRadius, float borderWidth);
     // 0 = strip at the top of the screen, 1 = at the bottom.
     void setStripEdge(int edge);
+    // Shortcut presentation after CardsNX's Look options:
+    // 0 = Row (bare glyphs), 1 = Cards (glyph with a name plate),
+    // 2 = Halo (cards, focused shortcut lifted and ringed).
+    void setShortcutLayout(int layout);
+    // Font for the Cards / Halo name plates.
+    void setLabelFont(nxui::Font* font);
     // Side used by a pinned socket: 0 = left cluster, 1 = right cluster.
     // Sockets can be split across both sides; call refreshLayout() after
     // changing more than one.
@@ -119,7 +128,7 @@ public:
     // Width one side needs for its single shortcut row at a given button size.
     // The fixed grid presets use this to keep their tiles out of the side
     // gutter in every non-carousel layout.
-    static float sideGutterWidth(int buttonScalePercent);
+    static float sideGutterWidth(int buttonScalePercent, int layout = 0);
     void setDynamicLineDownAction(std::function<void()> action);
     void setDynamicLineUpTarget(nxui::Widget* target);
     void setDynamicLineProfileTarget(nxui::Widget* profile);
@@ -149,6 +158,12 @@ public:
     std::vector<std::shared_ptr<AppletButton>>& pinButtons() { return m_pinButtons; }
     const std::vector<std::shared_ptr<AppletButton>>& pinButtons() const { return m_pinButtons; }
     int visiblePinCount() const { return m_visiblePins; }
+    // Title currently bound to a pinned socket, without re-parsing the config.
+    std::uint64_t gameShortcutTitleId(int slot) const {
+        if (slot < 0 || slot >= kPinnedSlotCount)
+            return 0;
+        return m_gameIconTitleIds[static_cast<std::size_t>(slot)];
+    }
 
     AppletButton*  albumButton()    const { return m_albumButton; }
     nxui::Widget*  allAppsButton()  const { return m_allAppsButton; }
@@ -183,13 +198,22 @@ private:
     AppletButton* gameSlotButton(int slot) const;
     float stripReserve() const;
     void syncStripPlateGeometry();
+    float shortcutCardScale() const { return m_shortcutLayout != 0 ? 1.18f : 1.f; }
 
     std::vector<nxui::Texture> m_icons;
     // Pinned-game textures: one per pin socket, resized once at build.
     std::vector<nxui::Texture> m_gameIcons;
+    // Title currently painted in each pinned socket, so re-applying the same
+    // shortcut can keep its texture instead of clearing and decoding it again.
+    std::array<std::uint64_t, kPinnedSlotCount> m_gameIconTitleIds{};
     // White×alpha twins for colour glyphs (empty/invalid when icon is mono).
     std::vector<nxui::Texture> m_iconContrastMasks;
     std::vector<float> m_iconMeanLumas;
+    int m_shortcutLayout = 0;
+    nxui::Font* m_labelFont = nullptr;
+    nxui::Color m_labelColor {1.f, 1.f, 1.f, 1.f};
+    nxui::Color m_labelPlateColor {1.f, 1.f, 1.f, 0.10f};
+    nxui::Color m_haloColor {1.f, 1.f, 1.f, 0.65f};
     bool m_colourContrastAdapt = true;
     switchu::icons::HslAdjust m_hslAdjust;
     std::vector<std::shared_ptr<AppletButton>> m_leftButtons;

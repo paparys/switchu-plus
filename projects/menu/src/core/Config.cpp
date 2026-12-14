@@ -243,6 +243,12 @@ bool AppConfig::load() {
     readJsonOpt(j, "musicResumePosition", musicResumePosition);
     readJsonOpt(j, "musicShuffle", musicShuffle);
     readJsonOpt(j, "musicRepeatMode", musicRepeatMode);
+    readJsonOpt(j, "ytMusicHighQuality", ytMusicHighQuality);
+    readJsonOpt(j, "ytMusicAutoResume", ytMusicAutoResume);
+    readJsonOpt(j, "ytMusicLastTitle", ytMusicLastTitle);
+    readJsonOpt(j, "ytMusicLastArtist", ytMusicLastArtist);
+    readJsonOpt(j, "ytPlaylistTools", ytPlaylistTools);
+    readJsonOpt(j, "ytGameMute", ytGameMute);
     musicPlaylistOrder.clear();
     if (auto it = j.find("musicPlaylistOrder"); it != j.end() && it->is_array()) {
         for (const auto& item : *it) {
@@ -321,6 +327,7 @@ bool AppConfig::load() {
     readJsonOpt(j, "iconScale", iconScale);
     readJsonOpt(j, "sidebarScale", sidebarScale);
     readJsonOpt(j, "shortcutEdge", shortcutEdge);
+    readJsonOpt(j, "shortcutLayout", shortcutLayout);
     readJsonOpt(j, "shortcutSide", shortcutSide);
     readJsonOpt(j, "shortcutNudgeX", shortcutNudgeX);
     if (j.find("shortcutNudgeXRight") == j.end())
@@ -512,6 +519,7 @@ bool AppConfig::load() {
     readJsonOpt(j, "launchAnimationFadeMs", launchAnimationFadeMs);
     readJsonOpt(j, "heroFadeInMs", heroFadeInMs);
     readJsonOpt(j, "sortMode", sortMode);
+    readJsonOpt(j, "recentFirst", recentFirst);
     readJsonOpt(j, "alphaOrder", alphaOrder);
     readJsonOpt(j, "sortLargeTiles", sortLargeTiles);
     readJsonOpt(j, "iconContrastAdapt", iconContrastAdapt);
@@ -564,7 +572,6 @@ bool AppConfig::load() {
             lockPadCodes[uid] = std::move(code);
         }
     }
-    readJsonOpt(j, "shortcutBootTitleId", shortcutBootTitleId);
     readJsonOpt(j, "gameShortcuts", gameShortcuts);
     readJsonOpt(j, "gameShortcutSides", gameShortcutSides);
     readJsonOpt(j, "hiddenGames", hiddenGames);
@@ -719,6 +726,7 @@ bool AppConfig::load() {
     iconScale = std::clamp(iconScale, 70, 130);
     sidebarScale = std::clamp(sidebarScale, 70, 150);
     shortcutEdge = std::clamp(shortcutEdge, 0, 1);
+    shortcutLayout = std::clamp(shortcutLayout, 0, 2);
     shortcutSide = std::clamp(shortcutSide, 0, 1);
     shortcutNudgeX = std::clamp(shortcutNudgeX, -25, 25);
     shortcutNudgeXRight = std::clamp(shortcutNudgeXRight, -25, 25);
@@ -889,6 +897,12 @@ bool AppConfig::save(bool writeUserSettings) const {
     j["musicResumePosition"] = musicResumePosition;
     j["musicShuffle"] = musicShuffle;
     j["musicRepeatMode"] = std::clamp(musicRepeatMode, 0, 2);
+    j["ytMusicHighQuality"] = ytMusicHighQuality;
+    j["ytMusicAutoResume"] = ytMusicAutoResume;
+    j["ytMusicLastTitle"] = ytMusicLastTitle;
+    j["ytMusicLastArtist"] = ytMusicLastArtist;
+    j["ytPlaylistTools"] = ytPlaylistTools;
+    j["ytGameMute"] = ytGameMute;
     j["musicPlaylistOrder"] = musicPlaylistOrder;
     j["gridColumns"] = std::clamp(gridColumns, 1, 8);
     j["gridRows"] = std::clamp(gridRows, 1, 5);
@@ -941,6 +955,7 @@ bool AppConfig::save(bool writeUserSettings) const {
     j["iconScale"] = std::clamp(iconScale, 70, 130);
     j["sidebarScale"] = std::clamp(sidebarScale, 70, 150);
     j["shortcutEdge"] = std::clamp(shortcutEdge, 0, 1);
+    j["shortcutLayout"] = std::clamp(shortcutLayout, 0, 2);
     j["shortcutSide"] = std::clamp(shortcutSide, 0, 1);
     j["shortcutNudgeX"] = std::clamp(shortcutNudgeX, -25, 25);
     j["shortcutNudgeXRight"] = std::clamp(shortcutNudgeXRight, -25, 25);
@@ -1102,6 +1117,7 @@ bool AppConfig::save(bool writeUserSettings) const {
     j["launchAnimationFadeMs"] = std::clamp(launchAnimationFadeMs, 80, 800);
     j["heroFadeInMs"] = std::clamp(heroFadeInMs, 0, 10000);
     j["sortMode"] = std::clamp(sortMode, 0, 2);
+    j["recentFirst"] = recentFirst;
     j["alphaOrder"] = alphaOrder;
     j["sortLargeTiles"] = sortLargeTiles;
     j["iconContrastAdapt"] = iconContrastAdapt;
@@ -1137,7 +1153,6 @@ bool AppConfig::save(bool writeUserSettings) const {
         }
         j["lockPadCodes"] = std::move(codes);
     }
-    j["shortcutBootTitleId"] = shortcutBootTitleId;
     j["gameShortcuts"] = gameShortcuts;
     j["gameShortcutSides"] = gameShortcutSides;
     j["hiddenGames"] = hiddenGames;

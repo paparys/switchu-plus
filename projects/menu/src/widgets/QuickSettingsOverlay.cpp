@@ -648,6 +648,7 @@ void QuickSettingsOverlay::syncMusicFromCallbacks() {
 
     // Always refresh live playback fields; only swap heavy list data when needed.
     m_music.nowPlaying = std::move(next.nowPlaying);
+    m_music.source = std::move(next.source);
     m_music.playing = next.playing;
     m_music.shuffle = next.shuffle;
     m_music.repeat = next.repeat;
@@ -673,7 +674,9 @@ void QuickSettingsOverlay::syncMusicFromCallbacks() {
         m_coverFsBlurCached = false;
         m_coverTex = nxui::Texture{};
         m_coverBytes.clear();
-        if (m_callbacks.onMusicQueryCoverArt)
+        // An external source (YouTube Music) has no local art: asking for the
+        // local player's cover here would show the wrong album.
+        if (m_callbacks.onMusicQueryCoverArt && m_music.source.empty())
             m_coverBytes = m_callbacks.onMusicQueryCoverArt();
     }
 
@@ -714,6 +717,7 @@ void QuickSettingsOverlay::rebuildPlaylistRows() {
         m_playlistFocus = 0;
         return;
     }
+    m_playlistRows.reserve(static_cast<size_t>(count));
 
     std::unordered_set<std::string> emittedFolders;
     for (int i = 0; i < count; ++i) {
@@ -725,7 +729,8 @@ void QuickSettingsOverlay::rebuildPlaylistRows() {
             PlaylistRow row;
             row.kind = PlaylistRowKind::Track;
             row.trackIndex = i;
-            row.label = m_music.playlistTitles[static_cast<size_t>(i)];
+            row.displayLabel = m_music.playlistTitles[static_cast<size_t>(i)];
+            row.artKey = "track:" + std::to_string(i);
             row.indented = false;
             m_playlistRows.push_back(std::move(row));
             continue;
@@ -745,9 +750,11 @@ void QuickSettingsOverlay::rebuildPlaylistRows() {
         PlaylistRow header;
         header.kind = PlaylistRowKind::Folder;
         header.folder = folder;
-        header.trackCount = n;
         header.trackIndex = first;
-        header.label = folder;
+        const bool open = m_playlistExpanded.count(folder) > 0;
+        header.displayLabel = std::string(open ? "▼ " : "▶ ") + folder +
+                              "  (" + std::to_string(n) + ")";
+        header.artKey = "folder:" + folder;
         header.indented = false;
         m_playlistRows.push_back(std::move(header));
 
@@ -761,7 +768,8 @@ void QuickSettingsOverlay::rebuildPlaylistRows() {
             row.kind = PlaylistRowKind::Track;
             row.trackIndex = j;
             row.folder = folder;
-            row.label = m_music.playlistTitles[static_cast<size_t>(j)];
+            row.displayLabel = m_music.playlistTitles[static_cast<size_t>(j)];
+            row.artKey = "track:" + std::to_string(j);
             row.indented = true;
             m_playlistRows.push_back(std::move(row));
         }
@@ -905,6 +913,11 @@ void QuickSettingsOverlay::refreshCoverTexture(nxui::Renderer& ren) {
     if (m_coverLoadAttempted)
         return;
     m_coverLoadAttempted = true;
+    if (m_music.source.empty() && m_music.currentIndex < 0) {
+        m_coverTex = nxui::Texture{};
+        m_coverBytes.clear();
+        return;
+    }
     m_coverTex = nxui::Texture{};
     m_coverFsBlurCached = false;
     if (m_coverBytes.empty()) {
@@ -1073,6 +1086,9 @@ void QuickSettingsOverlay::refreshMusicState() {
 }
 
 void QuickSettingsOverlay::openPlaylist() {
+    // YouTube Music shows one song only. The local playlist would list
+    // unrelated tracks under it, so the card never opens it from there.
+    if (!m_music.source.empty()) return;
     syncMusicFromCallbacks();
     m_playlistOpen = true;
     m_playlistFocusParked = false;
@@ -1245,7 +1261,7 @@ void QuickSettingsOverlay::updatePlaylistMarquee(float dt) {
         + kPlaylistThumbSize + kPlaylistThumbGap
         + (row.indented ? kPlaylistTreeIndent : 0.f) + 10.f;
     const float maxW = activePlaylistListRect().width - gutter;
-    const float textW = cachedTextSize(m_smallFont, row.label).x * textScale;
+    const float textW = cachedTextSize(m_smallFont, row.displayLabel).x * textScale;
     if (textW <= maxW + 1.f) {
         m_playlistMarqueeOffset = 0.f;
         m_playlistMarqueeHold = kMarqueeStartDelay;
@@ -1303,7 +1319,10 @@ void QuickSettingsOverlay::updateNowPlayingMarquee(float dt) {
     const float textScale = 0.78f;
     nxui::Rect npRow = computeNowPlayingRect();
     const float textX = npRow.x + 2.f + kMusicNowPlayingThumbSize + kMusicNowPlayingThumbGap;
-    const float textMaxW = npRow.x + npRow.width - textX - 6.f;
+    float reserve = 6.f;
+    if (!m_music.source.empty() && m_smallFont)
+        reserve += cachedTextSize(m_smallFont, m_music.source).x * 0.62f + 16.f;
+    const float textMaxW = npRow.x + npRow.width - textX - reserve;
     const float textW = cachedTextSize(m_smallFont, np).x * textScale;
     if (textW <= textMaxW + 1.f) {
         m_nowPlayingMarqueeOffset = 0.f;
@@ -1358,6 +1377,12 @@ void QuickSettingsOverlay::activateMusicControl() {
             if (m_callbacks.onMusicToggleShuffle) m_callbacks.onMusicToggleShuffle();
             break;
         case MusicControl::Playlist:
+            if (!m_music.source.empty()) {
+                // YouTube Music has no local playlist to show, but an open one
+                // must still close.
+                if (m_playlistOpen) closePlaylist();
+                break;
+            }
             if (m_coverFullscreen) {
                 toggleCoverFsPlaylist();
             } else if (m_playlistOpen) {
@@ -3102,20 +3127,18 @@ void QuickSettingsOverlay::render(nxui::Renderer& ren) {
                         kPlaylistThumbSize
                     };
                     const std::vector<uint8_t>* artBytes = nullptr;
-                    std::string artKey;
                     if (prow.kind == PlaylistRowKind::Folder) {
-                        artKey = "folder:" + prow.folder;
                         if (m_callbacks.onMusicQueryFolderCover)
                             artBytes = m_callbacks.onMusicQueryFolderCover(prow.folder);
                     } else {
-                        artKey = "track:" + std::to_string(prow.trackIndex);
                         if (m_callbacks.onMusicQueryTrackCover)
                             artBytes = m_callbacks.onMusicQueryTrackCover(prow.trackIndex);
                         if ((!artBytes || artBytes->empty()) && !prow.folder.empty()
                             && m_callbacks.onMusicQueryFolderCover)
                             artBytes = m_callbacks.onMusicQueryFolderCover(prow.folder);
                     }
-                    const nxui::Texture* thumbTex = playlistThumbTexture(ren, artKey, artBytes);
+                    const nxui::Texture* thumbTex =
+                        playlistThumbTexture(ren, prow.artKey, artBytes);
                     ren.drawRoundedRect(thumb, cardFill,
                                         switchu::ui::chrome::kRadiusKeycap);
                     if (thumbTex)
@@ -3129,12 +3152,7 @@ void QuickSettingsOverlay::render(nxui::Renderer& ren) {
                             mutedText.withAlpha(0.35f * alpha), 3.f);
                     }
 
-                    std::string label = prow.label;
-                    if (prow.kind == PlaylistRowKind::Folder) {
-                        const bool open = m_playlistExpanded.count(prow.folder) > 0;
-                        label = std::string(open ? "▼ " : "▶ ") + prow.folder
-                            + "  (" + std::to_string(prow.trackCount) + ")";
-                    }
+                    const std::string& label = prow.displayLabel;
 
                     nxui::Color textCol = (current || reordering || folderHasCurrent)
                         ? primaryText : secondaryText;
@@ -3174,6 +3192,17 @@ void QuickSettingsOverlay::render(nxui::Renderer& ren) {
                         switchu::ui::chrome::kRadiusPanel);
     ren.drawRoundedRect(panel, cursorColor.withAlpha((lightMode ? 0.018f : 0.035f) * alpha),
                         switchu::ui::chrome::kRadiusPanel);
+
+    // Match the top sheen used by Settings and the other glass panels. It is
+    // inset past the rounded corners so the wash never squares them off.
+    const float sheenInset = switchu::ui::chrome::kRadiusPanel;
+    const nxui::Color sheen = m_theme ? m_theme->panelHighlight
+                                      : nxui::Color(1.f, 1.f, 1.f, 1.f);
+    ren.drawGradientRect(
+        {panel.x + sheenInset, panel.y + 1.f,
+         std::max(0.f, panel.width - sheenInset * 2.f), 190.f},
+        sheen.withAlpha((lightMode ? 0.045f : 0.060f) * alpha),
+        nxui::Color(0.f, 0.f, 0.f, 0.f));
 
     nxui::Color borderColor = m_theme
         ? m_theme->panelBorder.withAlpha((lightMode ? 0.52f : 0.34f) * alpha)
@@ -3416,8 +3445,14 @@ void QuickSettingsOverlay::render(nxui::Renderer& ren) {
             const bool npFocused = m_selectedItem == ItemIndex::MusicTransport
                 && m_nowPlayingFocused
                 && (!m_playlistOpen || m_playlistFocusParked);
-            const bool hasTrack = m_music.currentIndex >= 0
+            // YouTube Music can own playback while no local track is loaded,
+            // so a named source counts as a track too.
+            const bool hasTrack = (m_music.currentIndex >= 0 || !m_music.source.empty())
                 && !m_music.nowPlaying.empty();
+            const float srcScale = 0.62f;
+            const float srcW = (!m_music.source.empty() && m_smallFont)
+                ? cachedTextSize(m_smallFont, m_music.source).x * srcScale + 16.f
+                : 0.f;
             if (npFocused) {
                 ren.drawRoundedRect(npRow, cursorColor.withAlpha(0.18f * alpha),
                                     switchu::ui::chrome::kRadiusControl);
@@ -3433,7 +3468,7 @@ void QuickSettingsOverlay::render(nxui::Renderer& ren) {
             };
             const std::vector<uint8_t>* artBytes = nullptr;
             std::string artKey;
-            if (hasTrack) {
+            if (hasTrack && m_music.source.empty()) {
                 artKey = "np:" + std::to_string(m_music.currentIndex);
                 if (m_callbacks.onMusicQueryTrackCover)
                     artBytes = m_callbacks.onMusicQueryTrackCover(m_music.currentIndex);
@@ -3453,7 +3488,7 @@ void QuickSettingsOverlay::render(nxui::Renderer& ren) {
             if (artBytes && !artBytes->empty()) {
                 thumbTex = playlistThumbTexture(ren, artKey, artBytes);
             }
-            if (!thumbTex && m_coverTex.valid())
+            if (!thumbTex && m_music.source.empty() && m_coverTex.valid())
                 thumbTex = &m_coverTex;
             ren.drawRoundedRect({thumb.x + 1.f, thumb.y + 2.f, thumb.width, thumb.height},
                                 nxui::Color(0.f, 0.f, 0.f, 0.18f * alpha), 10.f);
@@ -3472,7 +3507,8 @@ void QuickSettingsOverlay::render(nxui::Renderer& ren) {
                 const float textScale = 0.78f;
                 const float textX = thumb.x + thumb.width + kMusicNowPlayingThumbGap;
                 const float textMaxW = npRow.x + npRow.width - textX
-                    - (m_music.playing && hasTrack ? 26.f : 6.f);
+                    - (srcW > 0.f ? srcW + 8.f
+                                  : (m_music.playing && hasTrack ? 26.f : 6.f));
                 nxui::Vec2 fullSz = cachedTextSize(m_smallFont, np);
                 float ty = npRow.y + (npRow.height - fullSz.y * textScale) * 0.5f;
                 nxui::Rect textClip = {textX, npRow.y, textMaxW, npRow.height};
@@ -3493,7 +3529,18 @@ void QuickSettingsOverlay::render(nxui::Renderer& ren) {
                     ren.drawText(title, {textX, ty}, m_smallFont, primaryText, textScale);
                 }
             }
-            if (m_music.playing && hasTrack) {
+            if (srcW > 0.f) {
+                const nxui::Rect chip = {npRow.x + npRow.width - srcW - 4.f,
+                                         npRow.y + (npRow.height - 20.f) * 0.5f,
+                                         srcW, 20.f};
+                ren.drawRoundedRect(chip, accentA.withAlpha(0.16f * alpha),
+                                    chip.height * 0.5f);
+                const nxui::Vec2 ssz = cachedTextSize(m_smallFont, m_music.source);
+                ren.drawText(m_music.source,
+                             {chip.x + 8.f,
+                              chip.y + (chip.height - ssz.y * srcScale) * 0.5f},
+                             m_smallFont, accentA, srcScale);
+            } else if (m_music.playing && hasTrack) {
                 drawEqualizer(ren, {npRow.x + npRow.width - 20.f,
                                     npRow.y + npRow.height * 0.5f},
                               accentA, m_uiTime);
@@ -3923,20 +3970,18 @@ void QuickSettingsOverlay::render(nxui::Renderer& ren) {
                         kPlaylistThumbSize
                     };
                     const std::vector<uint8_t>* artBytes = nullptr;
-                    std::string artKey;
                     if (prow.kind == PlaylistRowKind::Folder) {
-                        artKey = "folder:" + prow.folder;
                         if (m_callbacks.onMusicQueryFolderCover)
                             artBytes = m_callbacks.onMusicQueryFolderCover(prow.folder);
                     } else {
-                        artKey = "track:" + std::to_string(prow.trackIndex);
                         if (m_callbacks.onMusicQueryTrackCover)
                             artBytes = m_callbacks.onMusicQueryTrackCover(prow.trackIndex);
                         if ((!artBytes || artBytes->empty()) && !prow.folder.empty()
                             && m_callbacks.onMusicQueryFolderCover)
                             artBytes = m_callbacks.onMusicQueryFolderCover(prow.folder);
                     }
-                    const nxui::Texture* thumbTex = playlistThumbTexture(ren, artKey, artBytes);
+                    const nxui::Texture* thumbTex =
+                        playlistThumbTexture(ren, prow.artKey, artBytes);
                     ren.drawRoundedRect(thumb, cardFill,
                                         switchu::ui::chrome::kRadiusKeycap);
                     if (thumbTex)
@@ -3944,12 +3989,7 @@ void QuickSettingsOverlay::render(nxui::Renderer& ren) {
                                                switchu::ui::chrome::kRadiusKeycap,
                                                nxui::Color(1.f, 1.f, 1.f, alpha));
 
-                    std::string label = prow.label;
-                    if (prow.kind == PlaylistRowKind::Folder) {
-                        const bool open = m_playlistExpanded.count(prow.folder) > 0;
-                        label = std::string(open ? "▼ " : "▶ ") + prow.folder
-                            + "  (" + std::to_string(prow.trackCount) + ")";
-                    }
+                    const std::string& label = prow.displayLabel;
 
                     nxui::Color textCol = (current || focused || folderHasCurrent)
                         ? primaryText : secondaryText;

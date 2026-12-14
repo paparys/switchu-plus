@@ -75,7 +75,7 @@ void SidebarManager::setCanvasSize(float width, float height) {
 void SidebarManager::build(nxui::GpuDevice& gpu, nxui::Renderer& ren,
                            const std::string& assetsBase,
                            const Actions& actions) {
-    const float btnSize = kSidebarButtonSize * m_buttonScale;
+    const float btnSize = kSidebarButtonSize * m_buttonScale * shortcutCardScale();
     const float gap = kSidebarColumnGap * m_buttonScale;
     const float leftX = kSidebarMarginX;
     const float rightX = m_canvasW - kSidebarMarginX - btnSize;
@@ -402,7 +402,8 @@ void SidebarManager::setDynamicLineLayout(bool enabled, bool animate) {
             syncStripPlateGeometry();
             return;
         }
-        const float stripSize = kDynamicStripButtonSize * m_buttonScale;
+        const float stripSize = kDynamicStripButtonSize * m_buttonScale
+            * shortcutCardScale();
         const float stripGap  = kDynamicStripGap * m_buttonScale;
         // Clamped inside the frame so a large nudge cannot push the row off
         // the screen at either edge.
@@ -671,7 +672,7 @@ void SidebarManager::setDynamicLineLayout(bool enabled, bool animate) {
     if (m_searchBar)
         m_searchBar->setVisible(false);
 
-    const float colSize = kSidebarButtonSize * m_buttonScale;
+    const float colSize = kSidebarButtonSize * m_buttonScale * shortcutCardScale();
     const float colGap  = kSidebarColumnGap * m_buttonScale;
     std::vector<AppletButton*> leftPins;
     std::vector<AppletButton*> rightPins;
@@ -776,10 +777,13 @@ void SidebarManager::setDynamicLineLayout(bool enabled, bool animate) {
     placeRow(rightRow, rightColX);
 }
 
-float SidebarManager::sideGutterWidth(int buttonScalePercent) {
+float SidebarManager::sideGutterWidth(int buttonScalePercent, int layout) {
     const float scale = static_cast<float>(
         std::clamp(buttonScalePercent, 70, 150)) / 100.f;
-    const float colSize = kSidebarButtonSize * scale;
+    // Cards paint a larger frame than bare glyphs, so the grid must reserve the
+    // same width the side row actually uses or the cards land on the tiles.
+    const float cardScale = layout != 0 ? 1.18f : 1.f;
+    const float colSize = kSidebarButtonSize * scale * cardScale;
     // Outer margin + the single side row + air before the tiles.
     return kSidebarMarginX + colSize + kColumnClearGap;
 }
@@ -1153,6 +1157,11 @@ void SidebarManager::applyTheme(const nxui::Theme& theme) {
     m_btnBase      = theme.iconDefault;
     m_btnBorder    = theme.panelBorder;
     m_btnHighlight = theme.panelHighlight;
+    // Cards / Halo: names follow the chrome text and the focus halo takes the
+    // theme accent, so the shortcut cards sit in the same system as the tiles.
+    m_labelColor      = theme.textPrimary;
+    m_labelPlateColor = theme.panelHighlight.withAlpha(0.11f);
+    m_haloColor       = theme.cursorNormal;
     if (m_searchBar) {
         m_searchBar->setPanelColor(theme.panelBase);
         m_searchBar->setBorderColor(theme.panelBorder);
@@ -1221,16 +1230,24 @@ AppletButton* SidebarManager::gameSlotButton(int slot) const {
     return m_pinButtons[static_cast<std::size_t>(slot)].get();
 }
 
-void SidebarManager::setGameShortcut(int slot, const std::string& label,
+void SidebarManager::setGameShortcut(int slot, std::uint64_t titleId,
+                                     const std::string& label,
                                      const std::vector<std::uint8_t>& iconData,
                                      nxui::GpuDevice& gpu, nxui::Renderer& ren,
                                      std::function<void()> action) {
     AppletButton* btn = gameSlotButton(slot);
     if (!btn)
         return;
-    const bool bound = setGameShortcutIcon(slot, iconData, gpu, ren);
-    if (!bound)
-        btn->setIcon(nullptr);
+    const bool titleChanged = m_gameIconTitleIds[static_cast<std::size_t>(slot)]
+        != titleId;
+    m_gameIconTitleIds[static_cast<std::size_t>(slot)] = titleId;
+    const bool usableIcon = btn->icon() && btn->icon()->valid();
+    bool bound = usableIcon;
+    if (titleChanged || !usableIcon) {
+        bound = setGameShortcutIcon(slot, iconData, gpu, ren);
+        if (!bound)
+            btn->setIcon(nullptr);
+    }
     DebugLog::log("[shortcuts] slot=%d label=%s icon_bytes=%u bound=%d",
                   slot, label.c_str(), static_cast<unsigned>(iconData.size()),
                   bound ? 1 : 0);
@@ -1272,6 +1289,26 @@ void SidebarManager::clearGameShortcut(int slot) {
     btn->setOnActivate(std::function<void()>());
     btn->setVisible(false);
     m_gameIcons[static_cast<std::size_t>(slot)] = nxui::Texture();
+    m_gameIconTitleIds[static_cast<std::size_t>(slot)] = 0;
+}
+
+void SidebarManager::setShortcutLayout(int layout) {
+    layout = std::clamp(layout, 0, 2);
+    if (m_shortcutLayout == layout)
+        return;
+    m_shortcutLayout = layout;
+    applyChromeToButtons();
+    applyPaddingToButtons();
+    if (!m_leftButtons.empty() || !m_rightButtons.empty())
+        setDynamicLineLayout(m_dynamicLine);
+    syncStripPlateGeometry();
+}
+
+void SidebarManager::setLabelFont(nxui::Font* font) {
+    if (m_labelFont == font)
+        return;
+    m_labelFont = font;
+    applyChromeToButtons();
 }
 
 void SidebarManager::setChromeStyle(float cornerRadius, float borderWidth) {
@@ -1285,8 +1322,9 @@ void SidebarManager::applyChromeToButtons() {
     // turns back into six capsules. Their base alpha goes to zero so only the
     // plate shows; the rim colour goes with it, leaving the plate's rim alone.
     // Only the strip layout has a plate to sit on; the two-column side
-    // stacks keep their own pills.
-    const bool plate = m_stripPlate && m_dynamicLine;
+    // stacks keep their own pills. Cards and Halo paint one card each instead,
+    // so the continuous plate steps aside for them.
+    const bool plate = m_stripPlate && m_dynamicLine && m_shortcutLayout == 0;
     auto apply = [&](std::shared_ptr<AppletButton>& btn) {
         if (!btn) return;
         btn->setCornerRadius(m_chromeRadius);
@@ -1295,6 +1333,12 @@ void SidebarManager::applyChromeToButtons() {
         btn->setBorderColor(plate ? m_btnBorder.withAlpha(0.f) : m_btnBorder);
         btn->setHighlightColor(plate ? m_btnHighlight.withAlpha(0.f) : m_btnHighlight);
         btn->setBlurEnabled(false);
+        btn->setCardStyle(m_shortcutLayout != 0);
+        btn->setHaloStyle(m_shortcutLayout == 2);
+        btn->setLabelFont(m_labelFont);
+        btn->setLabelColor(m_labelColor);
+        btn->setLabelPlateColor(m_labelPlateColor);
+        btn->setHaloColor(m_haloColor);
     };
     for (auto& btn : m_leftButtons)  apply(btn);
     for (auto& btn : m_rightButtons) apply(btn);
@@ -1352,7 +1396,8 @@ void SidebarManager::setStripNudge(float leftPx, float rightPx) {
 float SidebarManager::stripReserve() const {
     // The strip itself plus the margin it keeps from the screen edge, which is
     // the same amount the grid has to stay clear of.
-    float reserve = kDynamicStripButtonSize * m_buttonScale + 2.f * kDynamicStripY;
+    float reserve = kDynamicStripButtonSize * m_buttonScale
+        * shortcutCardScale() + 2.f * kDynamicStripY;
     // The plate reaches half the extra bar height past the old band, so the
     // grid has to clear that too or the first tile row lands under the bar.
     if (m_stripPlate && m_dynamicLine)
@@ -1435,8 +1480,8 @@ void SidebarManager::syncStripPlateGeometry() {
         return;
     // Sync runs from update(), so the plate follows the buttons through a
     // layout morph instead of blinking out and back.
-    if (!m_stripPlate || !m_dynamicLine || m_plateSuppressed
-        || m_leftButtons.empty() || m_rightButtons.empty()) {
+    if (!m_stripPlate || !m_dynamicLine || m_shortcutLayout != 0
+        || m_plateSuppressed || m_leftButtons.empty() || m_rightButtons.empty()) {
         m_stripPlateWidget->setVisible(false);
         m_plateCacheValid = false;
         return;
@@ -1639,7 +1684,8 @@ void SidebarManager::setGridClearance(float left, float right) {
 nxui::Rect SidebarManager::stripBandTarget() const {
     if (!m_dynamicLine)
         return {};
-    const float size = kDynamicStripButtonSize * m_buttonScale;
+    const float size = kDynamicStripButtonSize * m_buttonScale
+        * shortcutCardScale();
     const float y = std::clamp(
         (m_stripEdge == 0)
             ? kDynamicStripY + kDynamicStripDownBias + m_stripNudgeY

@@ -17,6 +17,13 @@
     "music": "Música"
   },
   "settings": {
+    "title": "Ajustes",
+    "groups": {
+      "console": "Consola",
+      "connections": "Conexiones",
+      "appearance": "Apariencia",
+      "personal": "Personal"
+    },
     "tabs": {
       "system": "Sistema",
       "audio": "Audio",

@@ -1,6 +1,7 @@
 #pragma once
 #include "AdaptiveIconLoad.hpp"
 #include <nxui/widgets/GlassWidget.hpp>
+#include <nxui/core/Font.hpp>
 #include <nxui/core/Texture.hpp>
 #include <nxui/core/I18n.hpp>
 #include <nxui/core/Types.hpp>
@@ -56,10 +57,23 @@ public:
     void setLabelKey(const std::string& key, const std::string& fallback = "");
     const std::string& label() const    { return m_label; }
 
+    // Shortcut layouts after CardsNX: Cards puts the glyph on a card with a
+    // name plate under it; Halo also lifts and rings the focused card.
+    void setCardStyle(bool enabled)        { m_cardStyle = enabled; }
+    void setHaloStyle(bool enabled)        { m_haloStyle = enabled; }
+    void setLabelFont(nxui::Font* font)    { m_labelFont = font; }
+    void setLabelColor(const nxui::Color& c)     { m_labelColor = c; }
+    void setLabelPlateColor(const nxui::Color& c) { m_labelPlateColor = c; }
+    void setHaloColor(const nxui::Color& c)      { m_haloColor = c; }
+
+    void onFocusGained() override;
+    void onFocusLost() override;
+
     bool hitTest(float sx, float sy) const { return m_rect.contains(sx, sy); }
 
 protected:
     void onContentRender(nxui::Renderer& ren) override;
+    void onContentUpdate(float dt) override;
 
 private:
     void refreshLocalizedLabel();
@@ -77,6 +91,14 @@ private:
     bool           m_iconCustomTint = false;
     bool           m_drawContrastMask = false;
     bool           m_iconCircular = false;
+    bool           m_cardStyle = false;
+    bool           m_haloStyle = false;
+    nxui::Font*    m_labelFont = nullptr;
+    nxui::Color    m_labelColor {1.f, 1.f, 1.f, 1.f};
+    nxui::Color    m_labelPlateColor {1.f, 1.f, 1.f, 0.10f};
+    nxui::Color    m_haloColor {1.f, 1.f, 1.f, 0.65f};
+    float          m_focus = 0.f;
+    float          m_focusTarget = 0.f;
     std::string    m_label;
     std::string    m_labelSource;
     std::string    m_labelKey;

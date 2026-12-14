@@ -30,6 +30,9 @@ Result switubeIpcSeek(uint32_t positionMs);
 Result switubeIpcSetShuffle(bool enabled);
 Result switubeIpcSetRepeatMode(SwitubeRepeatMode mode);
 Result switubeIpcSetAudioQuality(bool highQuality);
+// Plays the local playlist in sdmc:/config/Switube/running_playlist.json.
+// Write that file first, then call this.
+Result switubeIpcPlayPlaylist(void);
 
 Result switubeIpcGetBrowseHeader(SwitubeIpcBrowseHeader* header);
 Result switubeIpcGetBrowseItem(uint32_t index, SwitubeIpcBrowseItem* item);
@@ -44,6 +47,8 @@ Result switubeIpcBrowseQueue(void);
 Result switubeIpcBrowseOnlineHome(void);
 Result switubeIpcBrowseOnlineSearch(const char* query);
 Result switubeIpcSetLanguage(const char* languageTag);
+Result switubeIpcDownloadTrack(uint64_t generation, uint32_t index);
+Result switubeIpcGetDownloadStatus(SwitubeIpcDownload* status);
 
 #ifdef __cplusplus
 }

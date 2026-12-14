@@ -89,6 +89,10 @@ Result switubeIpcSetRepeatMode(SwitubeRepeatMode mode) {
   return dispatchU32(SwitubeIpcCommand_SetRepeatMode, (uint32_t)mode);
 }
 
+Result switubeIpcPlayPlaylist(void) {
+  return dispatchNoInput(SwitubeIpcCommand_PlayPlaylist);
+}
+
 Result switubeIpcSetAudioQuality(bool highQuality) {
   return dispatchU32(SwitubeIpcCommand_SetAudioQuality,
                      highQuality ? 1u : 0u);
@@ -183,5 +187,19 @@ Result switubeIpcSetLanguage(const char* languageTag) {
     request.query[sizeof(request.query) - 1] = '\0';
   }
   return dispatchBrowse(SwitubeIpcCommand_SetLanguage, &request);
+}
+
+Result switubeIpcDownloadTrack(uint64_t generation, uint32_t index) {
+  SwitubeIpcBrowseRequest request = {0};
+  request.generation = generation;
+  request.index = index;
+  return dispatchBrowse(SwitubeIpcCommand_DownloadTrack, &request);
+}
+
+Result switubeIpcGetDownloadStatus(SwitubeIpcDownload* status) {
+  if (!status) return MAKERESULT(Module_Libnx, LibnxError_BadInput);
+  memset(status, 0, sizeof(*status));
+  return serviceDispatchOut(&g_switubeService,
+                            SwitubeIpcCommand_GetDownloadStatus, *status);
 }
 

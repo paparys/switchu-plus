@@ -48,7 +48,10 @@ public:
     static constexpr std::uint32_t kReserved3NeedHeadroom = 64u;
 
     // Refresh at most every pollIntervalMs. Returns true when status was read.
-    bool probe(float dtSeconds, float pollIntervalMs = 500.f);
+    // allowFilePoll=false skips the need_headroom file check for this frame (the
+    // caller uses it while the row is moving, where an SD open costs a frame).
+    bool probe(float dtSeconds, float pollIntervalMs = 500.f,
+               bool allowFilePoll = true);
 
     bool available() const { return m_available; }
     bool viewerConnected() const { return m_viewerConnected; }

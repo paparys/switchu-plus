@@ -57,6 +57,16 @@ typedef enum SwitubeIpcCommand {
     // Older sysmodules return an error; the menu then keeps the English
     // default without failing the screen.
     SwitubeIpcCommand_SetLanguage = 40,
+    // Saves the track on the current browse page to /config/Switube/downloads.
+    // The request is a SwitubeIpcBrowseRequest: generation plus item index.
+    // Clients must check SwitubeIpcCapability_Downloads before they use it.
+    SwitubeIpcCommand_DownloadTrack = 41,
+    // Progress of the download started with DownloadTrack.
+    SwitubeIpcCommand_GetDownloadStatus = 42,
+    // Plays the local playlist that the client wrote to
+    // sdmc:/config/Switube/running_playlist.json:
+    // {"name":"...","loop":true,"ids":["xxxxxxxxxxx", ...]}
+    SwitubeIpcCommand_PlayPlaylist = 43,
 } SwitubeIpcCommand;
 
 typedef enum SwitubeIpcCapability {
@@ -68,6 +78,10 @@ typedef enum SwitubeIpcCapability {
     SwitubeIpcCapability_Search = UINT64_C(1) << 6u,
     SwitubeIpcCapability_AudioSettings = UINT64_C(1) << 7u,
     SwitubeIpcCapability_OnlineBrowse = UINT64_C(1) << 8u,
+    SwitubeIpcCapability_Downloads = UINT64_C(1) << 9u,
+    // SwitubeIpcCommand_PlayPlaylist is available (plays a local playlist
+    // from the shared running_playlist.json file).
+    SwitubeIpcCapability_LocalPlaylist = UINT64_C(1) << 10u,
 } SwitubeIpcCapability;
 
 typedef enum SwitubeServiceState {
@@ -133,6 +147,9 @@ typedef enum SwitubeBrowseItemKind {
 // The current page is a search result page. Clients can clear the query
 // label when B leaves it.
 #define SWITUBE_IPC_BROWSE_FLAG_SEARCH (1u << 1u)
+// SwitubeIpcBrowseItem.flags: the track already has a file in the SD
+// downloads folder, so the menu can draw a "Downloaded" mark.
+#define SWITUBE_IPC_BROWSE_FLAG_ITEM_DOWNLOADED (1u << 8u)
 
 typedef struct SwitubeIpcBrowseHeader {
     uint32_t struct_size;
@@ -167,6 +184,29 @@ typedef struct SwitubeIpcBrowseRequest {
     char query[SWITUBE_IPC_BROWSE_QUERY_SIZE];
 } SwitubeIpcBrowseRequest;
 
+typedef enum SwitubeIpcDownloadState {
+    SwitubeIpcDownloadState_Idle = 0,
+    SwitubeIpcDownloadState_Queued = 1,
+    SwitubeIpcDownloadState_Downloading = 2,
+    SwitubeIpcDownloadState_Ready = 3,
+    SwitubeIpcDownloadState_Error = 4,
+} SwitubeIpcDownloadState;
+
+#define SWITUBE_IPC_DOWNLOAD_ABI_VERSION 1u
+#define SWITUBE_IPC_DOWNLOAD_SIZE 160u
+
+// State of the last DownloadTrack request. It keeps the requested track so the
+// menu can show its title and the error text without a second call.
+typedef struct SwitubeIpcDownload {
+    uint32_t struct_size;
+    uint32_t abi_version;
+    uint32_t state;
+    uint32_t progress_permille;
+    char title[64];
+    char track_id[16];
+    char message[64];
+} SwitubeIpcDownload;
+
 // Exactly one TLS-backed inline CMIF response (216 bytes).
 typedef struct SwitubeIpcStatus {
     uint32_t struct_size;
@@ -199,4 +239,6 @@ static_assert(sizeof(SwitubeIpcBrowseItem) == SWITUBE_IPC_BROWSE_ITEM_SIZE,
               "Switube browse item ABI changed");
 static_assert(sizeof(SwitubeIpcBrowseRequest) == 144,
               "Switube browse request ABI changed");
+static_assert(sizeof(SwitubeIpcDownload) == SWITUBE_IPC_DOWNLOAD_SIZE,
+              "Switube download status ABI changed");
 #endif

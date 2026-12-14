@@ -64,6 +64,25 @@ SettingsScreen::Tab settings::tabs::ShortcutsTab::build(SettingsScreen& screen) 
     };
     tab.items.push_back(std::move(size));
 
+    SettingItem layout;
+    layout.type = ItemType::Selector;
+    layout.label = i18n.tr("settings.shortcuts.layout", "Shortcut layout");
+    layout.description = i18n.tr("settings.shortcuts.layout_desc",
+        "Row keeps the bare icons. Cards puts each shortcut on a card with its "
+        "name, like CardsNX. Halo also rings and lifts the focused shortcut.");
+    layout.options = {
+        i18n.tr("settings.shortcuts.layout_row", "Row"),
+        i18n.tr("settings.shortcuts.layout_cards", "Cards"),
+        i18n.tr("settings.shortcuts.layout_halo", "Halo"),
+    };
+    layout.intVal = std::clamp(screen.m_shortcutLayoutMode, 0, 2);
+    layout.onChange = [&screen](SettingItem& self) {
+        screen.m_shortcutLayoutMode = std::clamp(self.intVal, 0, 2);
+        if (screen.m_shortcutLayoutCb)
+            screen.m_shortcutLayoutCb(screen.m_shortcutLayoutMode);
+    };
+    tab.items.push_back(std::move(layout));
+
     SettingItem edge;
     edge.type = ItemType::Selector;
     edge.label = i18n.tr("settings.shortcuts.edge", "Shortcut position");

@@ -285,21 +285,18 @@ private:
 #ifdef SWITCHU_MENU
     void activateApplication(GlossyIcon* source, AppEntry* entry,
                              std::uint64_t titleId,
-                             const std::string& launchTitle,
-                             bool fromShortcut = false);
+                             const std::string& launchTitle);
     void activateApplicationFromShortcut(nxui::Widget* anchor,
                                          const nxui::Texture* icon,
                                          float cornerRadius,
                                          AppEntry* entry,
                                          std::uint64_t titleId,
-                                         const std::string& launchTitle,
-                                         bool fromShortcut = true);
+                                         const std::string& launchTitle);
     void beginApplicationLaunch(const nxui::Rect& frame,
                                 const nxui::Texture* texture,
                                 float cornerRadius, bool posterFrame,
                                 AppEntry* entry, std::uint64_t titleId,
-                                const std::string& launchTitle,
-                                bool fromShortcut = false);
+                                const std::string& launchTitle);
     void hideHomeContentForLaunch();
     void restoreHomeContentAfterLaunch();
     bool showBlockedLaunchDialog(const AppEntry& entry,
@@ -563,6 +560,12 @@ private:
     void openDiscordPanel();
     void ensureYouTubeMusicScreen();
     void openYouTubeMusic();
+    // Boot resume: saves each new YouTube Music song and starts the last one
+    // from the Download library when the menu starts.
+    void recordYouTubeMusicTrack(const std::string& title,
+                                 const std::string& artist);
+    void tickYouTubeMusicResume(float dt);
+    void finishYouTubeMusicResume();
     void createQuickSettings();
     void openQuickSettings();
     void persistMusicPlaybackState(bool updateEnabledFlag = false);
@@ -602,7 +605,7 @@ private:
     void restoreFocusAfterLock();
     void pollSleepNotifications();
     void onUpdateAwake(float dt);
-    void tickFrameTap(float dt);
+    void tickFrameTap(float dt, bool scrolling);
     // Soft-land back to normal browse radius after a Frame Tap headroom reclaim.
     void restoreFrameTapBrowse(const char* reason);
     // Free GPU icon/poster memory before resume/launch so FT can remount.
@@ -858,6 +861,20 @@ private:
     std::shared_ptr<OverlayDialog>     m_userSelect;
     std::shared_ptr<OverlayDialog>     m_dialog;
     std::shared_ptr<QuickSettingsOverlay> m_quickSettings;
+    // Quick Settings mirrors the YouTube Music service while a track plays
+    // there; the music transport callbacks route to that service in this state.
+    bool          m_switubeMusicActive = false;
+    bool          m_switubeMusicShuffle = false;
+    unsigned      m_switubeMusicRepeat = 0; // SwitubeRepeatMode value
+    // One boot attempt at most, so a failed match never loops.
+    bool          m_ytResumeArmed = false;
+    bool          m_ytResumeDone = false;
+    bool          m_ytResumeBrowseSent = false;
+    float         m_ytResumeDelay = 0.f;
+    float         m_ytResumeElapsed = 0.f;
+    float         m_ytResumeTimer = 0.f;
+    std::string   m_ytResumeTitle;
+    std::string   m_ytResumeArtist;
     std::shared_ptr<ContextMenu>       m_contextMenu;
     std::shared_ptr<ProgressDialog>    m_progressDialog;
     std::shared_ptr<SettingsScreen>    m_settings;
@@ -1288,6 +1305,8 @@ private:
     std::string m_loadedBackgroundImagePath;
     // Icon presentation + animated wallpaper plumbing (Settings -> Icons).
     void applyIconPresentation();
+    // Pushes the Screen treatment tile-shadow sliders to HOME, Fan and All Apps.
+    void applyIconShadows();
     // Shortcut buttons (sidebar + top strip): same radius scale as the
     // tiles, their own size setting.
     void applySidebarPresentation();
@@ -1327,11 +1346,42 @@ private:
     bool m_infoCardApplied = true;
     std::uint64_t m_infoCardVersionTitleId = 0;
     std::string m_infoCardVersion;
+    // Small version cache: readMeta opens a file, so revisiting the same tile
+    // must not hit the SD card again while the row settles.
+    std::unordered_map<std::uint64_t, std::string> m_infoCardVersionCache;
+    // The card shows only square icon art. Icons and version metadata decode
+    // off the frame path and stay in a small LRU cache, so scrolling back to a
+    // game does not decode, read the SD card or upload it again. The card never
+    // falls back to a tall poster.
+    struct InfoCardIconLoad {
+        IconStreamer::DecodedIcon icon;
+        std::string version;
+    };
+    struct PendingInfoCardIcon {
+        std::uint64_t titleId = 0;
+        std::future<InfoCardIconLoad> future;
+    };
+    struct InfoCardIconEntry {
+        std::unique_ptr<nxui::Texture> texture;
+        std::string version;
+    };
+    nxui::Texture* homeInfoCardSquareIcon(std::uint64_t titleId);
+    void invalidateHomeInfoCardIcon(std::uint64_t titleId);
+    std::unordered_map<std::uint64_t, InfoCardIconEntry> m_infoCardIconCache;
+    std::vector<std::uint64_t> m_infoCardIconOrder;
+    // Several loads may finish after a fast scroll. Keeping all of them avoids
+    // waiting for a stale title before the new card icon can start.
+    std::vector<PendingInfoCardIcon> m_infoCardIconLoads;
+    std::vector<std::unique_ptr<nxui::Texture>> m_infoCardIconFree;
+    // A missing icon retries after a short delay, not on every frame.
+    std::unordered_map<std::uint64_t, double> m_infoCardIconRetryAt;
     // Last content pushed into the card. Rebuilding its strings/accessibility
     // text every frame caused hitching while the carousel moved.
     bool m_infoCardInfoValid = false;
     std::uint64_t m_infoCardInfoTitleId = 0;
     std::uint64_t m_infoCardInfoSeconds = 0;
+    std::string m_infoCardInfoName;
+    std::string m_infoCardInfoVersion;
     nxui::Texture* m_infoCardInfoCover = nullptr;
     bool m_infoCardInfoMore = false;
     // Applies the Show game name preference to the title capsule.
@@ -1436,9 +1486,6 @@ private:
     bool  m_audioHeldLogged  = false;
     bool m_fastReturnRequested = false;
     bool m_startLocked = false; // MenuStartMode::LockScreen with suspended game
-    // Set on the boot that follows a shortcut-row launch; the matching
-    // suspended title is terminated as soon as the menu is ready.
-    bool m_terminateShortcutGameOnBoot = false;
     std::future<void> m_themePackageTransferFuture;
     std::future<void> m_softwareDeleteFuture;
     Result m_softwareDeleteResult = 0;

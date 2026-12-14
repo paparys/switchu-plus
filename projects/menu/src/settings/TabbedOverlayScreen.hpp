@@ -84,6 +84,8 @@ public:
         Shortcut,
         EyeOff,
         Launch,
+        // YouTube Music: a note on a record disc.
+        Music,
     };
 
     virtual void show();
@@ -107,6 +109,13 @@ public:
     // A frozen HOME frame is stored in offscreen target 2 while this fullscreen
     // overlay is open, so HOME can stop rendering underneath it.
     bool hasBackdropSnapshot() const { return m_backdropCacheValid; }
+    // Keep drawing the live HOME until the frosted copy has faded in, and show
+    // it again for rows that peek at the background (hero blur preview).
+    bool coversFullscreenHome() const {
+        return m_fullscreenPanel && m_backdropCacheValid
+            && (!m_showing || visibilityProgress() > 0.985f)
+            && backgroundPeekAmount() < 0.01f;
+    }
 
     void rebuildCurrentTab();
     void refreshCurrentTabWidgets(); // place: keeps the other tabs loaded and the in-flight loaders untouched.
@@ -277,10 +286,9 @@ public:
         TabGlyph                 glyph = TabGlyph::None;
         std::vector<SettingItem> items;
         std::function<void(Tab&, TabbedOverlayScreen&)> onUpdate;
-        // Optional rail group heading drawn above this tab. Only the first tab
-        // of a group carries one.
+        // Optional rail group heading. Every tab carries its group for the page
+        // breadcrumb; the rail draws a heading only when the group changes.
         std::string              group;
-        int                      groupIcon = 0; // 0 grid, 1 home, 2 person
         // Stable identifier for saved settings pins. Never rebuilt from the
         // localized tab name.
         std::string              key;
@@ -313,6 +321,9 @@ protected:
     // Screens that repeat each row's description in the header hide the second
     // line in the list itself, keeping rows single-line and the list scannable.
     virtual bool showsRowDescriptions() const { return true; }
+    // Settings pages use the neutral console surface, fixed focus outline and
+    // compact rail labels. The Theme Shop keeps its brighter shop chrome.
+    virtual bool usesConsoleSettingsStyle() const { return false; }
 
     // Optional nested row under a tab (e.g. Theme Shop "Shop" under Themes/Icons).
     virtual float tabBranchExtraHeight(int tabIndex) const { (void)tabIndex; return 0.f; }
@@ -361,7 +372,7 @@ protected:
     void drawTopTabRail(nxui::Renderer& ren, const nxui::Rect& panel, float opacity);
     float tabRailContentHeight() const;
     float tabGroupExtra(int tabIndex) const;
-    void drawTabGroupHeader(nxui::Renderer&, const nxui::Rect&, int iconKind,
+    void drawTabGroupHeader(nxui::Renderer&, const nxui::Rect&,
                             const std::string& label, float y, float opacity);
     const SettingItem* focusedSettingItem() const;
 
@@ -426,8 +437,6 @@ protected:
     float     m_tabScrollMomentum = 0.f;
     float     m_tabScrollTarget = 0.f;
     bool      m_backdropCacheValid = false;
-    float     m_cachedPreBlurRadius = -1.f;
-    int       m_cachedBlurIterations = -1;
 
     int rawIndexFromFocusable(int focIdx) const;
     int focusableCount() const;

@@ -196,10 +196,13 @@ void BatteryWidget::onContentRender(nxui::Renderer& ren) {
             m_cachedPctSize = m_font->measure(buf);
         }
         const nxui::Vec2 sz = m_cachedPctSize;
-        float tx = cr.x + (cr.width - sz.x * 0.75f * s) * 0.5f;
+        // Centre with the same scale the glyphs use; 0.75 vs 0.78 used to
+        // leave the percentage a few pixels off the battery body.
+        const float pctScale = switchu::ui::chrome::kTypeRow * s;
+        float tx = cr.x + (cr.width - sz.x * pctScale) * 0.5f;
         float ty = by + bh + 6.f * s;
         ren.drawText(buf, {tx, ty}, m_font, m_textColor.withAlpha(op),
-                     switchu::ui::chrome::kTypeRow * s);
+                     pctScale);
     }
 
     // Chevron centered in the free space to the right of the battery group.

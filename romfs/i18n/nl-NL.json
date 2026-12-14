@@ -15,6 +15,13 @@
     "theme_shop": "Themawinkel"
   },
   "settings": {
+    "title": "Instellingen",
+    "groups": {
+      "console": "Console",
+      "connections": "Verbindingen",
+      "appearance": "Weergave",
+      "personal": "Persoonlijk"
+    },
     "tabs": {
       "system": "Systeem",
       "audio": "Audio",

@@ -82,10 +82,15 @@ public:
         m_frameWait = std::move(callback);
     }
 
-    /// Fixed frame-pacing target in Hz. 0 follows the display's vsync event;
-    /// a non-zero rate ticks the software timer at that rate instead, so the
-    /// menu can hold e.g. 70 Hz without depending on the vi clock.
+    /// Fixed frame-pacing target in Hz. 0 follows the display's vsync event.
+    /// A non-zero rate waits on the same event when it is a whole number of
+    /// panel refreshes (60 on 60, 30 on 60), so the menu holds exactly that
+    /// rate; rates the panel cannot divide use the software timer instead.
     void setTargetRefreshRate(int hz);
+
+    /// Drop the measured panel period and its vblank lock. Call after the
+    /// display handle or the output changes (wake, dock, capture remount).
+    void invalidateDisplayPacing();
 
 private:
     std::function<void(const FrameStats&)> m_frameStatsSink;
@@ -94,6 +99,9 @@ private:
     bool applyPendingActivity();
     void pumpAppletMessages();
     void paceFrame();
+    // Paces a pinned rate on the display's own vblank when that rate is a whole
+    // number of refreshes. Returns false when the built-in timer must pace.
+    bool paceManualOnVsync();
 
     GpuDevice  m_gpu;
     std::unique_ptr<Renderer> m_renderer;
@@ -114,11 +122,24 @@ private:
     float m_periodSamples[5] = {};
     int m_periodSampleCount = 0;
     float m_displayPeriodSec = 0.f;
-    // True when the user pinned a rate: the vsync wait and the probe are
-    // skipped and the timer holds m_displayPeriodSec.
+    // True when the user pinned a rate. A pinned rate still waits on vblank
+    // when it divides the panel, and falls back to the timer when it does not.
     bool  m_manualPacing = false;
     uint64_t m_lastAcquireTick = 0;
     uint64_t m_probeStartTick = 0;
+    // Panel refresh measured from the vsync waits. A pinned 60 Hz on a 60 Hz
+    // output is then locked to vblank instead of free-running a 16.67 ms timer
+    // against it, which slipped a frame every few seconds and read as a stutter.
+    static constexpr int kPanelSamples = 9;
+    float  m_panelSamples[kPanelSamples] = {};
+    int    m_panelSampleCount = 0;
+    float  m_panelPeriodSec = 0.f;
+    bool   m_vsyncLocked = false;
+    // End of the last vsync wait. The panel period is the gap between two
+    // wait ends, not the length of one wait, because the frame work sits
+    // between them.
+    uint64_t m_lastVsyncEndTick = 0;
+    int      m_panelRejects = 0;
     // Navigation repeat is time-based so 120 Hz does not double its speed.
     uint64_t m_navHeldMask = 0;
     float m_navHeldSec = 0.f;

@@ -98,11 +98,16 @@ bool FrameTapStatus::refresh() {
     return true;
 }
 
-bool FrameTapStatus::probe(float dtSeconds, float pollIntervalMs) {
+bool FrameTapStatus::probe(float dtSeconds, float pollIntervalMs, bool allowFilePoll) {
     m_pollAccumMs += dtSeconds * 1000.f;
     // File fallback must not wait on sftap open/backoff — FT often writes
-    // need_headroom while detach-on-home briefly drops the service.
-    if (!m_needsHeadroom)
+    // need_headroom while detach-on-home briefly drops the service. It used to
+    // open the file on every frame, which put an SD round trip on the scroll
+    // path: it now runs at the caller's pace and never on a moving frame.
+    // 0 means "read now" (startup probes); otherwise at most ten opens a second.
+    const float filePollMs = pollIntervalMs <= 0.f
+        ? 0.f : (pollIntervalMs < 100.f ? 100.f : pollIntervalMs);
+    if (allowFilePoll && !m_needsHeadroom && m_pollAccumMs >= filePollMs)
         pollNeedHeadroomFile();
     if (!m_serviceOpen) {
         // Back off when FT is absent so we do not spam smGetService every frame.

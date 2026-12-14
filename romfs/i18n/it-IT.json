@@ -15,6 +15,13 @@
     "theme_shop": "Negozio temi"
   },
   "settings": {
+    "title": "Impostazioni",
+    "groups": {
+      "console": "Console",
+      "connections": "Connessioni",
+      "appearance": "Aspetto",
+      "personal": "Personale"
+    },
     "tabs": {
       "system": "Sistema",
       "audio": "Audio",

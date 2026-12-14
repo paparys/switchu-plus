@@ -183,8 +183,11 @@ protected:
 
         nxui::Rect row = rect();
         const float indent = std::max(0, m_item.indentLevel) * kIndentStep;
-        float innerX = row.x + kHorizontalInset + indent;
-        float innerW = std::max(0.f, row.width - kHorizontalInset * 2.f - indent);
+        const bool isSection = (m_item.type == SettingsScreen::ItemType::Section);
+        float innerX = row.x + kHorizontalInset + indent
+            + (isSection ? 14.f : 0.f);
+        float innerW = std::max(0.f, row.width - kHorizontalInset * 2.f - indent
+                                     - (isSection ? 14.f : 0.f));
         // Keep the selector pill at a normal width even when a preview sits beside it.
         float rightW = m_right->isVisible()
             ? std::clamp(preferredRightWidth(row.width), 0.f, innerW)
@@ -350,7 +353,8 @@ protected:
             }
         }
 
-        const float contentAlpha = opacity() * (m_item.enabled ? 1.f : 0.42f);
+        const float contentAlpha = opacity() * (m_item.enabled ? 1.f : 0.42f)
+            * (isSection ? 0.86f : 1.f);
         m_label->setOpacity(contentAlpha);
         m_desc->setOpacity(contentAlpha);
     }
@@ -402,6 +406,17 @@ public:
 protected:
     void syncRight(const nxui::Rect&) override {
         m_right->setVisible(false);
+    }
+
+    void onRender(nxui::Renderer& ren) override {
+        if (const nxui::Theme* rowTheme = theme(); rowTheme && opacity() > 0.01f) {
+            const nxui::Rect r = rect();
+            const float h = std::max(12.f, std::min(18.f, r.height - 14.f));
+            ren.drawRoundedRect({r.x + 14.f, r.y + (r.height - h) * 0.5f, 3.f, h},
+                                rowTheme->cursorNormal.withAlpha(0.62f * opacity()),
+                                1.5f);
+        }
+        SettingRowBase::onRender(ren);
     }
 };
 
@@ -812,8 +827,8 @@ protected:
         const nxui::Theme* rowTheme = theme();
 
         int idx = std::clamp(m_item.intVal, 0, std::max(0, (int)m_item.options.size() - 1));
-        float w = std::max(170.f, rightRect.width);
-        float h = std::max(36.f, rect().height - 22.f);
+        float w = std::max(160.f, rightRect.width);
+        float h = std::max(34.f, rect().height - 24.f);
         nxui::Rect pillRect = {
             rightRect.right() - w,
             rightRect.y + (rightRect.height - h) * 0.5f,
@@ -824,7 +839,10 @@ protected:
         static const std::string kEmptyOption;
         const std::string& sourceText = m_item.options.empty()
             ? kEmptyOption : m_item.options[idx];
-        const float fitWidth = std::max(0.f, pillRect.width - 24.f);
+        const bool hasSwatch = idx >= 0 && idx < (int)m_item.swatches.size();
+        const float textX = pillRect.x + (hasSwatch ? 12.f + 14.f + 8.f : 12.f);
+        // Keep the fitted value clear of the chevron at the right edge.
+        const float fitWidth = std::max(0.f, pillRect.right() - 30.f - textX);
         if (rowSmallFont != m_cachedFitFont
             || std::abs(m_cachedFitWidth - fitWidth) > 0.25f
             || m_cachedFitSource != sourceText) {
@@ -840,16 +858,13 @@ protected:
                 m_value->setFont(rowSmallFont);
         }
         if (rowTheme) {
-            m_pill->setBaseColor(rowTheme->panelBase.withAlpha(0.42f * opacity()));
-            m_pill->setBorderColor(rowTheme->panelBorder.withAlpha(0.5f * opacity()));
+            // Quieter value capsule: the console row itself is the surface; the
+            // control only needs a soft edge and a chevron.
+            m_pill->setBaseColor(rowTheme->panelBase.withAlpha(0.24f * opacity()));
+            m_pill->setBorderColor(rowTheme->panelBorder.withAlpha(0.28f * opacity()));
             m_value->setTextColor(rowTheme->textPrimary);
         }
-        const bool hasSwatch = idx >= 0 && idx < (int)m_item.swatches.size();
         const float chipSize = 14.f;
-        float textX = pillRect.x + 12.f;
-        if (hasSwatch) {
-            textX = pillRect.x + 12.f + chipSize + 8.f;
-        }
 
         m_pill->setRect(pillRect);
         if (hasSwatch) {
@@ -865,8 +880,24 @@ protected:
             m_swatch->setVisible(false);
         }
         m_value->setOpacity(opacity());
-        m_value->setRect({textX, pillRect.y, std::max(0.f, pillRect.right() - 12.f - textX), pillRect.height});
+        m_value->setRect({textX, pillRect.y,
+                          std::max(0.f, pillRect.right() - 30.f - textX),
+                          pillRect.height});
     }
+
+    void onRender(nxui::Renderer& ren) override {
+        SettingRowBase::onRender(ren);
+        if (const nxui::Theme* rowTheme = theme();
+            rowTheme && m_pill && opacity() > 0.01f) {
+            const nxui::Vec2 c{m_pill->rect().right() - 15.f,
+                               m_pill->rect().center().y};
+            const nxui::Color ink = rowTheme->textSecondary.withAlpha(
+                0.72f * contentOpacity());
+            ren.drawLine({c.x - 3.5f, c.y - 3.f}, {c.x + 0.5f, c.y}, ink, 1.4f);
+            ren.drawLine({c.x + 0.5f, c.y}, {c.x - 3.5f, c.y + 3.f}, ink, 1.4f);
+        }
+    }
+
 private:
     std::shared_ptr<nxui::GlassBox> m_pill;
     std::shared_ptr<nxui::GlassBox> m_swatch;

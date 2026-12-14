@@ -178,6 +178,13 @@
     "skip": "跳過"
   },
   "settings": {
+    "title": "設定",
+    "groups": {
+      "console": "主機",
+      "connections": "連線",
+      "appearance": "外觀",
+      "personal": "個人"
+    },
     "tabs": {
       "system": "系統",
       "accessibility": "輔助功能",

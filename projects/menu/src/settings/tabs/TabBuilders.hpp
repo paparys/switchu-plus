@@ -137,4 +137,9 @@ public:
     static SettingsScreen::Tab build(SettingsScreen& screen);
 };
 
+class MusicTab {
+public:
+    static SettingsScreen::Tab build(SettingsScreen& screen);
+};
+
 }

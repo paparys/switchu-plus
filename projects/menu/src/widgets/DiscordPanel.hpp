@@ -11,7 +11,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace nxui { class GpuDevice; class Input; class Renderer; }
+namespace nxui { class GpuDevice; class Input; class Renderer; struct Theme; }
 
 // HomeNX Discord panel, in Discord's own dark grey look: slides in from the left
 // like Quick Settings does from the right. A server bar on the left (DMs first,
@@ -33,6 +33,9 @@ public:
     void setSmallFont(nxui::Font* f) { m_smallFont = f; }
     void setGpu(nxui::GpuDevice* gpu, nxui::Renderer* ren) { m_gpu = gpu; m_ren = ren; }
     void setLogoPath(std::string path) { m_logoPath = std::move(path); }
+    // The panel keeps Discord's structure but wears the menu's current theme:
+    // its surfaces, text and accent come from the same palette as the chrome.
+    void setTheme(const nxui::Theme* theme);
     void setService(DiscordService* s) { m_service = s; }
     void setCallbacks(Callbacks cb) { m_cb = std::move(cb); }
 

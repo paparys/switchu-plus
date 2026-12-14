@@ -166,13 +166,17 @@ void ProgressDialog::render(nxui::Renderer& ren) {
     nxui::Color panelFill = m_theme->panelBase.withAlpha(switchu::ui::chrome::kModalAlpha * alpha);
     ren.drawRoundedRect(panel, panelFill, kPanelRadius);
     ren.drawRoundedRectOutline(panel, m_theme->panelBorder.withAlpha(switchu::ui::chrome::kModalRim * alpha), kPanelRadius, 1.2f);
-    ren.drawRoundedRectOutline(panel.shrunk(1.5f), m_theme->panelHighlight.withAlpha(0.08f * alpha), kPanelRadius - 1.5f, 1.f);
+    ren.drawRoundedRectOutline(panel.shrunk(1.5f), m_theme->panelHighlight.withAlpha(0.10f * alpha), kPanelRadius - 1.5f, 1.f);
 
     float pad = 38.f;
     if (m_font) {
-        ren.drawText(ellipsize(m_font, m_title, panel.width - pad * 2.f, 1.f),
+        // Same title rhythm as the other dialogs: accent tick, then the title.
+        ren.drawRoundedRect({panel.x + pad - 12.f, panel.y + 38.f, 3.f, 24.f},
+                            m_theme->cursorNormal.withAlpha(0.90f * alpha), 1.5f);
+        const float titleScale = switchu::ui::chrome::kTypeHeader;
+        ren.drawText(ellipsize(m_font, m_title, panel.width - pad * 2.f, titleScale),
                      {panel.x + pad, panel.y + 34.f}, m_font,
-                     m_theme->textPrimary.withAlpha(alpha), 1.f);
+                     m_theme->textPrimary.withAlpha(alpha), titleScale);
     }
     if (m_smallFont) {
         ren.drawText(ellipsize(m_smallFont, m_message, panel.width - pad * 2.f, switchu::ui::chrome::kTypeRow),
@@ -190,9 +194,11 @@ void ProgressDialog::render(nxui::Renderer& ren) {
         ren.drawRoundedRect(fill, m_theme->cursorNormal.withAlpha(0.88f * alpha), 9.f);
         if (m_smallFont) {
             std::string pct = std::to_string((int)std::round(p * 100.f)) + "%";
+            const float pctScale = switchu::ui::chrome::kTypeSection;
             nxui::Vec2 pctSize = m_smallFont->measure(pct);
-            ren.drawText(pct, {track.right() - pctSize.x * 0.72f, track.bottom() + 12.f},
-                         m_smallFont, m_theme->textPrimary.withAlpha(alpha), 0.72f);
+            ren.drawText(pct, {track.right() - pctSize.x * pctScale, track.bottom() + 12.f},
+                         m_smallFont,
+                         m_theme->textSecondary.withAlpha(0.90f * alpha), pctScale);
         }
     } else {
         float segmentW = track.width * 0.28f;
@@ -206,18 +212,20 @@ void ProgressDialog::render(nxui::Renderer& ren) {
         auto& i18n = nxui::I18n::instance();
         const nxui::Rect btn = cancelButtonRect(panel);
         const bool pressed = m_touchOnCancel || m_cancelRequested;
+        const float btnRadius = switchu::ui::chrome::kRadiusRow;
         ren.drawRoundedRect(btn,
-            m_theme->panelBorder.withAlpha((pressed ? 0.42f : 0.28f) * alpha), 12.f);
-        ren.drawRoundedRectOutline(btn, m_theme->cursorNormal.withAlpha(0.55f * alpha), 12.f, 1.6f);
+            m_theme->panelBorder.withAlpha((pressed ? 0.42f : 0.28f) * alpha), btnRadius);
+        ren.drawRoundedRectOutline(btn, m_theme->cursorNormal.withAlpha(0.55f * alpha), btnRadius, 1.6f);
         if (m_smallFont) {
             const std::string label = m_cancelRequested
                 ? i18n.tr("settings.steamgriddb.cancelling", "Cancelling...")
                 : i18n.tr("button.cancel", "Cancel");
+            const float labelScale = switchu::ui::chrome::kTypeRow;
             const nxui::Vec2 size = m_smallFont->measure(label);
             ren.drawText(label,
-                         {btn.x + (btn.width - size.x * 0.84f) * 0.5f,
-                          btn.y + (btn.height - size.y * 0.84f) * 0.5f},
-                         m_smallFont, m_theme->textPrimary.withAlpha(alpha), 0.84f);
+                         {btn.x + (btn.width - size.x * labelScale) * 0.5f,
+                          btn.y + (btn.height - size.y * labelScale) * 0.5f},
+                         m_smallFont, m_theme->textPrimary.withAlpha(alpha), labelScale);
         }
     }
 }

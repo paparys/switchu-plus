@@ -25,6 +25,19 @@ struct AppConfig {
     bool  musicResumePosition = true;
     bool  musicShuffle = false;
     int   musicRepeatMode = 1; // MusicRepeatMode::All
+    // YouTube Music asks the Switube sysmodule for high-quality audio.
+    bool  ytMusicHighQuality = false;
+    // Plays the last song again when the menu boots. The song comes from the
+    // Download library, so no network is needed.
+    bool  ytMusicAutoResume = false;
+    // Last song the Switube service played, used by the resume option.
+    std::string ytMusicLastTitle;
+    std::string ytMusicLastArtist;
+    // R3 in the YouTube Music screen opens the playlist panel.
+    bool  ytPlaylistTools = true;
+    // Mutes a game or homebrew while YouTube Music plays. The menu keeps its
+    // sound. The value is also written to the SD card for the sysmodule.
+    bool  ytGameMute = true;
     std::vector<std::string> musicPlaylistOrder;
     int   gridColumns  = 5;
     int   gridRows     = 3;
@@ -106,6 +119,10 @@ struct AppConfig {
     int sidebarScale = 100;
     // Where the shortcut strip sits: 0 = top of the screen, 1 = bottom.
     int shortcutEdge = 0;
+    // Presentation of the shortcut buttons, after CardsNX's Look options:
+    // 0 = Row (bare glyphs), 1 = Cards (glyph card with a name plate),
+    // 2 = Halo (cards with the focused shortcut lifted and haloed).
+    int shortcutLayout = 0;
     // Which applet cluster pinned game sockets sit next to: 0 = left, 1 = right.
     int shortcutSide = 0;
     // Horizontal travel for the shortcuts, in 1/25 screen steps (like the
@@ -369,6 +386,9 @@ struct AppConfig {
     // 0 keeps the hand-made layout. The other modes are display-only
     // projections and never overwrite layout.json.
     int sortMode = 0;
+    // Pins the games you opened most recently to the first cells while My
+    // order keeps every other icon where you placed it.
+    bool recentFirst = false;
     bool alphaOrder = false;
     // A-Z / Recent also reorder applications that use a larger tile size.
     bool sortLargeTiles = true;
@@ -426,10 +446,6 @@ struct AppConfig {
     int heroBackdropBlur = 0;
     // Six comma-separated shortcut slot ids (0 = stock applet). Any installed
     // game or homebrew can occupy a slot from its Game Options page.
-    // Title started from the HOME shortcut row. The menu process exits while
-    // launching, so this survives the boundary and tells the next menu boot to
-    // close the suspended title instead of offering it as resumable.
-    std::uint64_t shortcutBootTitleId = 0;
     std::string gameShortcuts;
     // Per-slot placement for those six pins: comma-separated 0/1 values
     // (0 = left cluster, 1 = right cluster). Missing entries fall back to

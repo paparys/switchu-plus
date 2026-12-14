@@ -63,6 +63,7 @@ protected:
     // Matches top/bottom panel padding (~24–30): preview sits at y+24 (92 tall),
     // content starts at kInnerPad + headerH. 110 leaves ~24px under the preview.
     float overlayHeaderHeight() const override { return 110.f; }
+    bool usesConsoleSettingsStyle() const override { return true; }
     float overlayTabWidth() const override { return 250.f; }
     void drawOverlayHeader(nxui::Renderer& ren, const nxui::Rect& panel,
                            float opacity) override;

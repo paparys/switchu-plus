@@ -178,6 +178,13 @@
     "skip": "건너뛰기"
   },
   "settings": {
+    "title": "설정",
+    "groups": {
+      "console": "콘솔",
+      "connections": "연결",
+      "appearance": "모양",
+      "personal": "개인"
+    },
     "tabs": {
       "system": "시스템",
       "accessibility": "접근성",

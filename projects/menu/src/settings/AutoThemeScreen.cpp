@@ -74,6 +74,7 @@ void AutoThemeScreen::buildTabs() {
 
     Tab tab;
     tab.name = i18n.tr("autotheme.title", "Auto Theme");
+    tab.glyph = TabGlyph::Themes;
 
     // --- Mode section ------------------------------------------------------
     {
@@ -247,20 +248,35 @@ void AutoThemeScreen::updateGeoDisplay(bool resolved, std::string city,
 void AutoThemeScreen::drawOverlayHeader(nxui::Renderer& ren,
                                         const nxui::Rect& panel,
                                         float opacity) {
-    if (!m_theme || !m_font)
+    if (!m_theme || !m_font || !m_smallFont)
         return;
 
     auto& i18n = nxui::I18n::instance();
-    const float textX = panel.x + 34.f;
+    const float textX = panel.x + 30.f;
 
+    // Same hierarchy as Settings: quiet breadcrumb, big page name, status line,
+    // then one accent rule.
+    ren.drawText(i18n.tr("settings.title", "Settings") + "  /  " +
+                     i18n.tr("settings.groups.appearance", "Appearance"),
+                 {textX, panel.y + 18.f}, m_smallFont,
+                 m_theme->textSecondary.withAlpha(0.66f * opacity), 0.56f);
     ren.drawText(i18n.tr("autotheme.header", "Automatic Theme"),
                  {textX, panel.y + 34.f}, m_font,
-                 m_theme->textPrimary.withAlpha(opacity), 1.f);
+                 m_theme->textPrimary.withAlpha(opacity),
+                 switchu::ui::chrome::kTypeHeader);
 
     if (m_smallFont) {
         const std::string subtitle =
             i18n.tr("autotheme.header_mode", "Mode: ") + modeSummary();
-        ren.drawText(subtitle, {textX, panel.y + 78.f}, m_smallFont,
-                     m_theme->textSecondary.withAlpha(opacity), 0.82f);
+        ren.drawText(subtitle, {textX, panel.y + 80.f}, m_smallFont,
+                     m_theme->textSecondary.withAlpha(opacity),
+                     switchu::ui::chrome::kTypeSection);
     }
+
+    const float dividerY = panel.y + overlayHeaderHeight() - 10.f;
+    ren.drawRect({textX, dividerY,
+                  std::max(0.f, panel.width - 60.f), 1.f},
+                 m_theme->panelBorder.withAlpha(0.18f * opacity));
+    ren.drawRoundedRect({textX, dividerY - 1.f, 42.f, 3.f},
+                        m_theme->cursorNormal.withAlpha(0.55f * opacity), 1.5f);
 }

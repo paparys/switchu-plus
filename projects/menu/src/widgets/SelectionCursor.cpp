@@ -186,8 +186,9 @@ void SelectionCursor::onRender(nxui::Renderer& ren) {
         cr += 4.f * arrival;
     }
 
-    const bool gradient = m_gradient || switchu::ui::highlight::gradientEnabled();
-    const bool sharedGradient = switchu::ui::highlight::gradientEnabled();
+    const bool sharedGradient = m_useSharedGradient
+        && switchu::ui::highlight::gradientEnabled();
+    const bool gradient = m_gradient || sharedGradient;
     const nxui::Color gradientA = sharedGradient
         ? switchu::ui::highlight::style().a : m_gradientA;
     const nxui::Color gradientB = sharedGradient
@@ -197,8 +198,9 @@ void SelectionCursor::onRender(nxui::Renderer& ren) {
     const nxui::Color ringColor = gradient ? gradientA : m_color;
 
     float wave = std::sin(m_time * m_waveSpeed) * 0.5f + 0.5f;
-    const float outerAlpha = (0.28f + 0.22f * wave) * m_opacity;
-    const float innerAlpha = (0.72f + 0.20f * wave) * m_opacity;
+    // The pace of the glow stays subtle. Settings turns the shared gradient
+    // off, so the solid ring reads as a clean console outline.
+    const float innerAlpha = (0.82f + 0.14f * wave) * m_opacity;
 
     if (arrival > 0.01f) {
         ren.drawRoundedRectOutline(

@@ -5,26 +5,50 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace {
 
-void removeLastUtf8Codepoint(std::string& text) {
-    if (text.empty()) return;
-    std::size_t start = text.size() - 1;
-    while (start > 0 &&
-           (static_cast<unsigned char>(text[start]) & 0xC0u) == 0x80u)
-        --start;
-    text.erase(start);
-}
+constexpr float kTitleScale = 1.18f;
+constexpr float kTitleBandTop = 8.f;
+constexpr float kTitleBandH = 38.f;
+constexpr float kMetaY = 51.f;
+constexpr float kMetaScale = 0.92f;
 
 std::string ellipsize(nxui::Font* font, const std::string& text, float maxWidth) {
     if (!font || maxWidth <= 1.f || font->measure(text).x <= maxWidth)
         return text;
-    std::string fitted = text;
     constexpr const char* suffix = "...";
-    while (!fitted.empty() && font->measure(fitted + suffix).x > maxWidth)
-        removeLastUtf8Codepoint(fitted);
-    return fitted.empty() ? suffix : fitted + suffix;
+
+    // Find the longest UTF-8 prefix that fits with the suffix. The old loop
+    // removed one codepoint at a time and measured every reduction, which cost
+    // dozens of measurements on each game during a fast scroll. A binary search
+    // over codepoint boundaries gives the same string in about six measurements.
+    std::vector<std::size_t> starts;
+    starts.reserve(text.size() + 1);
+    for (std::size_t i = 0; i < text.size();) {
+        starts.push_back(i);
+        ++i;
+        while (i < text.size()
+               && (static_cast<unsigned char>(text[i]) & 0xC0u) == 0x80u)
+            ++i;
+    }
+    starts.push_back(text.size());
+
+    std::size_t low = 0;
+    std::size_t high = starts.size() - 1;
+    while (low < high) {
+        const std::size_t mid = low + (high - low + 1) / 2;
+        const std::string candidate =
+            text.substr(0, starts[mid]) + suffix;
+        if (font->measure(candidate).x <= maxWidth)
+            low = mid;
+        else
+            high = mid - 1;
+    }
+    if (low == 0)
+        return suffix;
+    return text.substr(0, starts[low]) + suffix;
 }
 
 float luma(const nxui::Color& c) {
@@ -36,7 +60,9 @@ float luma(const nxui::Color& c) {
 HomeInfoCard::HomeInfoCard() {
     setCornerRadius(26.f);
     setBorderWidth(1.f);
-    setPanelOpacity(0.97f);
+    // The universal Opacity setting owns this plate, like every other panel.
+    // Do not multiply it by a separate card or capsule strength.
+    setPanelOpacity(1.f);
     setBlurEnabled(false);
     setFocusable(false);
     setAccessibilityRole("button");
@@ -51,48 +77,69 @@ void HomeInfoCard::setInfo(nxui::Texture* cover, const std::string& title,
     m_state = state;
     m_version = version;
     m_playLabel = playLabel;
-    m_textCacheValid = false;
 }
 
 void HomeInfoCard::ensureTextCache() {
-    constexpr float kTitleScale = 1.34f;
     constexpr float kVersionScale = 0.76f;
     const float textX = m_rect.x + 14.f + 80.f + 16.f;
-    if (m_textCacheValid && m_textCacheWidth == m_rect.width
-        && m_textCacheTitle == m_title && m_textCacheVersion == m_version)
-        return;
 
-    m_textCacheWidth = m_rect.width;
-    m_textCacheTitle = m_title;
-    m_textCacheVersion = m_version;
-    m_titleShown.clear();
-    m_versionShown.clear();
-    m_versionShownW = 0.f;
-    m_versionShownH = 0.f;
-    m_chipW = 0.f;
-    m_playtimeW = 0.f;
-    m_playLabelSize = {};
-
-    if (m_smallFont && !m_version.empty()) {
-        m_versionShown = ellipsize(m_smallFont, m_version, 92.f / kVersionScale);
-        const nxui::Vec2 size = m_smallFont->measure(m_versionShown);
-        m_versionShownW = size.x * kVersionScale;
-        m_versionShownH = size.y * kVersionScale;
-        m_chipW = 11.f + 6.f + m_versionShownW + 12.f;
+    // Version chip. It changes only when the version string changes, so its
+    // measurement survives every title change.
+    if (m_version != m_measureVersion) {
+        m_measureVersion = m_version;
+        m_versionShown.clear();
+        m_versionShownW = 0.f;
+        m_versionShownH = 0.f;
+        m_chipW = 0.f;
+        if (m_smallFont && !m_version.empty()) {
+            m_versionShown = ellipsize(m_smallFont, m_version,
+                                       92.f / kVersionScale);
+            const nxui::Vec2 size = m_smallFont->measure(m_versionShown);
+            m_versionShownW = size.x * kVersionScale;
+            m_versionShownH = size.y * kVersionScale;
+            m_chipW = 11.f + 6.f + m_versionShownW + 12.f;
+        }
     }
 
     const float titleRight = m_versionShown.empty()
         ? m_rect.right() - 16.f
         : m_rect.right() - 16.f - m_chipW - 14.f;
     const float textW = std::max(40.f, titleRight - textX);
-    if (m_font && !m_title.empty())
-        m_titleShown = ellipsize(m_font, m_title, textW / kTitleScale);
-
-    if (m_smallFont) {
-        m_playtimeW = m_smallFont->measure(m_playtime).x;
-        m_playLabelSize = m_smallFont->measure(m_playLabel);
+    if (m_title != m_measureTitle || textW != m_measureTitleWidth) {
+        m_measureTitle = m_title;
+        m_measureTitleWidth = textW;
+        m_titleShown.clear();
+        m_titleShownH = 0.f;
+        if (m_font && !m_title.empty()) {
+            const std::string key = m_title + '\x1f'
+                + std::to_string(static_cast<int>(textW));
+            const auto fit = m_titleFits.find(key);
+            if (fit != m_titleFits.end()) {
+                m_titleShown = fit->second.text;
+                m_titleShownH = fit->second.height;
+            } else {
+                m_titleShown = ellipsize(m_font, m_title,
+                                         textW / kTitleScale);
+                m_titleShownH = m_font->measure(m_titleShown).y * kTitleScale;
+                if (m_titleFits.size() >= 64)
+                    m_titleFits.clear();
+                m_titleFits.emplace(key, TitleFit{m_titleShown, m_titleShownH});
+            }
+        }
     }
-    m_textCacheValid = true;
+
+    // Play time and Play label are shared by most games. Measure them only
+    // when their text changes, not once per crossed tile.
+    if (m_playtime != m_measurePlaytime) {
+        m_measurePlaytime = m_playtime;
+        m_playtimeW = m_smallFont
+            ? m_smallFont->measure(m_playtime).x : 0.f;
+    }
+    if (m_playLabel != m_measurePlayLabel) {
+        m_measurePlayLabel = m_playLabel;
+        m_playLabelSize = m_smallFont
+            ? m_smallFont->measure(m_playLabel) : nxui::Vec2{};
+    }
 }
 
 bool HomeInfoCard::playButtonContains(float x, float y) const {
@@ -107,6 +154,31 @@ bool HomeInfoCard::moreButtonContains(float x, float y) const {
         .contains(x, y);
 }
 
+void HomeInfoCard::drawCardShadow(nxui::Renderer& ren) {
+    const float strength = std::clamp(ren.panelShadowPct() / 100.f, 0.f, 1.f);
+    if (strength <= 0.001f || m_opacity <= 0.001f
+        || m_rect.width <= 1.f || m_rect.height <= 1.f)
+        return;
+    // Two layers instead of the generic three-layer panel shadow: the card is
+    // wide and sits over moving art, so a short halo is enough and stays cheap.
+    const float spread = 2.f + 4.f * strength;
+    const float radius = cornerRadius();
+    ren.drawRoundedRect(
+        {m_rect.x - spread, m_rect.y + 3.f + spread * 0.45f,
+         m_rect.width + spread * 2.f, m_rect.height + spread * 2.f},
+        nxui::Color(0.f, 0.f, 0.f, 0.10f * strength * m_opacity),
+        radius + spread);
+    ren.drawRoundedRect(
+        {m_rect.x, m_rect.y + 3.f, m_rect.width, m_rect.height},
+        nxui::Color(0.f, 0.f, 0.f, 0.07f * strength * m_opacity),
+        radius);
+}
+
+void HomeInfoCard::onRender(nxui::Renderer& ren) {
+    drawCardShadow(ren);
+    nxui::GlassWidget::onRender(ren);
+}
+
 void HomeInfoCard::onContentRender(nxui::Renderer& ren) {
     if (m_rect.width <= 1.f || m_rect.height <= 1.f)
         return;
@@ -117,13 +189,25 @@ void HomeInfoCard::onContentRender(nxui::Renderer& ren) {
     const float pad = 14.f;
     const float cover = 80.f;
     const nxui::Rect art{m_rect.x + pad, m_rect.y + pad, cover, cover};
-    // A soft seat under the cover gives the art some weight against the plate.
-    ren.drawRoundedRect({art.x - 1.f, art.y + 2.f,
-                         art.width + 2.f, art.height + 2.f},
-                        nxui::Color(0.f, 0.f, 0.f, 0.30f * op), 16.f);
+    // The thumbnail is a game icon: its seat follows the tile-shadow depth and
+    // strength. Depth 0 removes it completely.
+    if (m_iconShadowOffset > 0.01f && m_iconShadowAlpha > 0.001f) {
+        const float seatY = 2.f + m_iconShadowOffset * 0.25f;
+        const float seatAlpha = std::min(0.30f, m_iconShadowAlpha * 1.1f);
+        ren.drawRoundedRect({art.x - 1.f, art.y + seatY,
+                             art.width + 2.f, art.height + 2.f},
+                            nxui::Color(0.f, 0.f, 0.f, seatAlpha * op), 16.f);
+    }
     if (m_cover && m_cover->valid()) {
-        ren.drawTextureRounded(m_cover, art, 15.f,
-                               nxui::Color::white().withAlpha(op));
+        // Centre-crop a non-square custom icon instead of stretching it. The
+        // card keeps a square face even when the source image is not square.
+        const float texW = static_cast<float>(m_cover->width());
+        const float texH = static_cast<float>(m_cover->height());
+        const float side = std::min(texW, texH);
+        const nxui::Rect src{(texW - side) * 0.5f, (texH - side) * 0.5f,
+                             side, side};
+        ren.drawTextureSubRounded(m_cover, src, art, 15.f,
+                                  nxui::Color::white().withAlpha(op));
     } else {
         ren.drawRoundedRect(art, m_accentColor.withAlpha(0.16f * op), 15.f);
         ren.drawRoundedRect(art, nxui::Color(1.f, 1.f, 1.f, 0.05f * op), 15.f);
@@ -138,7 +222,6 @@ void HomeInfoCard::onContentRender(nxui::Renderer& ren) {
                                15.f, 1.f);
 
     const float textX = art.right() + 16.f;
-    const float titleScale = 1.34f;
     const float padRight = 16.f;
     ensureTextCache();
 
@@ -162,13 +245,17 @@ void HomeInfoCard::onContentRender(nxui::Renderer& ren) {
     }
 
     if (m_font && !m_titleShown.empty()) {
-        ren.drawText(m_titleShown, {textX, m_rect.y + 9.f}, m_font,
-                     m_textColor.withAlpha(op), titleScale);
+        // Centre the title's line box in its own band. The old top-anchored draw
+        // ended below the meta row, so long names visually collided with it.
+        const float titleY = m_rect.y + kTitleBandTop
+            + std::max(0.f, (kTitleBandH - m_titleShownH) * 0.5f);
+        ren.drawText(m_titleShown, {textX, titleY}, m_font,
+                     m_textColor.withAlpha(op), kTitleScale);
     }
 
     if (m_smallFont) {
-        const float metaScale = 0.94f;
-        const float metaY = m_rect.y + 45.f;
+        const float metaScale = kMetaScale;
+        const float metaY = m_rect.y + kMetaY;
         float metaX = textX;
         if (!m_playtime.empty()) {
             ren.drawText(m_playtime, {metaX, metaY}, m_smallFont,

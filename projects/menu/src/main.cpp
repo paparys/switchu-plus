@@ -63,6 +63,9 @@ Event g_displayVsync{};
 bool g_displayOpen = false;
 bool g_displayVsyncOpen = false;
 bool g_displayVsyncTried = false;
+// Set while the main loop exists, so a recreated display handle can also reset
+// the frame pacer's measured panel period.
+nxui::Application* g_pacingApp = nullptr;
 }
 
 bool initDisplayVsync() {
@@ -125,6 +128,9 @@ bool waitDisplayVsync() {
 }
 
 void refreshDisplayVsync() {
+    // A new handle has its own vblank phase, so the pacer measures it again.
+    if (g_pacingApp)
+        g_pacingApp->invalidateDisplayPacing();
     if (g_displayVsyncOpen) {
         eventClose(&g_displayVsync);
         g_displayVsyncOpen = false;
@@ -636,6 +642,7 @@ int main(int argc, char* argv[]) {
                   displayVsync ? "on" : "fallback auto");
     {
         nxui::Application app;
+        switchu::menu::g_pacingApp = &app;
         app.setFrameWaitCallback([]() { return switchu::menu::waitDisplayVsync(); });
 #ifdef SWITCHU_HOMEBREW
         auto makeMenuActivity = [](bool fromTutorial = false) -> std::unique_ptr<nxui::Activity> {

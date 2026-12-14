@@ -420,7 +420,10 @@ std::string ensurePackPreview(const std::string& packDir, const std::string& pac
     if (leaf.empty())
         leaf = "pack";
 
-    const fs::path cachePath = fs::path("sdmc:/config/SwitchU/icon_pack_previews") / (leaf + "-mosaic.png");
+    // v3: the shipped default glyphs changed to the rebuilt rounded-tile set.
+    // RomFS timestamps are not reliable enough to mark an old mosaic stale, so
+    // a new name guarantees the picker draws the glyphs the sidebar uses.
+    const fs::path cachePath = fs::path("sdmc:/config/SwitchU/icon_pack_previews") / (leaf + "-mosaic-v3.png");
     // The mosaic is derived from the pack's glyphs, so rebake when any of them
     // is newer than the cache (theme updates, hand-edited SD packs).
     auto cacheIsStale = [&](const fs::path& glyphDir) {

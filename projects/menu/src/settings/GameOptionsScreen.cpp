@@ -209,6 +209,7 @@ void GameOptionsScreen::buildTabs() {
 
     Tab data;
     data.name = i18n.tr("game.tab_options", "Options");
+    data.glyph = TabGlyph::System;
 
     {
         SettingItem section;
@@ -442,6 +443,7 @@ void GameOptionsScreen::buildTabs() {
 
     Tab info;
     info.name = i18n.tr("game.information", "Information");
+    info.glyph = TabGlyph::About;
     {
         SettingItem section;
         section.label = i18n.tr("game.section_details", "Details");
@@ -465,6 +467,7 @@ void GameOptionsScreen::buildTabs() {
 
     Tab artwork;
     artwork.name = "SteamGridDB";
+    artwork.glyph = TabGlyph::SteamGridDb;
     {
         SettingItem section;
         section.label = i18n.tr("game.section_artwork", "Artwork");
@@ -643,8 +646,10 @@ void GameOptionsScreen::drawOverlayHeader(nxui::Renderer& ren, const nxui::Rect&
     if (identityChanged) {
         auto& i18n = nxui::I18n::instance();
         m_headerEyebrow = ellipsize(m_smallFont,
-            i18n.tr("game.options", "Software Options"), textW, 0.62f);
-        m_headerName = ellipsize(m_font, m_game.name, textW, 1.f);
+            i18n.tr("settings.title", "Settings") + "  /  " +
+                i18n.tr("game.options", "Software Options"), textW, 0.56f);
+        m_headerName = ellipsize(m_font, m_game.name, textW,
+                                 switchu::ui::chrome::kTypeHeader);
         m_headerVersion = ellipsize(m_smallFont,
             i18n.tr("game.version", "Version") + " " + m_game.version,
             textW, 0.72f);
@@ -666,10 +671,11 @@ void GameOptionsScreen::drawOverlayHeader(nxui::Renderer& ren, const nxui::Rect&
 
     ren.drawText(m_headerEyebrow,
                  {textX, panel.y + 18.f}, m_smallFont,
-                 m_theme->textSecondary.withAlpha(0.72f * opacity), 0.62f);
+                 m_theme->textSecondary.withAlpha(0.66f * opacity), 0.56f);
     ren.drawText(m_headerName,
-                 {textX, panel.y + 34.f}, m_font,
-                 m_theme->textPrimary.withAlpha(opacity), 1.f);
+                 {textX, panel.y + 32.f}, m_font,
+                 m_theme->textPrimary.withAlpha(opacity),
+                 switchu::ui::chrome::kTypeHeader);
     ren.drawText(m_headerVersion,
                  {textX, panel.y + 70.f}, m_smallFont,
                  m_theme->textSecondary.withAlpha(opacity), 0.72f);

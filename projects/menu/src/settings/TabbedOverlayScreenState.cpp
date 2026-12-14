@@ -305,8 +305,6 @@ void TabbedOverlayScreen::syncPanelState(float eased) {
 
 void TabbedOverlayScreen::invalidateBackdropCache() {
     m_backdropCacheValid = false;
-    m_cachedPreBlurRadius = -1.f;
-    m_cachedBlurIterations = -1;
 }
 
 nxui::Rect TabbedOverlayScreen::panelRect() const {

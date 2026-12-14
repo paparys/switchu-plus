@@ -15,6 +15,13 @@
     "theme_shop": "Магазин тем"
   },
   "settings": {
+    "title": "Настройки",
+    "groups": {
+      "console": "Консоль",
+      "connections": "Подключения",
+      "appearance": "Внешний вид",
+      "personal": "Личное"
+    },
     "tabs": {
       "system": "Система",
       "audio": "Аудио",

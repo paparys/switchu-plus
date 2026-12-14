@@ -182,6 +182,13 @@
     "skip": "Kihagyás"
   },
   "settings": {
+    "title": "Beállítások",
+    "groups": {
+      "console": "Konzol",
+      "connections": "Kapcsolatok",
+      "appearance": "Megjelenés",
+      "personal": "Személyes"
+    },
     "tabs": {
       "system": "Rendszer",
       "accessibility": "Kisegítő lehetőségek",

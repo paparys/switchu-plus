@@ -105,6 +105,7 @@ protected:
     float overlayTabWidth() const override { return 260.f; }
     float overlayFooterHeight() const override { return 34.f; }
     bool showsRowDescriptions() const override { return false; }
+    bool usesConsoleSettingsStyle() const override { return true; }
     void drawOverlayHeader(nxui::Renderer& ren, const nxui::Rect& panel, float opacity) override;
     void drawOverlayFooter(nxui::Renderer& ren, const nxui::Rect& panel, float opacity) override;
 

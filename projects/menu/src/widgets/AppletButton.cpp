@@ -3,6 +3,24 @@
 #include <nxui/core/Renderer.hpp>
 #include <algorithm>
 
+namespace {
+
+// Drop whole UTF-8 characters until the text (plus "...") fits the plate.
+std::string fitLabel(nxui::Font* font, std::string text, float maxW, float scale) {
+    if (!font || font->measure(text).x * scale <= maxW) return text;
+    while (!text.empty()) {
+        while (!text.empty()) {
+            const unsigned char c = static_cast<unsigned char>(text.back());
+            text.pop_back();
+            if ((c & 0xC0) != 0x80) break;
+        }
+        if (font->measure(text + "...").x * scale <= maxW) return text + "...";
+    }
+    return "...";
+}
+
+} // namespace
+
 
 AppletButton::AppletButton() {
     setCornerRadius(switchu::ui::chrome::kRadiusRow);
@@ -44,6 +62,18 @@ void AppletButton::refreshLocalizedLabel() {
     setAccessibilityLabel(m_label);
 }
 
+void AppletButton::onFocusGained() { m_focusTarget = 1.f; }
+
+void AppletButton::onFocusLost() { m_focusTarget = 0.f; }
+
+void AppletButton::onContentUpdate(float dt) {
+    const float step = std::clamp(dt, 0.f, 0.1f) * 9.f;
+    if (m_focus < m_focusTarget)
+        m_focus = std::min(m_focusTarget, m_focus + step);
+    else if (m_focus > m_focusTarget)
+        m_focus = std::max(m_focusTarget, m_focus - step);
+}
+
 void AppletButton::syncIconTint() {
     m_drawContrastMask = false;
     if (m_iconAdaptive && !m_iconUsesColorArtwork) {
@@ -79,19 +109,103 @@ void AppletButton::onContentRender(nxui::Renderer& ren) {
     if (!tex || !tex->valid()) return;
 
     nxui::Rect cr = contentRect();
+    // CardsNX cards give the name its own plate under the glyph, so the art
+    // shrinks to the room above that plate instead of filling the square.
+    // Long names wrap to two short lines instead of turning into "YouTu...",
+    // the way a CardsNX card keeps a readable title.
+    std::vector<std::string> labelLines;
+    float labelScale = 0.40f;
+    float labelH = 0.f;
+    float glyphH = 1.f;
+    if (m_cardStyle && m_labelFont && !m_label.empty()) {
+        glyphH = std::max(1.f, m_labelFont->measure("Ag").y);
+        const float maxW = std::max(10.f, cr.width - 8.f);
+        auto fitsAt = [&](const std::string& s, float scale) {
+            return m_labelFont->measure(s).x * scale <= maxW;
+        };
+        if (fitsAt(m_label, labelScale)) {
+            labelLines.push_back(m_label);
+        } else {
+            // Split at the space that balances the two lines best.
+            std::size_t best = std::string::npos;
+            float bestW = 1e9f;
+            for (std::size_t sp = m_label.find(' '); sp != std::string::npos;
+                 sp = m_label.find(' ', sp + 1)) {
+                const std::string first = m_label.substr(0, sp);
+                const std::string second = m_label.substr(sp + 1);
+                const float w = std::max(m_labelFont->measure(first).x,
+                                         m_labelFont->measure(second).x);
+                if (w < bestW) {
+                    bestW = w;
+                    best = sp;
+                }
+            }
+            if (best != std::string::npos) {
+                labelLines.push_back(m_label.substr(0, best));
+                labelLines.push_back(m_label.substr(best + 1));
+                labelScale = std::max(0.24f, std::min(labelScale,
+                                                      maxW / std::max(1.f, bestW)));
+            } else {
+                labelLines.push_back(m_label);
+            }
+            for (auto& line : labelLines)
+                line = fitLabel(m_labelFont, line, maxW, labelScale);
+        }
+        labelH = std::clamp(static_cast<float>(labelLines.size()) * glyphH * labelScale + 6.f,
+                            12.f, cr.height * 0.48f);
+    }
+    const bool hasLabel = !labelLines.empty();
+    const float artH = std::max(1.f, cr.height - labelH - (hasLabel ? 2.f : 0.f));
 
-    float iconSz = std::min(cr.width, cr.height);
+    float iconSz = std::min(cr.width, artH);
     float ix = cr.x + (cr.width  - iconSz) * 0.5f;
-    float iy = cr.y + (cr.height - iconSz) * 0.5f;
+    float iy = cr.y + (artH - iconSz) * 0.5f;
 
     // Square shortcuts set the chrome radius to 0; the old -4.f then went
     // negative and asked the renderer for an inverted corner.
     float iconCorner = m_iconCircular
         ? (iconSz * 0.5f)
         : std::clamp(cornerRadius() - 4.f, 0.f, iconSz * 0.5f);
+
+    const float focus = std::clamp(m_focus, 0.f, 1.f);
+    if (m_haloStyle && focus > 0.001f) {
+        // CardsNX's Halo layout brings the chosen card forward: a soft wash
+        // under the glyph plus one bright ring, and the art itself lifts a
+        // little. It is drawn inside the button so neighbours never shift.
+        const float grow = iconSz * 0.05f * focus;
+        const nxui::Rect halo{ix - grow * 0.5f - 3.f, iy - grow * 0.5f - 3.f,
+                              iconSz + grow + 6.f, iconSz + grow + 6.f};
+        const float haloCorner = std::min(iconCorner + grow * 0.5f + 3.f,
+                                          halo.height * 0.5f);
+        ren.drawRoundedRect(halo, m_haloColor.withAlpha(0.12f * focus * m_opacity), haloCorner);
+        ren.drawRoundedRectOutline(halo,
+                                   m_haloColor.withAlpha(0.62f * focus * m_opacity),
+                                   haloCorner, 2.f);
+        ix -= grow * 0.5f;
+        iy -= grow * 0.5f;
+        iconSz += grow;
+        iconCorner = std::min(iconCorner + grow * 0.5f, iconSz * 0.5f);
+    }
     ren.drawTextureRounded(tex, {ix, iy, iconSz, iconSz},
                            iconCorner,
                            m_iconTint.withAlpha(m_iconTint.a * m_opacity));
+
+    if (hasLabel) {
+        const float bandY = cr.y + cr.height - labelH;
+        const nxui::Rect band{cr.x + 1.f, bandY, cr.width - 2.f, labelH - 1.f};
+        ren.drawRoundedRect(band,
+                            m_labelPlateColor.withAlpha(m_labelPlateColor.a * m_opacity),
+                            std::max(4.f, std::min(iconCorner * 0.6f, band.height * 0.5f)));
+
+        const float lineH = glyphH * labelScale;
+        float ty = band.y + (band.height - lineH * static_cast<float>(labelLines.size())) * 0.5f;
+        for (const auto& line : labelLines) {
+            const float tx = band.x + (band.width - m_labelFont->measure(line).x * labelScale) * 0.5f;
+            ren.drawText(line, {tx, ty}, m_labelFont,
+                         m_labelColor.withAlpha(m_labelColor.a * m_opacity), labelScale);
+            ty += lineH;
+        }
+    }
 
     // The glass pill is gone, so its rim light sits on the glyph instead of
     // circling an empty plate around it. When the strip plate owns the chrome

@@ -2448,16 +2448,49 @@ void WiiUMenuApp::wireGlobalActions() {
         if (m_editMode) return;
         if (m_launcher.suspendedTitleId() == 0) return;
         auto* cur = focusManager().current();
-        if (!cur || cur->tag() != "glossy_icon") return;
-        auto* icon = static_cast<GlossyIcon*>(cur);
-        if (!m_launcher.isAppSuspended(icon->titleId())) return;
+        if (!cur) return;
+        std::uint64_t closeTitleId = 0;
+        std::string closeTitle;
+        const std::string& tag = cur->tag();
+        if (tag == "glossy_icon") {
+            auto* icon = static_cast<GlossyIcon*>(cur);
+            closeTitleId = icon->titleId();
+            closeTitle = icon->title();
+        } else if (tag.rfind("pinnedShortcut", 0) == 0) {
+            // A pinned shortcut can launch a game that has no tile on HOME (it
+            // lives in a folder or is hidden). Close it from the shortcut the
+            // same way X closes a suspended game tile. The sidebar already
+            // tracks which title owns the socket.
+            const auto& pins = m_sidebar.pinButtons();
+            for (int slot = 0; slot < static_cast<int>(pins.size()); ++slot) {
+                if (pins[static_cast<std::size_t>(slot)].get() != cur)
+                    continue;
+                closeTitleId = m_sidebar.gameShortcutTitleId(slot);
+                if (pins[static_cast<std::size_t>(slot)])
+                    closeTitle = pins[static_cast<std::size_t>(slot)]->label();
+                break;
+            }
+            if (closeTitle.empty()) {
+                for (const auto& entry : m_allApps) {
+                    if (entry.titleId == closeTitleId) {
+                        closeTitle = entry.title;
+                        break;
+                    }
+                }
+                const std::string renamed = customTitleFor(closeTitleId);
+                if (!renamed.empty())
+                    closeTitle = renamed;
+            }
+        }
+        if (closeTitleId == 0 || !m_launcher.isAppSuspended(closeTitleId))
+            return;
 
         m_audio.playSfx(Sfx::ModalShow);
         m_dialogReturnFocus = cur;
         auto& i18n = nxui::I18n::instance();
         m_dialog->show(
             i18n.tr("game.close_title", "Close game"),
-            i18n.tr("game.close_prefix", "Close") + std::string(" ") + icon->title()
+            i18n.tr("game.close_prefix", "Close") + std::string(" ") + closeTitle
                 + i18n.tr("game.close_suffix", "?\nUnsaved progress will be lost."),
             {
                 {i18n.tr("button.cancel", "Cancel"), [this]() {}, true},
@@ -3050,6 +3083,16 @@ void WiiUMenuApp::handleTouch(float dt) {
     constexpr float kLineDragSlop = 18.f;
 
     auto& input = app().input();
+
+    // The YouTube Music screen handles its own touch: the playlist button and
+    // the playlist picker. Other modal panels keep touch while they are open.
+    if (m_youtubeMusic && m_youtubeMusic->isActive() &&
+        !(m_dialog && m_dialog->isActive()) &&
+        !(m_textEntry && m_textEntry->isActive()) &&
+        !(m_progressDialog && m_progressDialog->isActive())) {
+        m_youtubeMusic->handleTouch(input);
+        return;
+    }
 
     auto hitProfileLock = [this](float x, float y) {
         return m_profileLock && m_profileLock->isVisible() && m_profileLock->hitTest(x, y);

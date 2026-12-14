@@ -75,6 +75,7 @@ std::string sortName(int mode) {
 
 AllAppsScreen::AllAppsScreen() {
     setRect({0.f, 0.f, kScreenW, kScreenH});
+    m_footerHints.reserve(6);
     setVisible(false);
     // Stays out of spatial navigation until it is actually on screen.
     setFocusable(false);
@@ -93,6 +94,8 @@ void AllAppsScreen::setApps(std::vector<AppItem> apps) {
         return;
     }
     m_sourceApps = std::move(apps);
+    m_headerCacheValid = false;
+    m_metadataCacheValid = false;
     for (auto& app : m_sourceApps) {
         app.sortKey = app.title;
         for (char& c : app.sortKey)
@@ -116,6 +119,15 @@ void AllAppsScreen::applyIconTheme(GlossyIcon& icon) {
     icon.setThemeMode(m_theme->mode);
 }
 
+void AllAppsScreen::setIconShadow(float offsetY, float alpha) {
+    m_iconShadowOffset = std::clamp(offsetY, 0.f, 20.f);
+    m_iconShadowAlpha = std::clamp(alpha, 0.f, 1.f);
+    for (auto& icon : m_icons) {
+        if (icon)
+            icon->setShadow(m_iconShadowOffset, m_iconShadowAlpha);
+    }
+}
+
 void AllAppsScreen::setGridShape(int columns, int rows) {
     m_configCols = std::clamp(columns, 3, 8);
     m_configRows = std::clamp(rows, 2, 5);
@@ -129,6 +141,8 @@ void AllAppsScreen::setCanvasSize(float width, float height) {
         return;
     m_canvasW = w;
     m_canvasH = h;
+    m_headerCacheValid = false;
+    m_metadataCacheValid = false;
     setRect({0.f, 0.f, w, h});
     applyGridShape();
 }
@@ -146,6 +160,8 @@ void AllAppsScreen::applyGridShape() {
         return;
     m_cols = cols;
     m_rows = rows;
+    m_headerCacheValid = false;
+    m_metadataCacheValid = false;
     m_pageTextKey = -1;
     if (m_active) {
         const int per = perPage();
@@ -275,7 +291,7 @@ void AllAppsScreen::rebuildIcons() {
         icon->setArtworkFullBleed(true);
         icon->setTitleOverlay(true);
         icon->setInnerHairline(true);
-        icon->setShadow(8.f, 0.16f);
+        icon->setShadow(m_iconShadowOffset, m_iconShadowAlpha);
         // Full-bleed artwork covers the glass body, so the liquid-glass shader
         // would only capture and shade an invisible surface.
         applyIconTheme(*icon);
@@ -406,6 +422,11 @@ void AllAppsScreen::show() {
     m_active = true;
     m_animatingOut = false;
     m_menuOpen = false;
+    // Re-translate the chrome on every open so a language change made in
+    // Settings cannot leave the previous language on the header or footer.
+    m_headerCacheValid = false;
+    m_footerHintsValid = false;
+    m_metadataCacheValid = false;
     if (m_dirty || m_icons.size() != m_apps.size())
         rebuildIcons();
     m_page = std::clamp(m_index / perPage(), 0, pageCount() - 1);
@@ -698,6 +719,8 @@ void AllAppsScreen::applyOrder(bool preserveFocus) {
         m_page = std::clamp(m_index / perPage(), 0, pageCount() - 1);
     }
     m_dirty = true;
+    m_headerCacheValid = false;
+    m_metadataCacheValid = false;
     if (m_active)
         rebuildIcons();
 }
@@ -870,6 +893,7 @@ void AllAppsScreen::drawBackgroundChrome(nxui::Renderer& ren, float alpha) {
         (m_theme ? m_theme->panelBorder : nxui::Color(1.f, 1.f, 1.f, 0.2f))
             .withAlpha(0.06f * alpha),
         chrome::kRadiusPanel + 8.f, 1.f);
+
     ren.drawGradientRect({0.f, 0.f, m_canvasW, 170.f},
                          nxui::Color(0.f, 0.f, 0.f, 0.26f * alpha),
                          nxui::Color(0.f, 0.f, 0.f, 0.f));
@@ -893,8 +917,90 @@ void AllAppsScreen::drawBackgroundChrome(nxui::Renderer& ren, float alpha) {
                          nxui::Color(0.f, 0.f, 0.f, 0.22f * alpha));
 }
 
+void AllAppsScreen::ensureHeaderCache() {
+    if (m_headerCacheValid)
+        return;
+    auto& i18n = nxui::I18n::instance();
+    constexpr float kTitleScale = chrome::kTypeHeader;
+    constexpr float kCountScale = chrome::kTypeSection;
+
+    m_headerTitle = i18n.tr("allapps.title", "All Apps");
+    m_headerTitleW = m_font ? m_font->measure(m_headerTitle).x * kTitleScale : 0.f;
+
+    const int pages = pageCount();
+    m_headerCount = std::to_string(m_apps.size()) + " " +
+        i18n.tr("allapps.apps", "apps");
+    if (pages > 1)
+        m_headerCount += " · " + std::to_string(pages) + " " +
+                         i18n.tr("allapps.pages", "pages");
+
+    m_headerChip = i18n.tr("allapps.sorted", "Sorted") + "  " +
+                   sortName(m_sortMode);
+    m_headerCacheValid = true;
+}
+
+void AllAppsScreen::ensureFooterHints() {
+    if (m_footerHintsValid && m_footerHintsMenuOpen == m_menuOpen)
+        return;
+    auto& i18n = nxui::I18n::instance();
+    m_footerHints.clear();
+    if (m_menuOpen) {
+        m_footerHints.push_back({i18n.tr("hint.key_a", "A"),
+                                 i18n.tr("hint.select", "Select")});
+        m_footerHints.push_back({i18n.tr("hint.key_b", "B"),
+                                 i18n.tr("hint.close", "Close")});
+    } else {
+        m_footerHints.push_back({i18n.tr("hint.key_a", "A"),
+                                 i18n.tr("hint.launch", "Launch")});
+        m_footerHints.push_back({i18n.tr("hint.key_x", "X"),
+                                 i18n.tr("hint.options", "Game options")});
+        m_footerHints.push_back({i18n.tr("hint.key_y", "Y"),
+                                 i18n.tr("hint.sort", "Sort")});
+        m_footerHints.push_back({i18n.tr("hint.key_b", "B"),
+                                 i18n.tr("hint.back", "Back")});
+        m_footerHints.push_back({i18n.tr("hint.key_lr", "L/R"),
+                                 i18n.tr("hint.page", "Page")});
+    }
+    m_footerHintsValid = true;
+    m_footerHintsMenuOpen = m_menuOpen;
+}
+
+void AllAppsScreen::ensureMetadataCache() {
+    if (m_apps.empty() || m_index < 0 || m_index >= (int)m_apps.size())
+        return;
+    const auto& app = m_apps[(std::size_t)m_index];
+    const std::uint64_t seconds = switchu::playtime::secondsFor(app.titleId);
+    if (m_metadataCacheValid && m_metadataTitleId == app.titleId
+        && m_metadataSeconds == seconds
+        && std::abs(m_metadataCanvasW - m_canvasW) < 0.5f)
+        return;
+
+    auto& i18n = nxui::I18n::instance();
+    m_metadataTitleId = app.titleId;
+    m_metadataSeconds = seconds;
+    m_metadataCanvasW = m_canvasW;
+    m_metadataPlayed = seconds >= 60ULL
+        ? i18n.tr("allapps.played", "Played") + " " + formatPlaytime(seconds)
+        : i18n.tr("allapps.not_played", "Not played");
+    m_metadataPlayedSize = m_smallFont ? m_smallFont->measure(m_metadataPlayed)
+                                       : nxui::Vec2{};
+
+    const float right = m_canvasW - kSidePad - 14.f;
+    const float playW = m_metadataPlayedSize.x * chrome::kTypeSection;
+    const float titleMax = right - playW - (kSidePad + 24.f) - 20.f;
+    m_metadataTitle = m_font
+        ? text::ellipsize(m_font, app.title, titleMax, chrome::kTypeSection)
+        : app.title;
+    m_metadataTitleSize = m_font ? m_font->measure(m_metadataTitle)
+                                 : nxui::Vec2{};
+    m_metadataCacheValid = true;
+}
+
 void AllAppsScreen::drawForegroundChrome(nxui::Renderer& ren, float alpha) {
     auto& i18n = nxui::I18n::instance();
+    (void)i18n;
+    ensureHeaderCache();
+    ensureFooterHints();
     const nxui::Color primary = m_theme
         ? m_theme->textPrimary.withAlpha(alpha) : nxui::Color::white().withAlpha(alpha);
     const nxui::Color secondary = m_theme
@@ -905,42 +1011,31 @@ void AllAppsScreen::drawForegroundChrome(nxui::Renderer& ren, float alpha) {
 
     constexpr float kTitleScale = chrome::kTypeHeader;
     const float titleX = kSidePad + 16.f;
-    float titleW = 0.f;
     if (m_font) {
-        const std::string title = i18n.tr("allapps.title", "All Apps");
-        ren.drawText(title, {titleX, 21.f}, m_font, primary, kTitleScale);
-        titleW = m_font->measure(title).x * kTitleScale;
+        ren.drawText(m_headerTitle, {titleX, 21.f}, m_font, primary, kTitleScale);
     }
     // Small vertical accent anchors the title and echoes the focus ring.
     ren.drawRoundedRect({kSidePad, 27.f, 3.5f, 30.f},
                         accent.withAlpha(0.88f * alpha), 1.75f);
     if (m_smallFont) {
-        const int pages = pageCount();
-        std::string count = std::to_string(m_apps.size()) + " " +
-            i18n.tr("allapps.apps", "apps");
-        if (pages > 1)
-            count += " · " + std::to_string(pages) + " " +
-                     i18n.tr("allapps.pages", "pages");
         constexpr float kCountScale = chrome::kTypeSection;
-        const nxui::Vec2 countSize = m_smallFont->measure(count);
+        const nxui::Vec2 countSize = m_smallFont->measure(m_headerCount);
         const float titleH = m_font ? m_font->measure("Ag").y * kTitleScale
                                     : countSize.y * kCountScale;
-        ren.drawText(count,
-                     {titleX + titleW + 16.f,
+        ren.drawText(m_headerCount,
+                     {titleX + m_headerTitleW + 16.f,
                       21.f + (titleH - countSize.y * kCountScale) * 0.5f},
                      m_smallFont, secondary, kCountScale);
 
-        const std::string chip = i18n.tr("allapps.sorted", "Sorted") + "  " +
-                                 sortName(m_sortMode);
         constexpr float kChipScale = chrome::kTypeSection;
-        const nxui::Vec2 chipSize = m_smallFont->measure(chip);
+        const nxui::Vec2 chipSize = m_smallFont->measure(m_headerChip);
         const float chipW = chipSize.x * kChipScale + 42.f;
         const nxui::Rect chipRect{m_canvasW - kSidePad - chipW, 22.f, chipW, 28.f};
         ren.drawRoundedRect(chipRect, accent.withAlpha(0.12f * alpha),
                             chrome::kRadiusRow);
         ren.drawRoundedRectOutline(chipRect, accent.withAlpha(0.28f * alpha),
                                    chrome::kRadiusRow, 1.f);
-        ren.drawText(chip,
+        ren.drawText(m_headerChip,
                      {chipRect.x + 14.f,
                       chipRect.y + (chipRect.height - chipSize.y * kChipScale) * 0.5f},
                      m_smallFont, accent.withAlpha(0.92f * alpha), kChipScale);
@@ -965,20 +1060,7 @@ void AllAppsScreen::drawForegroundChrome(nxui::Renderer& ren, float alpha) {
     const float footerY = m_canvasH - kFooterH + 12.f;
     ren.drawRect({kSidePad, footerY - 8.f, m_canvasW - 2.f * kSidePad, 1.f},
                  secondary.withAlpha(0.06f * alpha));
-    std::vector<chrome::Hint> hints;
-    if (m_menuOpen) {
-        hints = {{i18n.tr("hint.key_a", "A"), i18n.tr("hint.select", "Select")},
-                 {i18n.tr("hint.key_b", "B"), i18n.tr("hint.close", "Close")}};
-    } else {
-        hints = {
-            {i18n.tr("hint.key_a", "A"), i18n.tr("hint.launch", "Launch")},
-            {i18n.tr("hint.key_x", "X"), i18n.tr("hint.options", "Game options")},
-            {i18n.tr("hint.key_y", "Y"), i18n.tr("hint.sort", "Sort")},
-            {i18n.tr("hint.key_b", "B"), i18n.tr("hint.back", "Back")},
-            {i18n.tr("hint.key_lr", "L/R"), i18n.tr("hint.page", "Page")},
-        };
-    }
-    chrome::drawHints(ren, m_smallFont, hints, kSidePad, footerY, secondary,
+    chrome::drawHints(ren, m_smallFont, m_footerHints, kSidePad, footerY, secondary,
                       alpha, m_canvasW - kSidePad * 2.f - 120.f);
 
     const int pages = pageCount();
@@ -1017,7 +1099,6 @@ void AllAppsScreen::drawMetadata(nxui::Renderer& ren, float alpha) {
         return;
     if (m_index < 0 || m_index >= (int)m_apps.size())
         return;
-    const auto& app = m_apps[(std::size_t)m_index];
     const nxui::Color primary = m_theme
         ? m_theme->textPrimary.withAlpha(alpha) : nxui::Color::white().withAlpha(alpha);
     const nxui::Color secondary = m_theme
@@ -1038,32 +1119,30 @@ void AllAppsScreen::drawMetadata(nxui::Renderer& ren, float alpha) {
         (m_theme ? m_theme->panelBorder : nxui::Color(1.f, 1.f, 1.f, 0.2f))
             .withAlpha(0.14f * alpha),
         chrome::kRadiusRow, 1.f);
+    // A short top sheen catches the same light as the other glass cards without
+    // washing out the title below it.
+    ren.drawGradientRect(
+        {metaPanel.x + chrome::kRadiusRow, metaPanel.y + 1.f,
+         std::max(0.f, metaPanel.width - chrome::kRadiusRow * 2.f), 34.f},
+        nxui::Color(1.f, 1.f, 1.f, 0.035f * alpha),
+        nxui::Color(1.f, 1.f, 1.f, 0.f));
     ren.drawRoundedRect({kSidePad + 12.f, metaY + 7.f, 3.f, kMetaH - 14.f},
                         accent.withAlpha(0.85f * alpha), 1.5f);
 
-    const std::uint64_t seconds = switchu::playtime::secondsFor(app.titleId);
-    const std::string played = seconds >= 60ULL
-        ? nxui::I18n::instance().tr("allapps.played", "Played") + " " +
-              formatPlaytime(seconds)
-        : nxui::I18n::instance().tr("allapps.not_played", "Not played");
+    ensureMetadataCache();
     constexpr float kPlayScale = chrome::kTypeSection;
-    const nxui::Vec2 playSize = m_smallFont->measure(played);
-    const float playW = playSize.x * kPlayScale;
+    const float playW = m_metadataPlayedSize.x * kPlayScale;
     const float right = m_canvasW - kSidePad - 14.f;
-    ren.drawText(played,
+    ren.drawText(m_metadataPlayed,
                  {right - playW,
-                  metaY + (kMetaH - playSize.y * kPlayScale) * 0.5f},
+                  metaY + (kMetaH - m_metadataPlayedSize.y * kPlayScale) * 0.5f},
                  m_smallFont, secondary, kPlayScale);
 
     constexpr float kTitleScale = chrome::kTypeSection;
-    const float titleMax = right - playW - (kSidePad + 24.f) - 20.f;
-    const std::string title = text::ellipsize(m_font, app.title, titleMax,
-                                               kTitleScale);
-    if (!title.empty()) {
-        const nxui::Vec2 titleSize = m_font->measure(title);
-        ren.drawText(title,
+    if (!m_metadataTitle.empty()) {
+        ren.drawText(m_metadataTitle,
                      {kSidePad + 24.f,
-                      metaY + (kMetaH - titleSize.y * kTitleScale) * 0.5f},
+                      metaY + (kMetaH - m_metadataTitleSize.y * kTitleScale) * 0.5f},
                      m_font, primary, kTitleScale);
     }
 }

@@ -178,6 +178,13 @@
     "skip": "スキップ"
   },
   "settings": {
+    "title": "設定",
+    "groups": {
+      "console": "本体",
+      "connections": "接続",
+      "appearance": "外観",
+      "personal": "個人"
+    },
     "tabs": {
       "system": "システム",
       "accessibility": "アクセシビリティ",

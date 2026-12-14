@@ -4,6 +4,7 @@
 #include <nxui/core/Font.hpp>
 #include <nxui/core/Types.hpp>
 #include <string>
+#include <unordered_map>
 
 namespace nxui { class Texture; }
 
@@ -16,17 +17,35 @@ class HomeInfoCard : public nxui::GlassWidget {
 public:
     HomeInfoCard();
 
-    void setFont(nxui::Font* font) { m_font = font; m_textCacheValid = false; }
-    void setSmallFont(nxui::Font* font) { m_smallFont = font; m_textCacheValid = false; }
+    void setFont(nxui::Font* font) {
+        m_font = font;
+        m_measureTitle.clear();
+        m_measureTitleWidth = -1.f;
+        m_titleFits.clear();
+    }
+    void setSmallFont(nxui::Font* font) {
+        m_smallFont = font;
+        m_measureVersion.clear();
+        m_measurePlaytime.clear();
+        m_measurePlayLabel.clear();
+    }
     void setTextColor(const nxui::Color& c) { m_textColor = c; }
     void setSecondaryTextColor(const nxui::Color& c) { m_secondaryColor = c; }
     void setAccentColor(const nxui::Color& c) { m_accentColor = c; }
+    // The thumbnail is a game icon, so its seat follows the tile-shadow sliders.
+    void setIconShadow(float offsetY, float alpha) {
+        m_iconShadowOffset = offsetY;
+        m_iconShadowAlpha = alpha;
+    }
 
     void setInfo(nxui::Texture* cover, const std::string& title,
                  const std::string& playtime, const std::string& state,
                  const std::string& version, const std::string& playLabel);
     // Follows the row's artwork during a scroll without rebuilding any text.
-    void setCover(nxui::Texture* cover) { m_cover = cover; }
+    void setCover(nxui::Texture* cover) {
+        if (m_cover != cover)
+            m_cover = cover;
+    }
     // Touch targets for the Play pill and the "..." options circle. The app
     // claims these taps before the grid sees them, so a tap acts instead of
     // starting a carousel drag.
@@ -37,6 +56,7 @@ public:
     bool moreSelected() const { return m_moreSelected; }
 
 protected:
+    void onRender(nxui::Renderer& ren) override;
     void onContentRender(nxui::Renderer& ren) override;
     void onFocusGained() override { m_focused = true; }
     void onFocusLost() override { m_focused = false; m_moreSelected = false; }
@@ -46,6 +66,8 @@ private:
     // width. Rebuilding them every frame allocated and re-measured text even
     // when nothing changed, which showed up as a hitch while the row moved.
     void ensureTextCache();
+    // Cheap two-layer card shadow that follows the shared panel-shadow setting.
+    void drawCardShadow(nxui::Renderer& ren);
 
     nxui::Font*   m_font = nullptr;
     nxui::Font*   m_smallFont = nullptr;
@@ -58,14 +80,27 @@ private:
     nxui::Color   m_textColor {1.f, 1.f, 1.f, 1.f};
     nxui::Color   m_secondaryColor {0.80f, 0.82f, 0.88f, 1.f};
     nxui::Color   m_accentColor {0.32f, 0.56f, 0.96f, 1.f};
-    bool          m_textCacheValid = false;
-    float         m_textCacheWidth = -1.f;
-    std::string   m_textCacheTitle;
-    std::string   m_textCacheVersion;
+    float         m_iconShadowOffset = 6.f;
+    float         m_iconShadowAlpha = 0.20f;
+    // Each key below is the last value measured for that part of the card.
+    // A game change then re-measures only the title, not the version, play
+    // time and Play label that did not change.
+    std::string   m_measureTitle;
+    std::string   m_measureVersion;
+    std::string   m_measurePlaytime;
+    std::string   m_measurePlayLabel;
+    float         m_measureTitleWidth = -1.f;
+    struct TitleFit {
+        std::string text;
+        float height = 0.f;
+    };
+    // A title that was fitted once is instant when scrolled back to.
+    std::unordered_map<std::string, TitleFit> m_titleFits;
     std::string   m_titleShown;
     std::string   m_versionShown;
     float         m_versionShownW = 0.f;
     float         m_versionShownH = 0.f;
+    float         m_titleShownH = 0.f;
     float         m_chipW = 0.f;
     float         m_playtimeW = 0.f;
     nxui::Vec2    m_playLabelSize {};

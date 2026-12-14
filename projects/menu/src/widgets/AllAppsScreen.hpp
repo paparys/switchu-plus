@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "launcher/IconStreamer.hpp"
+#include "ui/KeycapHints.hpp"
 
 namespace nxui {
 class Font;
@@ -65,6 +66,8 @@ public:
     }
     // Mirrors Settings > Carousel settings.
     void setMovement(int motionStyle, int scrollSpeedPct, int shrinkPct, int fadePct);
+    // Mirrors the Screen treatment tile-shadow sliders. 0 depth removes it.
+    void setIconShadow(float offsetY, float alpha);
 
     // Y menu ordering/filter. Recent order is most-recent-first title ids.
     void setSortMode(int mode);
@@ -120,6 +123,9 @@ private:
     void drawBackgroundChrome(nxui::Renderer& ren, float alpha);
     void drawForegroundChrome(nxui::Renderer& ren, float alpha);
     void drawMetadata(nxui::Renderer& ren, float alpha);
+    void ensureHeaderCache();
+    void ensureFooterHints();
+    void ensureMetadataCache();
     void drawEmptyState(nxui::Renderer& ren, float alpha);
     void drawFocusRing(nxui::Renderer& ren, float alpha, float dx);
     void drawSortMenu(nxui::Renderer& ren, float alpha);
@@ -177,6 +183,8 @@ private:
     int m_menuIndex = 0;
     std::uint64_t m_lastFocusTitleId = 0;
     float m_iconCornerRadius = -1.f;
+    float m_iconShadowOffset = 8.f;
+    float m_iconShadowAlpha = 0.16f;
 
     bool m_active = false;
     bool m_animatingOut = false;
@@ -190,6 +198,26 @@ private:
 
     std::string m_pageText;
     int m_pageTextKey = -1;
+
+    // Header, footer and metadata strings change only when the app list, page,
+    // sort mode, language or focused title changes. Build them once and reuse
+    // them; the old path formatted and measured the same text every frame.
+    std::string m_headerTitle;
+    std::string m_headerCount;
+    std::string m_headerChip;
+    float m_headerTitleW = 0.f;
+    bool m_headerCacheValid = false;
+    std::vector<switchu::ui::chrome::Hint> m_footerHints;
+    bool m_footerHintsValid = false;
+    bool m_footerHintsMenuOpen = false;
+    std::string m_metadataTitle;
+    std::string m_metadataPlayed;
+    nxui::Vec2 m_metadataPlayedSize{};
+    nxui::Vec2 m_metadataTitleSize{};
+    std::uint64_t m_metadataTitleId = 0;
+    std::uint64_t m_metadataSeconds = 0;
+    float m_metadataCanvasW = -1.f;
+    bool m_metadataCacheValid = false;
 
     IconCb m_launchCb;
     IconCb m_optionsCb;

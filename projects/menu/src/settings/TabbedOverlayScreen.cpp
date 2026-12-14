@@ -29,6 +29,20 @@ static constexpr float kTabCardGap = 10.f;
 static constexpr float kContentCardInsetX = 8.f;
 static constexpr float kContentCardInsetY = 8.f;
 
+// Console settings keep the theme accent but sit on a calmer, nearly neutral
+// surface. A fully tinted panel made every category look like the wallpaper;
+// PlayStation-style settings read as their own quiet workspace.
+nxui::Color settingsSurface(const nxui::Theme* theme, float alpha) {
+    if (!theme)
+        return nxui::Color(0.055f, 0.062f, 0.075f, alpha);
+    const bool dark = theme->mode == nxui::ThemeMode::Dark;
+    const nxui::Color target = dark
+        ? nxui::Color(0.050f, 0.058f, 0.072f, 1.f)
+        : nxui::Color(0.930f, 0.938f, 0.955f, 1.f);
+    return nxui::Color::lerp(theme->panelBase, target, dark ? 0.52f : 0.34f)
+        .withAlpha(alpha);
+}
+
 constexpr size_t kWrapHeightCacheLimit = 256;
 std::unordered_map<std::string, float> g_wrapHeightCache;
 
@@ -326,6 +340,18 @@ static void drawTabGlyph(nxui::Renderer& ren,
                      {c.x + 8.0f * s, c.y - 7.6f * s}, color, t);
         break;
     }
+    case Glyph::Music: {
+        // Record disc with a single note, for the YouTube Music page.
+        ren.drawCircle(c, 8.6f * s, color.withAlpha(color.a * 0.22f));
+        ren.drawRoundedRectOutline({c.x - 8.6f * s, c.y - 8.6f * s, 17.2f * s, 17.2f * s},
+                                   color, 8.6f * s, t);
+        ren.drawCircle({c.x - 2.4f * s, c.y + 3.2f * s}, 2.0f * s, color);
+        ren.drawCircle({c.x + 3.6f * s, c.y + 1.8f * s}, 1.7f * s, color);
+        ren.drawLine({c.x - 1.0f * s, c.y + 2.8f * s}, {c.x - 1.0f * s, c.y - 4.6f * s}, color, t);
+        ren.drawLine({c.x + 4.6f * s, c.y + 1.4f * s}, {c.x + 4.6f * s, c.y - 5.8f * s}, color, t);
+        ren.drawLine({c.x - 1.0f * s, c.y - 4.6f * s}, {c.x + 4.6f * s, c.y - 5.8f * s}, color, t);
+        break;
+    }
     case Glyph::None:
     default:
         break;
@@ -359,11 +385,13 @@ public:
               bool selected,
               bool focused,
               float uiTime,
-              float accentWidth) {
+              float accentWidth,
+              bool consoleStyle) {
         (void)uiTime;
         m_selected = selected;
         m_focused = focused;
         m_accentWidth = accentWidth;
+        m_consoleStyle = consoleStyle;
         m_accentColor = theme ? theme->cursorNormal : nxui::Color::white();
         m_iconColor = theme
             ? (selected ? theme->textPrimary : theme->textSecondary)
@@ -384,20 +412,23 @@ public:
                 m_label->setText("");
         }
 
-        // Every tab uses the same two sizes (selected / normal) and long labels
+        // Every tab uses the same size (selected / normal) and long labels
         // ellipsize, instead of shrinking some rows to an unreadable 0.55.
-        const float textScale = chrome::kTypeTitle;
+        // Settings use a slightly smaller rail label than the Theme Shop.
+        const float textScale = consoleStyle ? 0.82f : 0.90f;
         if (std::abs(m_cachedTextScale - textScale) > 0.001f) {
             m_cachedTextScale = textScale;
             m_label->setScale(textScale);
             m_cachedWidth = -1.f;
         }
+        const bool hasGlyph = m_glyph != TabbedOverlayScreen::TabGlyph::None;
+        const float labelX = (consoleStyle && hasGlyph && !m_iconOnly) ? 48.f : 22.f;
         if (!m_cachedText.empty()
             && (m_cachedDisplay.empty() || std::abs(m_cachedWidth - rect().width) > 0.25f)) {
             m_cachedWidth = rect().width;
             std::string shown = m_cachedText;
-            if (font && rect().width > 52.f) {
-                const float maxW = (rect().width - 52.f) / textScale;
+            if (font && rect().width > labelX + 18.f) {
+                const float maxW = (rect().width - labelX - 16.f) / textScale;
                 if (font->measure(shown).x > maxW) {
                     while (!shown.empty()
                            && font->measure(shown + "\xE2\x80\xA6").x > maxW)
@@ -413,8 +444,8 @@ public:
         // the page under it.
         m_label->setVisible(!m_iconOnly || m_labelFallback);
         m_label->setOpacity(opacity());
-        m_label->setRect({rect().x + 22.f, rect().y,
-                          std::max(0.f, rect().width - 44.f), rect().height});
+        m_label->setRect({rect().x + labelX, rect().y,
+                          std::max(0.f, rect().width - labelX - 22.f), rect().height});
 
         setBorderWidth(0.f);
         setScale(1.f);
@@ -428,10 +459,12 @@ public:
             m_cachedSelectedStyle = selected;
             m_cachedFocusedStyle = focused;
             nxui::Color textColor = selected ? theme->textPrimary : theme->textSecondary;
-            // The rail is a flat list, not a stack of cards. Only the selected
-            // row gets a plate; the focus ring is the sole focus cue.
+            // Console rail: a quiet neutral plate on the selected row, a thin
+            // accent edge, and one solid focus outline. No stacked cards.
             nxui::Color baseColor = selected
-                ? theme->panelBase.withAlpha(focused ? 0.74f : 0.66f)
+                ? (consoleStyle
+                       ? theme->textPrimary.withAlpha(focused ? 0.16f : 0.10f)
+                       : theme->panelBase.withAlpha(focused ? 0.74f : 0.66f))
                 : nxui::Color(0.f, 0.f, 0.f, 0.f);
             nxui::Color borderColor = nxui::Color(0.f, 0.f, 0.f, 0.f);
             nxui::Color hiColor = selected
@@ -451,10 +484,14 @@ protected:
         nxui::GlassBox::onRender(ren);
 
         nxui::Rect r = rect();
-        if (m_iconOnly && m_glyph != TabbedOverlayScreen::TabGlyph::None && opacity() > 0.01f) {
-            const float iconScale = std::clamp(std::min(r.width, r.height) / 42.f, 0.72f, 1.05f);
+        if ((m_consoleStyle || m_iconOnly)
+            && m_glyph != TabbedOverlayScreen::TabGlyph::None && opacity() > 0.01f) {
+            const float iconScale = m_iconOnly
+                ? std::clamp(std::min(r.width, r.height) / 42.f, 0.72f, 1.05f)
+                : std::clamp(r.height / 52.f, 0.78f, 0.96f);
             drawTabGlyph(ren, m_glyph,
-                         {r.x + r.width * 0.5f, r.y + r.height * 0.48f},
+                         {m_iconOnly ? r.x + r.width * 0.5f : r.x + 27.f,
+                          r.y + r.height * 0.48f},
                          m_iconColor.withAlpha(m_iconColor.a * opacity()),
                          iconScale);
         }
@@ -476,6 +513,7 @@ private:
     bool m_focused = false;
     bool m_topRail = false;
     bool m_iconOnly = false;
+    bool m_consoleStyle = false;
     bool m_labelFallback = false;
     TabbedOverlayScreen::TabGlyph m_glyph = TabbedOverlayScreen::TabGlyph::None;
     float m_accentWidth = 3.f;
@@ -531,7 +569,7 @@ public:
                 setBorderWidth(0.f);
                 setScale(1.f);
                 setBaseColor(m_selected && theme
-                    ? theme->cursorNormal.withAlpha(chrome::kSelectionWash * alpha)
+                    ? theme->textPrimary.withAlpha(0.085f * alpha)
                     : nxui::Color(0.f, 0.f, 0.f, 0.f));
                 setBorderColor(nxui::Color(0.f, 0.f, 0.f, 0.f));
                 setHighlightColor(nxui::Color(0.f, 0.f, 0.f, 0.f));
@@ -578,7 +616,7 @@ protected:
             return;
 
         nxui::Rect r = rect();
-        ren.drawRoundedRect({r.x + 4.f, r.y + 9.f, 3.f, std::max(0.f, r.height - 18.f)},
+        ren.drawRoundedRect({r.x + 5.f, r.y + 10.f, 3.f, std::max(0.f, r.height - 20.f)},
                             m_theme->cursorNormal.withAlpha(chrome::kSelectionBar * opacity()),
                             1.5f);
     }
@@ -615,6 +653,9 @@ TabbedOverlayScreen::TabbedOverlayScreen(ScreenMode mode, bool fullscreen)
     setBlurPasses(kSettingsBlurIter);
     setPanelOpacity(0.96f);
 
+    // Defaults keep the shop/HOME highlight. Settings screens switch this to a
+    // fixed console outline in onRender, once the virtual style hook is valid.
+    m_focusCursor.setUseSharedGradient(true);
     m_focusCursor.setBorderWidth(chrome::kFocusRingWidth);
     m_focusCursor.setCornerRadius(chrome::kRadiusRow + chrome::kFocusExpansion);
     m_tabReveal.setImmediate(1.f);
@@ -685,9 +726,10 @@ void TabbedOverlayScreen::setTheme(const nxui::Theme* t) {
     if (!m_theme)
         return;
 
-    setBaseColor(m_theme->panelBase.withAlpha(m_theme->mode == nxui::ThemeMode::Dark ? 0.95f : 0.96f));
-    setBorderColor(m_theme->panelBorder.withAlpha(0.42f));
-    setHighlightColor(m_theme->panelHighlight.withAlpha(0.10f));
+    setBaseColor(settingsSurface(m_theme,
+        m_theme->mode == nxui::ThemeMode::Dark ? 0.95f : 0.96f));
+    setBorderColor(m_theme->panelBorder.withAlpha(0.30f));
+    setHighlightColor(m_theme->panelHighlight.withAlpha(0.07f));
     if (!m_active) invalidateBackdropCache();
 
     // Row widgets cache the colours they took from the theme (label/description
@@ -892,36 +934,36 @@ float TabbedOverlayScreen::tabRailContentHeight() const {
 float TabbedOverlayScreen::tabGroupExtra(int tabIndex) const {
     if (tabIndex < 0 || tabIndex >= (int)m_tabs.size())
         return 0.f;
-    return m_tabs[(size_t)tabIndex].group.empty() ? 0.f : kTabGroupHeight;
+    const std::string& group = m_tabs[(size_t)tabIndex].group;
+    if (group.empty())
+        return 0.f;
+    // Every tab carries its group so the page header can show a breadcrumb.
+    // Only the first tab of a run gets the rail heading.
+    if (tabIndex == 0)
+        return kTabGroupHeight;
+    return m_tabs[(size_t)tabIndex - 1].group == group ? 0.f : kTabGroupHeight;
 }
 
 void TabbedOverlayScreen::drawTabGroupHeader(nxui::Renderer& ren, const nxui::Rect& tr,
-                                             int iconKind, const std::string& label,
+                                             const std::string& label,
                                              float y, float opacity) {
-    if (!m_theme || !m_smallFont)
+    if (!m_theme || !m_smallFont || label.empty())
         return;
-    const float x = tr.x + kTabRailInset + 2.f;
-    const float cy = y + 8.f;
-    const nxui::Color ink = m_theme->textSecondary.withAlpha(0.62f * opacity);
-    const nxui::Color glyph = m_theme->cursorNormal.withAlpha(0.62f * opacity);
-    switch (iconKind) {
-        case 1: // home
-            ren.drawRoundedRect({x, cy - 1.f, 12.f, 8.f}, glyph, 1.5f);
-            ren.drawLine({x, cy - 1.f}, {x + 6.f, cy - 7.f}, glyph, chrome::kIconStroke);
-            ren.drawLine({x + 6.f, cy - 7.f}, {x + 12.f, cy - 1.f}, glyph, chrome::kIconStroke);
-            break;
-        case 2: // person
-            ren.drawCircle({x + 6.f, cy - 5.f}, 2.8f, glyph, 14);
-            ren.drawRoundedRect({x + 2.f, cy, 8.f, 6.f}, glyph, 2.4f);
-            break;
-        default: // 2x2 grid
-            ren.drawRoundedRect({x, cy - 7.f, 4.f, 4.f}, glyph, 1.f);
-            ren.drawRoundedRect({x + 7.f, cy - 7.f, 4.f, 4.f}, glyph, 1.f);
-            ren.drawRoundedRect({x, cy - 1.f, 4.f, 4.f}, glyph, 1.f);
-            ren.drawRoundedRect({x + 7.f, cy - 1.f, 4.f, 4.f}, glyph, 1.f);
-            break;
+    // Small category marker + rule. Console settings keep the rail quiet: a
+    // group is a divider, not a second row of icons.
+    const float x = tr.x + kTabRailInset + 4.f;
+    const float cy = y + 9.f;
+    const nxui::Color ink = m_theme->textSecondary.withAlpha(0.56f * opacity);
+    const nxui::Color accent = m_theme->cursorNormal.withAlpha(0.82f * opacity);
+    ren.drawRoundedRect({x, cy - 5.f, 3.f, 10.f}, accent, 1.5f);
+    constexpr float kGroupScale = 0.54f;
+    ren.drawText(label, {x + 11.f, y - 1.f}, m_smallFont, ink, kGroupScale);
+    const float labelW = m_smallFont->measure(label).x * kGroupScale;
+    const float lineX = x + 11.f + labelW + 12.f;
+    if (lineX < tr.right() - 14.f) {
+        ren.drawRect({lineX, cy, tr.right() - 14.f - lineX, 1.f},
+                     m_theme->panelBorder.withAlpha(0.14f * opacity));
     }
-    ren.drawText(label, {x + 20.f, y}, m_smallFont, ink, chrome::kTypeSection);
 }
 
 const TabbedOverlayScreen::SettingItem* TabbedOverlayScreen::focusedSettingItem() const {
@@ -1016,34 +1058,56 @@ void TabbedOverlayScreen::onRender(nxui::Renderer& ren) {
     if (!m_active && !m_animating)
         return;
 
+    float opacity = visibilityProgress();
+    const float peek = backgroundPeekAmount();
     // Capture HOME once, at the point in the tree where it has finished drawing
     // and this overlay has not painted its panel yet. Offscreen target 2 stays
     // reserved for this snapshot; target 0/1 are the live glass pipeline.
     if (m_fullscreenPanel && !m_backdropCacheValid && m_showing &&
         ren.gpu().offscreenReady()) {
         ren.captureToOffscreen(false);
+        // Frost the captured HOME once. A sharp grid behind the working-glass
+        // sheet competed with row labels; the blur keeps the wallpaper colour
+        // and depth but lets the page read as the front layer. 2.5 px at two
+        // passes stays inside the renderer's cheap clamp, so opening Settings
+        // does not pay for a large full-screen blur.
+        ren.applyBlur(2.5f, 2);
         ren.copyOffscreen(0, 2);
         m_backdropCacheValid = true;
     }
-    if (m_backdropCacheValid)
-        ren.drawOffscreen(2, {0.f, 0.f, m_canvasW, m_canvasH});
+    if (m_backdropCacheValid) {
+        // Fade the frosted copy in with the panel. While a row peeks at the
+        // background, fade it back out so the live HOME and its hero-blur
+        // preview are visible instead of a frozen frame.
+        const float snapshotAlpha =
+            (m_showing ? opacity : 1.f) * (1.f - peek);
+        if (snapshotAlpha > 0.001f) {
+            ren.drawOffscreen(2, {0.f, 0.f, m_canvasW, m_canvasH},
+                              nxui::Color::white().withAlpha(snapshotAlpha));
+        }
+    }
 
-    float opacity = visibilityProgress();
     nxui::Rect p = panelRect(scale());
+    const bool consoleStyle = usesConsoleSettingsStyle();
 
-    if (m_theme)
-        m_focusCursor.setColor(m_theme->cursorNormal);
+    if (m_theme) {
+        m_focusCursor.setColor(consoleStyle ? m_theme->textPrimary
+                                            : m_theme->cursorNormal);
+    }
+    m_focusCursor.setUseSharedGradient(!consoleStyle);
+    m_focusCursor.setBorderWidth(consoleStyle ? 1.5f : chrome::kFocusRingWidth);
     m_focusCursor.setOpacity(opacity);
 
     if (m_tabBar) m_tabBar->setRect(tabsRect(p));
     if (m_tabContent) m_tabContent->setRect(contentRect(p));
 
-    const float peek = backgroundPeekAmount();
     const float chrome = 1.f - peek;
     drawBackground(ren, p, opacity * 0.72f * chrome);
 
     if (opacity > 0.01f && chrome > 0.01f) {
-        const nxui::Color panel = m_theme ? m_theme->panelBase : m_base;
+        const nxui::Color panel = m_theme
+            ? (consoleStyle ? settingsSurface(m_theme, 1.f) : m_theme->panelBase)
+            : m_base;
         const nxui::Color border = m_theme
             ? m_theme->panelBorder
             : nxui::Color::white().withAlpha(0.18f);
@@ -1057,10 +1121,43 @@ void TabbedOverlayScreen::onRender(nxui::Renderer& ren) {
         // glass tier so the wallpaper and shortcut chrome stay faintly visible
         // behind them. Floating dialogs use the lighter modal tier.
         const float panelAlpha = m_fullscreenPanel
-            ? chrome::kWorkingAlpha * opacity
+            ? (consoleStyle ? 0.94f : chrome::kWorkingAlpha) * opacity
             : chrome::kModalAlpha * opacity;
         ren.drawRoundedRect(p, panel.withAlpha(panelAlpha), panelRadius);
-        if (!m_fullscreenPanel) {
+        if (m_fullscreenPanel && consoleStyle) {
+            // A faint rail well separates the category list from the page. It
+            // is a shade, not a card, so the two panes still read as one sheet.
+            const nxui::Rect tr = tabsRect(p);
+            const nxui::Rect railWell{tr.x - 10.f, tr.y - 12.f,
+                                      tr.width + 20.f,
+                                      std::max(0.f, tr.height + 24.f)};
+            ren.drawRoundedRect(railWell,
+                                nxui::Color(0.f, 0.f, 0.f,
+                                    (m_theme && m_theme->mode == nxui::ThemeMode::Light
+                                         ? 0.035f : 0.11f) * opacity),
+                                chrome::kRadiusCard);
+            ren.drawRoundedRectOutline(railWell,
+                highlight.withAlpha(0.045f * opacity),
+                chrome::kRadiusCard, 1.f);
+        }
+        if (m_fullscreenPanel) {
+            // A fullscreen page is one flat sheet of working glass. A low sheen
+            // at the top and a floor shade give it the same quiet depth as the
+            // floating dialogs without raising the panel's base opacity.
+            const bool light = m_theme && m_theme->mode == nxui::ThemeMode::Light;
+            ren.drawGradientRect(
+                {p.x, p.y, p.width, 260.f},
+                highlight.withAlpha((light ? 0.05f : 0.07f) * opacity),
+                nxui::Color(0.f, 0.f, 0.f, 0.f));
+            if (!light) {
+                ren.drawGradientRect(
+                    {p.x, p.bottom() - 180.f, p.width, 180.f},
+                    nxui::Color(0.f, 0.f, 0.f, 0.f),
+                    nxui::Color::black().withAlpha(0.08f * opacity));
+            }
+            ren.drawRect({p.x, p.y, p.width, 1.f},
+                         highlight.withAlpha(0.20f * opacity));
+        } else {
             ren.drawRoundedRectOutline(p.shrunk(1.f),
                                        highlight.withAlpha(0.28f * opacity),
                                        std::max(0.f, panelRadius - 1.f), 1.f);
@@ -1193,7 +1290,8 @@ void TabbedOverlayScreen::drawTopTabRail(nxui::Renderer& ren, const nxui::Rect& 
         tab->sync(topRailSlotTitle(i), m_font, m_theme,
                   i == focusSlot && m_focusArea != FocusArea::Content,
                   m_focusArea == FocusArea::Tabs && i == focusSlot,
-                  m_uiTime, m_tabAccentW.value());
+                  m_uiTime, m_tabAccentW.value(),
+                  usesConsoleSettingsStyle());
     }
 
     ren.pushClipRect(tr);
@@ -1303,7 +1401,9 @@ void TabbedOverlayScreen::drawTabs(nxui::Renderer& ren, const nxui::Rect& panel,
     int activeGroupStart = 0;
     if (!m_tabs.empty()) {
         activeGroupStart = std::clamp(m_tabIndex, 0, (int)m_tabs.size() - 1);
-        while (activeGroupStart > 0 && m_tabs[(size_t)activeGroupStart - 1].group.empty())
+        while (activeGroupStart > 0
+               && m_tabs[(size_t)activeGroupStart - 1].group
+                    == m_tabs[(size_t)activeGroupStart].group)
             --activeGroupStart;
     }
 
@@ -1332,7 +1432,8 @@ void TabbedOverlayScreen::drawTabs(nxui::Renderer& ren, const nxui::Rect& panel,
                       i == m_tabIndex,
                       m_focusArea == FocusArea::Tabs && i == m_tabIndex && !branchFocus,
                       m_uiTime,
-                      m_tabAccentW.value());
+                      m_tabAccentW.value(),
+                      usesConsoleSettingsStyle());
         }
         tabY += tabH + kTabCardGap;
         const float extra = tabBranchExtraHeight(i);
@@ -1366,7 +1467,8 @@ void TabbedOverlayScreen::drawTabs(nxui::Renderer& ren, const nxui::Rect& panel,
     ren.pushClipRect(tr);
     m_tabBar->render(ren);
     for (int i = 0; i < (int)tabChildren.size() && i < (int)m_tabs.size(); ++i) {
-        if (m_tabs[i].group.empty())
+        if (m_tabs[i].group.empty()
+            || (i > 0 && m_tabs[i - 1].group == m_tabs[i].group))
             continue;
         const nxui::Rect& tabRect = tabChildren[i]->rect();
         float capY = tabRect.y - kTabGroupHeight + 7.f;
@@ -1378,7 +1480,7 @@ void TabbedOverlayScreen::drawTabs(nxui::Renderer& ren, const nxui::Rect& panel,
             // under it, instead of letting the label disappear above the rail.
             capY = tr.y + 8.f;
             ren.drawRoundedRect({tr.x + 4.f, tr.y + 2.f, std::max(0.f, tr.width - 8.f), 24.f},
-                                m_theme->panelBase.withAlpha(0.94f * opacity),
+                                settingsSurface(m_theme, 0.94f * opacity),
                                 chrome::kRadiusControl);
             ren.drawRoundedRect({tr.x + 12.f, tr.y + 25.f,
                                  std::max(0.f, tr.width - 24.f), 1.f},
@@ -1386,8 +1488,7 @@ void TabbedOverlayScreen::drawTabs(nxui::Renderer& ren, const nxui::Rect& panel,
         }
         if (capY > tr.bottom() + 4.f)
             continue;
-        drawTabGroupHeader(ren, tr, m_tabs[i].groupIcon, m_tabs[i].group,
-                           capY, rowOpacity);
+        drawTabGroupHeader(ren, tr, m_tabs[i].group, capY, rowOpacity);
     }
     if (branchDraw.index >= 0)
         drawTabBranch(ren, branchDraw.index, branchDraw.rect, rowOpacity);
@@ -1415,12 +1516,22 @@ void TabbedOverlayScreen::drawContent(nxui::Renderer& ren, const nxui::Rect& pan
     auto* contentPanel = static_cast<nxui::GlassBox*>(m_tabContent.get());
     contentPanel->setRect(cr);
     contentPanel->setOpacity(opacity);
-    contentPanel->setCornerRadius(chrome::kRadiusCard);
     contentPanel->setBorderWidth(1.f);
-    contentPanel->setBaseColor(m_theme->panelBase.withAlpha(chrome::kWorkingAlpha));
-    contentPanel->setBorderColor(m_theme->panelBorder.withAlpha(0.30f));
-    contentPanel->setHighlightColor(m_theme->panelHighlight.withAlpha(0.08f));
     contentPanel->setPanelOpacity(1.f);
+    if (usesConsoleSettingsStyle()) {
+        // Shallow, mostly opaque page surface. Nested glass cards gave the list
+        // a web-app look; a flatter pane lets the row type and accent work.
+        contentPanel->setCornerRadius(chrome::kRadiusRow);
+        contentPanel->setBaseColor(settingsSurface(m_theme,
+            m_theme->mode == nxui::ThemeMode::Dark ? 0.34f : 0.58f));
+        contentPanel->setBorderColor(m_theme->panelBorder.withAlpha(0.16f));
+        contentPanel->setHighlightColor(nxui::Color(0.f, 0.f, 0.f, 0.f));
+    } else {
+        contentPanel->setCornerRadius(chrome::kRadiusCard);
+        contentPanel->setBaseColor(m_theme->panelBase.withAlpha(chrome::kWorkingAlpha));
+        contentPanel->setBorderColor(m_theme->panelBorder.withAlpha(0.30f));
+        contentPanel->setHighlightColor(m_theme->panelHighlight.withAlpha(0.08f));
+    }
 
     if (usesCustomContentLayout()) {
         contentPanel->render(ren);

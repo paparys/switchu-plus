@@ -4,24 +4,10 @@
 #include "core/FolderStore.hpp"
 #include <nxui/core/I18n.hpp>
 #include <nxui/core/Renderer.hpp>
+#include "ui/TextFit.hpp"
 #include <algorithm>
 #include <cmath>
 #include <vector>
-
-namespace {
-
-std::string ellipsize(nxui::Font* font, std::string text, float maxWidth) {
-    if (!font || font->measure(text).x <= maxWidth)
-        return text;
-    while (!text.empty()) {
-        text.pop_back();
-        if (font->measure(text + "...").x <= maxWidth)
-            return text + "...";
-    }
-    return "...";
-}
-
-} // namespace
 
 FolderOptionsScreen::FolderOptionsScreen()
     : TabbedOverlayScreen(ScreenMode::FolderOptions) {
@@ -48,6 +34,7 @@ void FolderOptionsScreen::buildTabs() {
 
     Tab appearance;
     appearance.name = i18n.tr("folder.appearance", "Appearance");
+    appearance.glyph = TabGlyph::Image;
 
     SettingItem defaultView;
     defaultView.label = i18n.tr("folder.default_view", "Default folder view");
@@ -156,6 +143,7 @@ void FolderOptionsScreen::buildTabs() {
 
     Tab artwork;
     artwork.name = i18n.tr("folder.steamgriddb", "SteamGridDB");
+    artwork.glyph = TabGlyph::SteamGridDb;
 
     // Invoke member callbacks at click time — setFolder/buildTabs often runs
     // before showFolderContextMenu rebinds onCustom*Select, and capturing the
@@ -286,6 +274,7 @@ void FolderOptionsScreen::buildTabs() {
 
     Tab management;
     management.name = i18n.tr("folder.management", "Management");
+    management.glyph = TabGlyph::Storage;
 
     SettingItem open;
     open.label = i18n.tr("folder.open_title", "Open folder");
@@ -340,19 +329,34 @@ void FolderOptionsScreen::drawOverlayHeader(nxui::Renderer& ren,
 
     const float textX = shell.right() + 24.f;
     const float textW = std::max(0.f, panel.right() - 30.f - textX);
+    const std::string crumb =
+        nxui::I18n::instance().tr("settings.title", "Settings") + "  /  " +
+        nxui::I18n::instance().tr("folder.options", "Folder Options");
+    ren.drawText(crumb, {textX, panel.y + 18.f}, m_smallFont,
+                 m_theme->textSecondary.withAlpha(0.66f * opacity), 0.56f);
     if (m_cachedHeaderNameFont != m_font
         || std::abs(m_cachedHeaderNameWidth - textW) > 0.25f
         || m_cachedHeaderNameSource != m_folder.name) {
         m_cachedHeaderNameFont = m_font;
         m_cachedHeaderNameWidth = textW;
         m_cachedHeaderNameSource = m_folder.name;
-        m_cachedHeaderName = ellipsize(m_font, m_folder.name, textW);
+        m_cachedHeaderName = switchu::ui::text::ellipsize(
+            m_font, m_folder.name, textW, switchu::ui::chrome::kTypeHeader);
     }
     ren.drawText(m_cachedHeaderName,
-                 {textX, panel.y + 38.f}, m_font,
-                 m_theme->textPrimary.withAlpha(opacity), 1.f);
+                 {textX, panel.y + 36.f}, m_font,
+                 m_theme->textPrimary.withAlpha(opacity),
+                 switchu::ui::chrome::kTypeHeader);
     const std::string count = std::to_string(m_folder.itemCount) + " " +
         nxui::I18n::instance().tr("folder.items", "items");
-    ren.drawText(count, {textX, panel.y + 82.f}, m_smallFont,
-                 m_theme->textSecondary.withAlpha(opacity), 0.82f);
+    ren.drawText(count, {textX, panel.y + 80.f}, m_smallFont,
+                 m_theme->textSecondary.withAlpha(opacity),
+                 switchu::ui::chrome::kTypeSection);
+
+    const float dividerY = panel.y + overlayHeaderHeight() - 10.f;
+    ren.drawRect({panel.x + 30.f, dividerY,
+                  std::max(0.f, panel.width - 60.f), 1.f},
+                 m_theme->panelBorder.withAlpha(0.18f * opacity));
+    ren.drawRoundedRect({panel.x + 30.f, dividerY - 1.f, 42.f, 3.f},
+                        m_theme->cursorNormal.withAlpha(0.55f * opacity), 1.5f);
 }

@@ -49,6 +49,21 @@ SettingsScreen::Tab settings::tabs::AppearanceTab::build(SettingsScreen& screen)
     };
     tab.items.push_back(std::move(order));
 
+    SettingItem recentFirst;
+    recentFirst.type = ItemType::Toggle;
+    recentFirst.label = i18n.tr("settings.appearance.recent_first",
+        "Recent games first");
+    recentFirst.description = i18n.tr("settings.appearance.recent_first_desc",
+        "With My order, moves games you opened recently to the first cells. "
+        "Other icons keep their places; an icon in the way swaps cells with "
+        "the game. A-Z and Recent ignore this.");
+    recentFirst.boolVal = screen.recentFirst();
+    recentFirst.onChange = [&screen](SettingItem& self) {
+        screen.setRecentFirst(self.boolVal);
+        screen.notifyRecentFirst(self.boolVal);
+    };
+    tab.items.push_back(std::move(recentFirst));
+
     SettingItem iconSection;
     iconSection.type = ItemType::Section;
     iconSection.label = i18n.tr("settings.appearance.icons_section", "Home icons");

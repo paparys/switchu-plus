@@ -172,6 +172,13 @@
     "skip": "Passer"
   },
   "settings": {
+    "title": "Paramètres",
+    "groups": {
+      "console": "Console",
+      "connections": "Connexions",
+      "appearance": "Apparence",
+      "personal": "Personnel"
+    },
     "tabs": {
       "system": "Système",
       "accessibility": "Accessibilité",

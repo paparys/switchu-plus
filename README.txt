@@ -1,7 +1,7 @@
 ================================================================================
  SWITCHU
  A Wii U-style custom HOME menu replacement for Nintendo Switch
- Version 1.4.2-plus.3
+ Version 1.4.2-plus.4
  Fork of SwitchU by PoloNX, based on upstream v1.4.2.
  Independently maintained by paparys; not an official upstream release.
 ================================================================================
@@ -153,8 +153,41 @@ packs and music are stored on the SD card.
 
 This fork is SwitchU Plus, based on upstream SwitchU v1.4.2.
 
-This release (1.4.2-plus.3, 2026-12-07)
+This release (1.4.2-plus.4, 2026-12-14)
 ---------------------------------------
+  * The YouTube Music screen is rebuilt: a header band with the source and the
+    player state, a search strip, a two column body with the song list and the
+    player card, 46 px rows with an accent bar, an SD chip and a scrollbar, one
+    shared modal frame for the four pickers, and a notice line above the
+    footer. Error and empty pages share one block, and long lists have
+    hairlines and a faint zebra stripe.
+  * The song cover turns on a record disc. The card finds the cover in the
+    downloads index or in the <id>.jpg next to the song, draws it as a
+    64-segment disc, ramps to 2.2 rad/s while sound plays and slows to a stop
+    on pause. Groove ticks turn with it, and a fixed sheen, a rim and a punched
+    centre hole keep the record look. The card adds a progress ring with a
+    position knob, a knob on the time bar and a breathing status dot.
+  * Touch and the pad reach every point. A tap moves the cursor to the row you
+    touch, and a tap on the row that already has the cursor confirms it, so one
+    tap never jumps a step. The pad chain runs from the song list to Add to
+    playlist, Playlists, the footer loop pill and the header download chip;
+    Left and Right walk the two card buttons; every stop shows a focus ring.
+  * Playlists hold downloaded songs and play them. The add button, the picker
+    and the R3 tools save into sdmc:/config/Switube/menu_playlists.json. A song
+    keeps its YouTube ID from the downloads index, an older entry is looked up
+    by title and artist at play time, and the Playlists panel starts a
+    playlist, flips its loop flag and shows every saved song. An add reloads
+    the file first, so it never replaces the songs the playlist already held.
+  * The game goes quiet while YouTube Music plays. The service reads the game
+    title ID the way Horizon OC does, writes volume 0 every 100 ms, and never
+    mutes the two SwitchU title IDs. Settings > YouTube Music gains a Mute game
+    audio switch.
+  * Settings > YouTube Music gains playlist tools: create, rename, reset and
+    clear saved playlists, the saved song count, a switch for the R3 playlist
+    tools, and Resume last song at start.
+
+Previous release (1.4.2-plus.3, 2026-12-07)
+-------------------------------------------
   * Fan HOME layout: the focused game sits large and upright in the center,
     with two angled neighbours either side stepping down into a shallow arc
     and the rest dissolving outwards. Fan follows the single-row poster
@@ -236,7 +269,9 @@ Changed
     switching only between grid and single-row. All Apps remains in the
     sidebar.
   * The sidebar exposes seven applet shortcuts, including All Apps.
-  * Game order offers My order, A-Z and Recent.
+  * Game order offers My order, A-Z and Recent. Recent games first pins
+    recently opened games to the first icons without moving the rest of a
+    hand-made layout.
   * Layout presets and All Apps grid controls sit at the bottom of Icons &
     Wallpaper instead of separate rail entries.
 
@@ -296,7 +331,9 @@ Game library
     matched against installed game names; choosing one jumps focus to that
     game on HOME.
   * Game order can be My order, A-Z or Recent. Recent uses the last time each
-    game was opened.
+    game was opened. It applies to grid and single-row layouts. With My order,
+    Recent games first pins recent games to the front of every HOME layout and
+    leaves the other games in your manual order.
   * Playtime is tracked per title, shown on HOME tiles and in All Apps, and
     stored in sdmc:/config/SwitchU/playtime.json.
   * Per-game tiles can be rearranged by moving them on the HOME menu.
@@ -333,11 +370,18 @@ Sidebar and shortcuts
     YouTube Music, Controllers, Theme Shop, Discord and Sleep.
   * In the Carousel layout, the shortcut strip also includes the game search
     field.
-  * Up to six pinned game shortcuts in the HOME sidebar.
+  * Up to six pinned game shortcuts in the HOME sidebar. A game opened from a
+    shortcut suspends like a tile game; press X on the tile or the shortcut to
+    close it.
   * Each pinned game can be assigned to the left or right side of the shortcut
     area.
   * Shortcut size, position, single-strip background, moving gradient and
     vertical offset are adjustable.
+  * Shortcut layout offers CardsNX's card presentation: Row (bare glyphs),
+    Cards (a frosted card with the name) and Halo (a focus halo and lifted
+    artwork).
+  * The shortcut glyphs use a matching rounded-tile set rebuilt from the
+    CardsNX icon direction.
   * Shortcuts and game tiles use the same visual language but have independent
     sizing controls.
 
@@ -543,7 +587,7 @@ Launch Animations
   amount and fade-to-black time.
 
 Icons & Wallpaper
-  Game order (My order/A-Z/Recent), HOME layout (Carousel/Shelf/Showcase/
+  Game order (My order/A-Z/Recent), Recent games first, HOME layout (Carousel/Shelf/Showcase/
   Poster Wall/Deck/Cover/Metro/Grid/Flow/Fan/List), icon corners, roundness, size,
   spacing, vignette, highlight
   and nudges; three layout preset slots with reset; All Apps columns (3-8)
@@ -825,8 +869,9 @@ upstream project's licensing.
   * paparys - maintenance of this fork and fork-specific UI, cleanup and build
     changes.
   * ad3333m - CardsNX (github.com/ad3333m/CardsNX), the box-art card HOME
-    design that inspired the bottom game card, the HomeNX Discord panel and
-    the media-player reference.
+    design that inspired the bottom game card, the HomeNX Discord panel, the
+    media-player reference, the Cards / Halo shortcut layouts and the shortcut
+    icon artwork.
   * Cyan - credited by CardsNX for the lock screen, Discord token sign-in, the
     music player and RAM fixes; the Discord sign-in and music-player reference
     used here derive from that work.

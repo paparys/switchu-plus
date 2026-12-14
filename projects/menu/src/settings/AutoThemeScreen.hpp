@@ -47,6 +47,7 @@ protected:
     void buildTabs() override;
     void onContentUpdate(float dt) override;
     float overlayHeaderHeight() const override { return 118.f; }
+    bool usesConsoleSettingsStyle() const override { return true; }
     float overlayTabWidth() const override { return 240.f; }
     void drawOverlayHeader(nxui::Renderer& ren, const nxui::Rect& panel, float opacity) override;
 

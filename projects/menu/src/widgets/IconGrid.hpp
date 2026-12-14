@@ -397,6 +397,9 @@ private:
     // when the spring hovered around a threshold.
     bool m_lineFastDetail = false;
     bool m_lineLowDetailAll = false;
+    // Settle staging: 0 = only the focused tile is back at full detail, 1 = all
+    // of them, -1 = resting. Keeps the detail cost off a single frame.
+    int  m_detailRestoreStage = -1;
     // Filtered drag speed in tiles/second, sampled from the offset so the
     // release fling is frame-rate independent and follows the actual row.
     float m_lineDragVelocity = 0.f;

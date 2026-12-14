@@ -277,7 +277,21 @@ void Application::pumpAppletMessages() {
     }
 }
 
+void Application::invalidateDisplayPacing() {
+    // The panel period and the lock decision describe one display handle. A new
+    // one (wake, dock, capture remount) must be measured again.
+    m_panelPeriodSec = 0.f;
+    m_panelSampleCount = 0;
+    m_panelRejects = 0;
+    m_vsyncLocked = false;
+    m_lastVsyncEndTick = 0;
+    m_nextFrameTick = armGetSystemTick();
+}
+
 void Application::setTargetRefreshRate(int hz) {
+    // A new rate retires the measured panel and the vblank-lock decision, so a
+    // 60 -> 70 -> 60 change measures the output again instead of reusing it.
+    invalidateDisplayPacing();
     if (hz <= 0) {
         // Auto: hand pacing back to the display vsync event and re-measure the
         // fallback period if the host has no usable event.
@@ -303,13 +317,103 @@ void Application::setTargetRefreshRate(int hz) {
                       hz, m_displayPeriodSec * 1000.f);
 }
 
+bool Application::paceManualOnVsync() {
+    if (!m_frameWait)
+        return false;
+
+    const float target = m_displayPeriodSec;
+    if (target <= 0.f)
+        return false;
+    const uint64_t tickFreq = armGetSystemTickFreq();
+
+    // Once the panel is known, either wait whole refreshes or stay out of the
+    // way and let the timer hit a rate the panel cannot divide.
+    if (m_panelPeriodSec > 0.f) {
+        if (!m_vsyncLocked)
+            return false;
+        int steps = static_cast<int>(std::lround(target / m_panelPeriodSec));
+        if (steps < 1)
+            steps = 1;
+        for (int i = 0; i < steps; ++i) {
+            const uint64_t before = armGetSystemTick();
+            if (!m_frameWait())
+                return false;
+            // The callback reports its own timeout as success, so a wait much
+            // longer than one refresh means the event is gone. Distrust it and
+            // hand pacing back to the timer instead of spinning on it.
+            if (tickFreq > 0
+                && static_cast<float>(armGetSystemTick() - before)
+                       / static_cast<float>(tickFreq)
+                       > m_panelPeriodSec * 2.f + 0.002f) {
+                m_vsyncLocked = false;
+                m_lastVsyncEndTick = 0;
+                return false;
+            }
+        }
+        return true;
+    }
+    // The panel period was measured but no refresh fit the target (a rate above
+    // the panel, or no usable clock): the timer owns every frame from here.
+    if (m_panelSampleCount >= kPanelSamples)
+        return false;
+
+    if (!m_frameWait())
+        return false;
+    const uint64_t ended = armGetSystemTick();
+    if (tickFreq == 0)
+        return true;
+
+    // Time vblank to vblank. The frame work sits between two waits, so timing
+    // one wait alone would report (period - work) and could never match the
+    // panel; the gap between two wait ends is the panel period itself.
+    if (m_lastVsyncEndTick != 0) {
+        const float interval = static_cast<float>(ended - m_lastVsyncEndTick)
+                             / static_cast<float>(tickFreq);
+        // One refresh of a 48..166 Hz output. A longer gap means a vblank was
+        // missed (a hitch) or the wait timed out: skip that sample and retry
+        // rather than throwing away the good ones.
+        if (interval >= 0.006f && interval <= 0.021f) {
+            m_panelSamples[m_panelSampleCount++] = interval;
+            if (m_panelSampleCount >= kPanelSamples) {
+                // Median: a single hitched sample must not set the period.
+                std::sort(m_panelSamples, m_panelSamples + kPanelSamples);
+                m_panelPeriodSec = m_panelSamples[kPanelSamples / 2];
+                const int steps = std::max(1, static_cast<int>(
+                    std::lround(target / m_panelPeriodSec)));
+                const float locked = static_cast<float>(steps) * m_panelPeriodSec;
+                m_vsyncLocked = std::abs(target - locked) <= 0.02f * target;
+                GpuDevice::logGpu(
+                    "[pacing] panel %.2f ms (%.1f Hz); %d Hz %s vblank",
+                    m_panelPeriodSec * 1000.f, 1.f / m_panelPeriodSec,
+                    static_cast<int>(std::lround(1.f / target)),
+                    m_vsyncLocked ? "locked to" : "not a multiple of");
+            }
+        } else if (++m_panelRejects > 30) {
+            // No usable vblank clock at all: let the timer pace.
+            m_panelSampleCount = kPanelSamples;
+            m_panelPeriodSec = 0.f;
+            m_vsyncLocked = false;
+            m_lastVsyncEndTick = 0;
+            return true;
+        }
+    }
+    m_lastVsyncEndTick = ended;
+    return true;
+}
+
 void Application::paceFrame() {
     // Prefer the display's own vsync: one wake per refresh, so a 60 Hz panel
     // stays at 60 and a higher-refresh output really runs faster. Waiting here
     // also stops the CPU queueing frames ahead of the panel, which is what made
     // the old unpaced loop alternate between fast and doubled ticks.
-    if (!m_manualPacing && m_frameWait && m_frameWait())
-        return;
+    if (m_frameWait) {
+        if (!m_manualPacing) {
+            if (m_frameWait())
+                return;
+        } else if (paceManualOnVsync()) {
+            return;
+        }
+    }
 
     // Fallback (no vi event, PC preview, or a failed display handle). On
     // deko3d, let the swapchain reveal the panel period before pinning the

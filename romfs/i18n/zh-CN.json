@@ -178,6 +178,13 @@
     "skip": "跳过"
   },
   "settings": {
+    "title": "设置",
+    "groups": {
+      "console": "主机",
+      "connections": "连接",
+      "appearance": "外观",
+      "personal": "个人"
+    },
     "tabs": {
       "system": "系统",
       "accessibility": "辅助功能",

@@ -2045,8 +2045,8 @@ void IconGrid::renderDynamicLine(nxui::Renderer& ren) {
     // and multi-layer shadows that are not readable at speed. The old 8/s
     // threshold only caught flings, so ordinary D-pad glides still paid full
     // detail for every neighbour. Drop detail for the whole sweep, and for the
-    // focused tile too once the row is moving quickly. Everything is restored
-    // on the first resting frame.
+    // focused tile too once the row is moving quickly. The focused tile is
+    // restored first at rest, the neighbours one frame later.
     const float motionSpeed = lineMotionSpeed();
     // Hold each detail tier until the row is clearly below its exit speed.
     // Direct threshold checks flickered when a held D-pad hovered on a boundary.
@@ -2066,6 +2066,18 @@ void IconGrid::renderDynamicLine(nxui::Renderer& ren) {
         (m_lineLowDetailAll ? kLowDetailExit : kLowDetailEnter);
     const bool fastScroll = m_lineFastDetail;
     (void)m_lineLowDetailAll;
+    // Restoring every visible tile on the first resting frame put the whole
+    // detail cost on one frame at the end of every glide. Stage it: the focused
+    // tile comes back first, the neighbours one frame later.
+    if (fastScroll) {
+        m_detailRestoreStage = 0;
+    }
+    const int restoreStage = m_detailRestoreStage;
+    if (!fastScroll && restoreStage >= 0) {
+        m_detailRestoreStage = restoreStage + 1;
+        if (m_detailRestoreStage > 1)
+            m_detailRestoreStage = -1;
+    }
     for (const auto& c : candidates) {
         auto& icon = m_allIcons[c.index];
         const nxui::Rect savedRect = icon->rect();
@@ -2080,7 +2092,12 @@ void IconGrid::renderDynamicLine(nxui::Renderer& ren) {
         // with a visible pop of the turned card. Keep their glass/turn detail
         // for the whole sweep; the Flow row is short enough to afford it.
         const bool scrollLowDetail = fastScroll && !m_flowPreset && !m_fanPreset;
-        if (scrollLowDetail) {
+        // First resting frame: the neighbours keep the cheap face while the
+        // focused tile gets its captions, glass and shadows back.
+        const bool settleStaged = !m_flowPreset && !m_fanPreset
+            && restoreStage == 0 && c.index != focusedIndex;
+        const bool lowTile = scrollLowDetail || settleStaged;
+        if (lowTile) {
             icon->setScrollLowDetail(true);
             icon->setSlideFlatFace(true);
         }
@@ -2122,7 +2139,7 @@ void IconGrid::renderDynamicLine(nxui::Renderer& ren) {
         if (fanTile)
             icon->setFanTilt(0.f);
 
-        if (scrollLowDetail) {
+        if (lowTile) {
             icon->setSlideFlatFace(false);
             icon->setScrollLowDetail(false);
         }

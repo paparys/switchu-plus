@@ -18,6 +18,9 @@
 #include "HeapControl.hpp"
 #include "bluetooth/BluetoothManager.hpp"
 #include "LeaveFrameCache.hpp"
+#include <switube/ipc_client.h>
+#include <switube/ipc_protocol.h>
+#include <switube/status_cache.hpp>
 #include <switch.h>
 #ifdef SWITCHU_MENU
 #include "smi_commands.hpp"
@@ -131,6 +134,95 @@ static constexpr float kGridBaseCellW = 150.f;
 static constexpr float kGridBaseCellH = 150.f;
 static constexpr float kGridBasePadX  = 20.f;
 static constexpr float kGridBasePadY  = 16.f;
+
+// Pin pass shared by Grid and single-row HOME. Walk the cells in reading order
+// and swap each recently opened game into the earliest free or game cell. Gaps
+// stay gaps, folders and widgets keep their spans, and an icon in the way only
+// trades cells with the game. With no history the layout is unchanged.
+std::vector<std::uint64_t> pinRecentGames(
+    const std::vector<std::uint64_t>& slots,
+    const std::unordered_map<std::uint64_t, AppEntry>& entries,
+    const AppConfig& config, int columns) {
+    std::vector<std::uint64_t> projected = slots;
+    if (projected.empty())
+        return projected;
+    columns = std::max(1, columns);
+
+    std::vector<bool> blocked(projected.size(), false);
+    for (std::size_t index = 0; index < projected.size(); ++index) {
+        const auto found = entries.find(projected[index]);
+        if (found == entries.end())
+            continue;
+        const int spanColumns = std::max(1, found->second.widgetColumns);
+        const int spanRows = std::max(1, found->second.widgetRows);
+        if (spanColumns == 1 && spanRows == 1) {
+            // Only a single-cell game may trade cells with a recent game.
+            if (!found->second.isApplication())
+                blocked[index] = true;
+            continue;
+        }
+        for (int dy = 0; dy < spanRows; ++dy)
+            for (int dx = 0; dx < spanColumns; ++dx) {
+                const std::size_t cell = index +
+                    static_cast<std::size_t>(dy * columns + dx);
+                if (cell < blocked.size())
+                    blocked[cell] = true;
+            }
+    }
+
+    std::vector<std::uint64_t> recents;
+    for (std::size_t index = 0; index < projected.size(); ++index) {
+        const auto found = entries.find(projected[index]);
+        if (found == entries.end() || !found->second.isApplication()
+            || found->second.widgetColumns != 1
+            || found->second.widgetRows != 1
+            || blocked[index])
+            continue;
+        if (config.lastOpenedAt(projected[index]) > 0)
+            recents.push_back(projected[index]);
+    }
+    if (recents.empty())
+        return projected;
+
+    std::stable_sort(recents.begin(), recents.end(),
+                     [&](std::uint64_t left, std::uint64_t right) {
+        return config.lastOpenedAt(left) > config.lastOpenedAt(right);
+    });
+    std::unordered_map<std::uint64_t, std::size_t> positions;
+    for (std::size_t index = 0; index < projected.size(); ++index) {
+        if (projected[index] != 0)
+            positions[projected[index]] = index;
+    }
+    std::vector<bool> placed(recents.size(), false);
+    std::size_t nextRecent = 0;
+    for (std::size_t target = 0; target < projected.size(); ++target) {
+        if (blocked[target])
+            continue;
+        while (nextRecent < recents.size() && placed[nextRecent])
+            ++nextRecent;
+        if (nextRecent >= recents.size())
+            break;
+        const std::uint64_t wanted = recents[nextRecent];
+        const auto position = positions.find(wanted);
+        if (position == positions.end()) {
+            placed[nextRecent] = true;
+            continue;
+        }
+        const std::size_t current = position->second;
+        if (projected[target] == wanted) {
+            placed[nextRecent] = true;
+            continue;
+        }
+        const std::uint64_t displaced = projected[target];
+        projected[target] = wanted;
+        projected[current] = displaced;
+        positions[wanted] = target;
+        if (displaced != 0)
+            positions[displaced] = current;
+        placed[nextRecent] = true;
+    }
+    return projected;
+}
 
 GridModel compactDynamicLineEntries(const GridModel& source) {
     GridModel compacted;
@@ -1126,20 +1218,6 @@ bool WiiUMenuApp::onCreate() {
         return preferPosterIconData(titleId);
     });
     m_config.load();
-    // A title launched from the shortcut row is meant to close for good when
-    // HOME comes back. The menu exits during the launch, so the intent was
-    // stored in the config; consume it here and terminate once menuReady() has
-    // told the daemon the menu is up.
-    if (m_config.shortcutBootTitleId != 0) {
-        const std::uint64_t shortcutTitle = m_config.shortcutBootTitleId;
-        m_config.shortcutBootTitleId = 0;
-        m_config.save();
-        if (m_launcher.suspendedTitleId() == shortcutTitle) {
-            m_terminateShortcutGameOnBoot = true;
-            DebugLog::log("[launcher] shortcut title 0x%016lX suspended; closing on HOME return",
-                          static_cast<unsigned long>(shortcutTitle));
-        }
-    }
     m_homeLayout = m_config.homeLayout;
     m_appLayoutMode = m_config.appLayoutMode;
     // Saved pacing target: 0 follows the display; a fixed rate replaces the
@@ -1280,11 +1358,6 @@ bool WiiUMenuApp::onCreate() {
     m_sysMsg.setCallback([this](SysAction a) { handleSystemAction(a); });
     DebugLog::log("[init] async notifications via AppletStorage only");
     switchu::menu::smi_cmd::menuReady();
-    if (m_terminateShortcutGameOnBoot) {
-        m_terminateShortcutGameOnBoot = false;
-        DebugLog::log("[launcher] closing shortcut-launched title on HOME return");
-        m_launcher.terminateApplication();
-    }
 #endif
 
     DebugLog::log("[init] DONE total=%lums fastReturn=%d",
@@ -2061,7 +2134,8 @@ WiiUMenuApp::GridLayoutMetrics WiiUMenuApp::computeGridLayoutMetrics(int cols,
     if (m_appLayoutMode == AppLayoutMode::Grid && m_openFolderId == 0
         && !m_layoutMetrics.isPortrait())
         sideMargin = std::max(sideMargin,
-            SidebarManager::sideGutterWidth(m_config.sidebarScale));
+            SidebarManager::sideGutterWidth(m_config.sidebarScale,
+                                            m_config.shortcutLayout));
     const float safeW = std::max(1.f, gridRectW - (sideMargin * 2.f));
     const float safeH = std::max(1.f, gridRectH - (kGridSafeTopBottomMargin * 2.f));
 
@@ -2147,6 +2221,15 @@ void WiiUMenuApp::reflowHomeGrid() {
         if (auto* current = m_grid->focusManager().current();
             current && current->tag() == "glossy_icon")
             focused = static_cast<GlossyIcon*>(current)->titleId();
+        // Changing an order from Settings moves focus off the grid. Without
+        // this the rebuilt grid parked on the first icon, so returning to HOME
+        // felt like the selected game had been reset. Keep the grid's last
+        // cursor instead.
+        if (focused == 0) {
+            const int index = m_grid->focusedGlobalIndex();
+            if (index >= 0 && index < m_model.count())
+                focused = m_model.at(index).titleId;
+        }
         applyDisplayModel(buildRootFolderModel(), focused, false);
         if (m_layoutDirty) saveMenuLayout();
         return;
@@ -3194,14 +3277,94 @@ GridModel WiiUMenuApp::buildRootFolderModel() {
     // Automatic views are only a projection of the personal layout. Folders
     // and widgets remain anchored (including every cell of a wide tile), while
     // applications fill the remaining cells in the requested order.
+    // "Recent first" is the one projection that runs on My order: it moves
+    // recently opened applications to the front and leaves everything else
+    // exactly where the user arranged it.
+    const bool pinRecent = m_config.recentFirst && m_config.sortMode == 0
+        && !m_config.alphaOrder;
     std::vector<std::uint64_t> projected;
-    if ((m_config.sortMode != 0 || m_config.alphaOrder) &&
-        m_appLayoutMode == AppLayoutMode::Grid) {
+    if (pinRecent && m_appLayoutMode == AppLayoutMode::Grid) {
+        // Pin pass, not a sort: walk the cells in reading order and swap each
+        // recently opened game into the earliest free or non-recent cell. Gaps
+        // stay gaps, tiles and widgets keep their spans, and an icon in the way
+        // only trades cells with the game. With no history the layout is
+        // returned untouched.
+        const int columns = effectiveGridColumns();
+        std::vector<bool> blocked(layoutForView.size(), false);
+        for (std::size_t index = 0; index < layoutForView.size(); ++index) {
+            const auto found = entries.find(layoutForView[index]);
+            if (found == entries.end())
+                continue;
+            const int spanColumns = std::max(1, found->second.widgetColumns);
+            const int spanRows = std::max(1, found->second.widgetRows);
+            if (spanColumns == 1 && spanRows == 1) {
+                // Only a single-cell game may trade cells with a recent game.
+                // Folders, widgets and multi-cell tiles stay exactly as placed.
+                if (!found->second.isApplication())
+                    blocked[index] = true;
+                continue;
+            }
+            for (int dy = 0; dy < spanRows; ++dy)
+                for (int dx = 0; dx < spanColumns; ++dx) {
+                    const std::size_t cell = index +
+                        static_cast<std::size_t>(dy * columns + dx);
+                    if (cell < blocked.size()) blocked[cell] = true;
+                }
+        }
+
+        std::vector<std::uint64_t> recents;
+        for (std::size_t index = 0; index < layoutForView.size(); ++index) {
+            const auto found = entries.find(layoutForView[index]);
+            if (found == entries.end() || !found->second.isApplication()
+                || found->second.widgetColumns != 1
+                || found->second.widgetRows != 1
+                || blocked[index])
+                continue;
+            if (m_config.lastOpenedAt(layoutForView[index]) > 0)
+                recents.push_back(layoutForView[index]);
+        }
+        if (!recents.empty()) {
+            std::stable_sort(recents.begin(), recents.end(),
+                             [&](std::uint64_t left, std::uint64_t right) {
+                return m_config.lastOpenedAt(left) > m_config.lastOpenedAt(right);
+            });
+            projected = layoutForView;
+            std::unordered_map<std::uint64_t, std::size_t> positions;
+            for (std::size_t index = 0; index < projected.size(); ++index) {
+                if (projected[index] != 0)
+                    positions[projected[index]] = index;
+            }
+            std::vector<bool> placed(recents.size(), false);
+            std::size_t nextRecent = 0;
+            for (std::size_t target = 0; target < projected.size(); ++target) {
+                if (blocked[target])
+                    continue;
+                while (nextRecent < recents.size() && placed[nextRecent])
+                    ++nextRecent;
+                if (nextRecent >= recents.size())
+                    break;
+                const std::uint64_t wanted = recents[nextRecent];
+                const std::size_t current = positions[wanted];
+                if (projected[target] == wanted) {
+                    placed[nextRecent] = true;
+                    continue;
+                }
+                const std::uint64_t displaced = projected[target];
+                projected[target] = wanted;
+                projected[current] = displaced;
+                positions[wanted] = target;
+                if (displaced != 0)
+                    positions[displaced] = current;
+                placed[nextRecent] = true;
+            }
+        }
+    } else if ((m_config.sortMode != 0 || m_config.alphaOrder) &&
+               m_appLayoutMode == AppLayoutMode::Grid) {
         const int columns = effectiveGridColumns();
         const int gridRows = effectiveGridRows();
         // With sortLargeTiles, applications that use a bigger tile also join
         // the order instead of staying anchored where they were placed.
-        const bool sortLarge = m_config.sortLargeTiles || m_config.alphaOrder;
+        const bool sortLarge = m_config.alphaOrder || m_config.sortLargeTiles;
         projected.assign(m_layoutSlots.size(), 0);
         std::vector<bool> reserved(m_layoutSlots.size(), false);
 
@@ -3251,7 +3414,8 @@ GridModel WiiUMenuApp::buildRootFolderModel() {
             return leftRank != rightRank ? leftRank < rightRank : left < right;
         });
 
-        const int mode = m_config.alphaOrder ? 1 : m_config.sortMode;
+        const int mode = m_config.alphaOrder ? 1
+            : (m_config.sortMode == 0 ? 2 : m_config.sortMode);
         std::stable_sort(applications.begin(), applications.end(),
                          [&](const auto left, const auto right) {
             if (mode == 2) {
@@ -3315,8 +3479,21 @@ GridModel WiiUMenuApp::buildRootFolderModel() {
             while (next < applications.size()) projected.push_back(applications[next++]);
         }
     }
-    if (m_config.alphaOrder && m_appLayoutMode == AppLayoutMode::DynamicLine) {
-        projected = m_layoutSlots;
+    // Recent-first on a single row uses the same swap pass as Grid, so the
+    // games keep their cells. This runs before the A-Z/Recent sort, which only
+    // applies when automatic order is asked for.
+    if (pinRecent && m_appLayoutMode == AppLayoutMode::DynamicLine)
+        projected = pinRecentGames(layoutForView, entries, m_config,
+                                   effectiveGridColumns());
+
+    // Single-row HOME (Carousel, Flow, Fan) sorts its game cells in place so
+    // folders and widgets stay anchored. A-Z and Recent both reach this path;
+    // before this only the global A-Z toggle did, so the Game order selector
+    // did nothing in the carousel.
+    const bool lineSort = m_appLayoutMode == AppLayoutMode::DynamicLine
+        && (m_config.alphaOrder || m_config.sortMode != 0);
+    if (lineSort) {
+        projected = layoutForView;
         std::vector<std::size_t> appCells;
         std::vector<std::uint64_t> apps;
         for (std::size_t i = 0; i < projected.size(); ++i) {
@@ -3326,21 +3503,35 @@ GridModel WiiUMenuApp::buildRootFolderModel() {
                 apps.push_back(projected[i]);
             }
         }
-        auto appTitleLess = [&](std::uint64_t left, std::uint64_t right) {
-            const std::string& leftTitle = entries.at(left).title;
-            const std::string& rightTitle = entries.at(right).title;
-            const std::size_t shared = std::min(leftTitle.size(), rightTitle.size());
-            for (std::size_t i = 0; i < shared; ++i) {
-                const auto leftChar = static_cast<unsigned char>(
-                    std::tolower(static_cast<unsigned char>(leftTitle[i])));
-                const auto rightChar = static_cast<unsigned char>(
-                    std::tolower(static_cast<unsigned char>(rightTitle[i])));
-                if (leftChar != rightChar) return leftChar < rightChar;
-            }
-            return leftTitle.size() < rightTitle.size();
-        };
-        std::sort(apps.begin(), apps.end(), appTitleLess);
-        for (std::size_t i = 0; i < appCells.size(); ++i)
+        const bool alphabetical = m_config.alphaOrder || m_config.sortMode == 1;
+        if (alphabetical) {
+            std::sort(apps.begin(), apps.end(),
+                      [&](std::uint64_t left, std::uint64_t right) {
+                const std::string& leftTitle = entries.at(left).title;
+                const std::string& rightTitle = entries.at(right).title;
+                const std::size_t shared = std::min(leftTitle.size(),
+                                                    rightTitle.size());
+                for (std::size_t i = 0; i < shared; ++i) {
+                    const auto leftChar = static_cast<unsigned char>(
+                        std::tolower(static_cast<unsigned char>(leftTitle[i])));
+                    const auto rightChar = static_cast<unsigned char>(
+                        std::tolower(static_cast<unsigned char>(rightTitle[i])));
+                    if (leftChar != rightChar) return leftChar < rightChar;
+                }
+                return leftTitle.size() < rightTitle.size();
+            });
+        } else {
+            // Recent order and Recent-first share one stable comparator: opened
+            // games first by last-opened time, unopened games keep their manual
+            // order behind them.
+            std::stable_sort(apps.begin(), apps.end(),
+                             [&](std::uint64_t left, std::uint64_t right) {
+                const auto leftOpened = m_config.lastOpenedAt(left);
+                const auto rightOpened = m_config.lastOpenedAt(right);
+                return leftOpened != rightOpened && leftOpened > rightOpened;
+            });
+        }
+        for (std::size_t i = 0; i < appCells.size() && i < apps.size(); ++i)
             projected[appCells[i]] = apps[i];
     }
     const auto& displaySlots = projected.empty() ? m_layoutSlots : projected;
@@ -7051,18 +7242,15 @@ void WiiUMenuApp::beginApplicationLaunch(const nxui::Rect& frame,
                                          const nxui::Texture* texture,
                                          float cornerRadius, bool posterFrame,
                                          AppEntry* entry, std::uint64_t titleId,
-                                         const std::string& launchTitle,
-                                         bool fromShortcut) {
+                                         const std::string& launchTitle) {
     if (titleId == 0)
         return;
     const nxui::Color base = m_theme.panelBase;
     const nxui::Color border = m_theme.panelBorder;
     auto startLaunch = [this, frame, texture, cornerRadius, base, border,
-                        posterFrame, titleId, launchTitle,
-                        fromShortcut](AccountUid uid) {
+                        posterFrame, titleId, launchTitle](AccountUid uid) {
         scheduleLeaveCapture([this, frame, texture, cornerRadius, base, border,
-                              posterFrame, titleId, launchTitle, uid,
-                              fromShortcut]() {
+                              posterFrame, titleId, launchTitle, uid]() {
             reclaimForFrameTapLaunch("launch");
             m_audio.playSfx(Sfx::LaunchGame);
             // Close the gateway before the game takes the foreground; reopening
@@ -7080,11 +7268,8 @@ void WiiUMenuApp::beginApplicationLaunch(const nxui::Rect& frame,
             hideHomeContentForLaunch();
             m_launchAnim->start(frame, texture, cornerRadius, base, border,
                 titleId, uid,
-                [this, launchTitle, fromShortcut](std::uint64_t id, AccountUid selectedUid) {
+                [this, launchTitle](std::uint64_t id, AccountUid selectedUid) {
                     m_config.noteOpened(id);
-                    // Shortcut launches close fully on the next HOME return;
-                    // every other launch clears a stale request.
-                    m_config.shortcutBootTitleId = fromShortcut ? id : 0;
                     m_config.save();
                     m_widgetStore.recordLaunch(id, launchTitle,
                         static_cast<std::int64_t>(std::time(nullptr)));
@@ -7149,8 +7334,7 @@ void WiiUMenuApp::beginApplicationLaunch(const nxui::Rect& frame,
 
 void WiiUMenuApp::activateApplication(GlossyIcon* source, AppEntry* entry,
                                       std::uint64_t titleId,
-                                      const std::string& launchTitle,
-                                      bool fromShortcut) {
+                                      const std::string& launchTitle) {
     if (!source || titleId == 0) return;
 
 #ifdef SWITCHU_MENU
@@ -7245,13 +7429,12 @@ void WiiUMenuApp::activateApplication(GlossyIcon* source, AppEntry* entry,
         }
     }
     beginApplicationLaunch(frame, texture, radius, posterTile, entry, titleId,
-                           launchTitle, fromShortcut);
+                           launchTitle);
 }
 
 void WiiUMenuApp::activateApplicationFromShortcut(
     nxui::Widget* anchor, const nxui::Texture* icon, float cornerRadius,
-    AppEntry* entry, std::uint64_t titleId, const std::string& launchTitle,
-    bool fromShortcut) {
+    AppEntry* entry, std::uint64_t titleId, const std::string& launchTitle) {
     if (!anchor || titleId == 0)
         return;
     if (m_launcher.isAppSuspended(titleId)) {
@@ -7261,7 +7444,7 @@ void WiiUMenuApp::activateApplicationFromShortcut(
     if (entry && showBlockedLaunchDialog(*entry, anchor))
         return;
     beginApplicationLaunch(anchor->focusRect(), icon, cornerRadius, false,
-                           entry, titleId, launchTitle, fromShortcut);
+                           entry, titleId, launchTitle);
 }
 #endif
 
@@ -8780,6 +8963,7 @@ void WiiUMenuApp::buildGrid() {
     };
 
     m_sidebar.build(app().gpu(), app().renderer(), SD_ASSETS, sidebarActions);
+    m_sidebar.setLabelFont(&m_fontSmall);
     if (auto search = m_sidebar.searchBar()) {
         search->setFont(&m_fontSmall);
         search->setPlaceholder(nxui::I18n::instance().tr(
@@ -9354,6 +9538,138 @@ void WiiUMenuApp::resumeMenuMusicAfterReturn() {
     // decoder and sounds like a skip when HOME only dismisses an overlay.
     if (m_config.musicEnabled && m_audio.trackCount() > 0 && !m_audio.isPlaying())
         m_audio.play();
+}
+
+void WiiUMenuApp::recordYouTubeMusicTrack(const std::string& title,
+                                          const std::string& artist) {
+    if (title.empty()) return;
+    if (title == m_config.ytMusicLastTitle &&
+        artist == m_config.ytMusicLastArtist)
+        return;
+    m_config.ytMusicLastTitle = title;
+    m_config.ytMusicLastArtist = artist;
+    m_config.save();
+    DebugLog::log("[yt-resume] last song '%s' by '%s'", title.c_str(),
+                  artist.c_str());
+}
+
+void WiiUMenuApp::finishYouTubeMusicResume() {
+    m_ytResumeDone = true;
+    m_ytResumeArmed = false;
+    // Do not keep a session open just for the resume.
+    if (switubeIpcIsActive()) switubeIpcExit();
+}
+
+void WiiUMenuApp::tickYouTubeMusicResume(float dt) {
+    if (m_ytResumeDone) return;
+    // Wait for a modal boot screen (lock, profile picker) to close, so the
+    // music never starts behind it.
+    const bool blocked = m_lockViewActive ||
+        (m_lockAuthOverlay && m_lockAuthOverlay->isActive()) ||
+        (m_profileCarousel && m_profileCarousel->isActive()) ||
+        (m_userSelect && m_userSelect->isActive());
+    if (blocked) return;
+
+    if (!m_ytResumeArmed) {
+        m_ytResumeDelay += dt;
+        if (m_ytResumeDelay < 2.5f) return;
+        m_ytResumeDelay = 0.f;
+        m_ytResumeArmed = true;
+        m_ytResumeElapsed = 0.f;
+        m_ytResumeTitle = m_config.ytMusicLastTitle;
+        m_ytResumeArtist = m_config.ytMusicLastArtist;
+        if (!m_config.ytMusicAutoResume || m_ytResumeTitle.empty() ||
+            m_launcher.suspendedTitleId() != 0) {
+            DebugLog::log("[yt-resume] skipped (enabled=%d title=%s)",
+                          m_config.ytMusicAutoResume ? 1 : 0,
+                          m_ytResumeTitle.c_str());
+            m_ytResumeDone = true;
+            return;
+        }
+        DebugLog::log("[yt-resume] looking for '%s' in Downloads",
+                      m_ytResumeTitle.c_str());
+    }
+
+    m_ytResumeElapsed += dt;
+    m_ytResumeTimer += dt;
+    if (m_ytResumeTimer < 0.5f) return;
+    m_ytResumeTimer = 0.f;
+
+    if (!switubeIpcIsActive()) {
+        if (!switubeIpcIsRegistered()) {
+            if (m_ytResumeElapsed > 12.f) finishYouTubeMusicResume();
+            return;
+        }
+        if (R_FAILED(switubeIpcInitialize())) {
+            if (m_ytResumeElapsed > 12.f) finishYouTubeMusicResume();
+            return;
+        }
+    }
+
+    // The Downloads page is local and needs no network.
+    if (!m_ytResumeBrowseSent) {
+        if (R_FAILED(switubeIpcBrowseHome())) {
+            if (m_ytResumeElapsed > 12.f) finishYouTubeMusicResume();
+            return;
+        }
+        m_ytResumeBrowseSent = true;
+    }
+
+    SwitubeIpcBrowseHeader header{};
+    std::vector<SwitubeIpcBrowseItem> items;
+    if (switube_status::page(header, items) &&
+        header.state == SwitubeBrowseState_Ready &&
+        (header.flags & SWITUBE_IPC_BROWSE_FLAG_ONLINE) == 0 && !items.empty()) {
+        // Fixed-size IPC text: stop at the terminator or at the field end.
+        auto bounded = [](const char* text, std::size_t size) {
+            const char* end = static_cast<const char*>(std::memchr(text, '\0', size));
+            return std::string(text, end ? static_cast<std::size_t>(end - text) : size);
+        };
+        int titleOnly = -1;
+        int found = -1;
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            if (items[i].kind != SwitubeBrowseItemKind_Track) continue;
+            const std::string name = bounded(items[i].name, sizeof(items[i].name));
+            const std::string subtitle = bounded(items[i].subtitle,
+                                                 sizeof(items[i].subtitle));
+            const bool titleMatch =
+                name == m_ytResumeTitle ||
+                (m_ytResumeTitle.size() >= 60 && name.rfind(m_ytResumeTitle, 0) == 0) ||
+                (name.size() >= 60 && m_ytResumeTitle.rfind(name, 0) == 0);
+            if (!titleMatch) continue;
+            if (titleOnly < 0) titleOnly = static_cast<int>(i);
+            if (m_ytResumeArtist.empty() || subtitle.empty() ||
+                subtitle.find(m_ytResumeArtist) != std::string::npos ||
+                m_ytResumeArtist.find(subtitle) != std::string::npos) {
+                found = static_cast<int>(i);
+                break;
+            }
+        }
+        if (found < 0) found = titleOnly;
+        if (found >= 0) {
+            // One player at a time: the menu's own music stops.
+            if (m_audio.isPlaying()) m_audio.togglePlayPause();
+            m_config.musicEnabled = false;
+            persistMusicPlaybackState(false);
+            m_config.save();
+            const Result rc = switubeIpcBrowsePlay(
+                header.generation, items[static_cast<std::size_t>(found)].index);
+            if (R_SUCCEEDED(rc)) {
+                m_switubeMusicActive = true;
+                DebugLog::log("[yt-resume] playing '%s'", m_ytResumeTitle.c_str());
+            } else {
+                DebugLog::log("[yt-resume] play failed 0x%08X",
+                              static_cast<unsigned>(rc));
+            }
+            finishYouTubeMusicResume();
+            return;
+        }
+    }
+    if (m_ytResumeElapsed > 12.f) {
+        DebugLog::log("[yt-resume] no downloaded match for '%s'",
+                      m_ytResumeTitle.c_str());
+        finishYouTubeMusicResume();
+    }
 }
 
 
@@ -10341,14 +10657,14 @@ void WiiUMenuApp::restoreFrameTapBrowse(const char* reason) {
     DebugLog::log("[ft-headroom] restore browse (%s)", reason ? reason : "-");
 }
 
-void WiiUMenuApp::tickFrameTap(float dt) {
+void WiiUMenuApp::tickFrameTap(float dt, bool scrolling) {
     // FT asks via file while waiting for binders (cold-boot seed fallback).
     // Opening it on the SD every frame cost the UI thread an SD round trip at
     // 60 Hz: poll it, fast while a cold-boot remount is armed, else once a second.
     m_ftRemountFilePollSec += dt;
     const float remountFilePollSec =
         (m_ftCaptureRemountNeeded && !m_ftCaptureRemountDone) ? 0.1f : 1.0f;
-    if (m_ftRemountFilePollSec >= remountFilePollSec) {
+    if (!scrolling && m_ftRemountFilePollSec >= remountFilePollSec) {
         m_ftRemountFilePollSec = 0.f;
         m_ftAsksRemountFile = false;
         if (FILE* f = std::fopen("sdmc:/config/switch-frame-tap/need_capture_remount", "rb")) {
@@ -10362,7 +10678,7 @@ void WiiUMenuApp::tickFrameTap(float dt) {
     const float pollMs = m_frameTapStatus.needsHeadroom() || m_ftHeadroomHoldActive
         || ftAsksRemount || (m_ftCaptureRemountNeeded && !m_ftCaptureRemountDone)
         ? 100.f : 500.f;
-    m_frameTapStatus.probe(dt, pollMs);
+    m_frameTapStatus.probe(dt, pollMs, !scrolling);
     const bool viewer = m_frameTapStatus.viewerConnected();
     // Remount only when FT asks (need_capture_remount) or a viewer connects
     // after a cold-boot arm. Firing on "sftap appeared" alone flashes HOME
@@ -10500,7 +10816,7 @@ void WiiUMenuApp::onUpdateAwake(float dt) {
     } else {
         const bool hideHome = (m_allAppsScreen && m_allAppsScreen->isOpaque()) ||
             (m_settings && m_settings->isActive() &&
-             m_settings->fullscreenPanel() && m_settings->hasBackdropSnapshot());
+             m_settings->coversFullscreenHome());
         if (hideHome != m_fullscreenHomeHidden) {
             m_fullscreenHomeHidden = hideHome;
             if (m_bgLayer) m_bgLayer->setVisible(!hideHome);
@@ -10530,7 +10846,11 @@ void WiiUMenuApp::onUpdateAwake(float dt) {
         }
     }
 
-    tickFrameTap(dt);
+    // One scroll read for the whole frame: while the row moves, the SD polls and
+    // GPU uploads below wait for the next resting frame.
+    const bool scrollMotion = scrollMotionActive();
+    tickFrameTap(dt, scrollMotion);
+    tickYouTubeMusicResume(dt);
     // Plus / Minus arm here (before the grace tick) so solo taps share the same
     // first-frame timing as L/R/Y/ZL/ZR actions armed during dispatchInput.
     if (handleAccessibilityToggleCombo()) {
@@ -10580,7 +10900,11 @@ void WiiUMenuApp::onUpdateAwake(float dt) {
         armHomeChordShortcut(HomeChordShortcut::AllApps);
     }
     tickHomeChordShortcutGuards(dt);
-    tickMemInventory(dt);
+    // The inventory recheck opens a flag file on the SD card. One SD round trip
+    // costs a whole frame, so keep it off the scroll path: it runs on the next
+    // resting frame and the timer keeps accumulating meanwhile.
+    if (!scrollMotion)
+        tickMemInventory(dt);
 
     updateLeaveSplashHandoff(dt);
     pollDeferredLeaveCapture();
@@ -10589,7 +10913,6 @@ void WiiUMenuApp::onUpdateAwake(float dt) {
     // Widget-owned images are intentionally managed before recording the next
     // frame. This is the only safe point to retire Deko textures from pages
     // that have left the screen and to warm the next page.
-    const bool scrollMotion = scrollMotionActive();
     if (m_background) {
         m_background->setScrollActive(scrollMotion);
         m_background->setCarouselActive(carouselMotionActive());
@@ -10768,8 +11091,13 @@ void WiiUMenuApp::onUpdateAwake(float dt) {
         }
     }
 
-    pumpFolderPeekComposites();
-    trimFolderArtCachesDrip();
+    // Both of these upload or retire GPU textures. A finished bake landing on a
+    // moving frame shows up as one long frame, so they run on the next resting
+    // frame instead; the work is incremental and loses nothing by waiting.
+    if (!scrollMotion) {
+        pumpFolderPeekComposites();
+        trimFolderArtCachesDrip();
+    }
 
     if (m_deferBackdropPreloadSec > 0.f)
         m_deferBackdropPreloadSec = std::max(0.f, m_deferBackdropPreloadSec - dt);
@@ -11487,8 +11815,8 @@ void WiiUMenuApp::onUpdateAwake(float dt) {
     if (m_pinIconRetryFrames > 0 && --m_pinIconRetryFrames <= 0) {
         m_pinIconRetryFrames = 0;
         refreshPinnedIcons();
-        if (--m_pinIconRetryAttempts > 0)
-            m_pinIconRetryFrames = 120;
+        if (--m_pinIconRetryAttempts <= 0)
+            m_pinIconRetryFrames = 0;
     }
 
     bool debugTouchBlocked = false;
@@ -11528,7 +11856,10 @@ void WiiUMenuApp::onUpdateAwake(float dt) {
         && !(m_controllerTest && m_controllerTest->isActive())
         && !(m_profileCarousel && m_profileCarousel->isActive())
         && !(m_userSelect && m_userSelect->isActive())
-        && !panelsOwnInput()
+        // The YouTube Music screen needs its own touch: handleTouch() sends
+        // it there and returns before any HOME handling. Only the Discord
+        // panel keeps its own touch path.
+        && !(m_discordPanel && m_discordPanel->isActive())
         && !(m_progressDialog && m_progressDialog->isActive()))
     {
         handleTouch(dt);
@@ -13424,8 +13755,198 @@ void WiiUMenuApp::layoutHomeInfoCard() {
         return;
     const float canvasW = m_layoutMetrics.logicalW();
     const float width = std::min(kInfoCardW, std::max(320.f, canvasW - 56.f));
-    m_infoCard->setRect({(canvasW - width) * 0.5f,
-                         homeInfoCardTop(), width, kInfoCardH});
+    const nxui::Rect target{(canvasW - width) * 0.5f,
+                            homeInfoCardTop(), width, kInfoCardH};
+    const nxui::Rect& current = m_infoCard->rect();
+    if (current.x == target.x && current.y == target.y
+        && current.width == target.width && current.height == target.height)
+        return;
+    m_infoCard->setRect(target);
+}
+
+void WiiUMenuApp::invalidateHomeInfoCardIcon(std::uint64_t titleId) {
+    if (titleId == 0)
+        return;
+    const auto cached = m_infoCardIconCache.find(titleId);
+    if (cached != m_infoCardIconCache.end()) {
+        // Keep the GPU slot for reuse instead of allocating a new texture when
+        // the replacement icon is ready.
+        if (cached->second.texture) {
+            m_infoCardIconFree.push_back(std::move(cached->second.texture));
+            if (m_infoCardIconFree.size() > 4)
+                m_infoCardIconFree.erase(m_infoCardIconFree.begin());
+        }
+        m_infoCardIconCache.erase(cached);
+    }
+    m_infoCardIconOrder.erase(
+        std::remove(m_infoCardIconOrder.begin(), m_infoCardIconOrder.end(),
+                    titleId),
+        m_infoCardIconOrder.end());
+    m_infoCardIconRetryAt.erase(titleId);
+    m_infoCardVersionCache.erase(titleId);
+    // The card may still point at the recycled slot before its next sync.
+    // Clear it now so no draw can show the old image.
+    if (m_infoCard)
+        m_infoCard->setCover(nullptr);
+    m_infoCardInfoCover = nullptr;
+    if (m_infoCardInfoTitleId == titleId) {
+        m_infoCardInfoValid = false;
+        m_infoCardVersion.clear();
+        m_infoCardVersionTitleId = 0;
+    }
+}
+
+nxui::Texture* WiiUMenuApp::homeInfoCardSquareIcon(std::uint64_t titleId) {
+    if (titleId == 0)
+        return nullptr;
+
+    // A loaded square icon is reused on every revisit. Move it to the back of
+    // the order list so the eight least recently used icons are evicted.
+    auto cached = m_infoCardIconCache.find(titleId);
+    if (cached != m_infoCardIconCache.end()) {
+        const auto orderIt = std::find(m_infoCardIconOrder.begin(),
+                                       m_infoCardIconOrder.end(), titleId);
+        if (orderIt != m_infoCardIconOrder.end()) {
+            m_infoCardIconOrder.erase(orderIt);
+            m_infoCardIconOrder.push_back(titleId);
+        }
+        if (titleId == m_infoCardInfoTitleId) {
+            m_infoCardVersion = cached->second.version;
+            m_infoCardVersionTitleId = titleId;
+        }
+        return cached->second.texture.get();
+    }
+
+    const auto now = std::chrono::duration<double>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    const auto retry = m_infoCardIconRetryAt.find(titleId);
+    if (retry != m_infoCardIconRetryAt.end()) {
+        if (now < retry->second)
+            return nullptr;
+        m_infoCardIconRetryAt.erase(retry);
+    }
+
+    // Finish at most one load per frame. A new focus never waits for an older
+    // title: their loads run in parallel and stale results still fill the cache.
+    for (auto it = m_infoCardIconLoads.begin();
+         it != m_infoCardIconLoads.end(); ++it) {
+        if (it->future.wait_for(std::chrono::seconds(0))
+            != std::future_status::ready)
+            continue;
+
+        PendingInfoCardIcon pending = std::move(*it);
+        m_infoCardIconLoads.erase(it);
+
+        InfoCardIconLoad result;
+        bool failed = false;
+        try {
+            result = pending.future.get();
+        } catch (...) {
+            failed = true;
+        }
+        const std::uint64_t doneTitle = pending.titleId;
+        if (!failed) {
+            if (m_infoCardVersionCache.size() >= 64)
+                m_infoCardVersionCache.erase(m_infoCardVersionCache.begin());
+            m_infoCardVersionCache[doneTitle] = result.version;
+            if (doneTitle == titleId) {
+                m_infoCardVersion = result.version;
+                m_infoCardVersionTitleId = doneTitle;
+            }
+        }
+
+        if (!failed && !result.icon.rgba.empty()) {
+            std::unique_ptr<nxui::Texture> texture;
+            if (!m_infoCardIconFree.empty()) {
+                texture = std::move(m_infoCardIconFree.back());
+                m_infoCardIconFree.pop_back();
+            } else {
+                texture = std::make_unique<nxui::Texture>();
+            }
+            if (texture->loadFromPixels(
+                    app().gpu(), app().renderer(), result.icon.rgba.data(),
+                    result.icon.w, result.icon.h)) {
+                constexpr std::size_t kIconCacheSize = 8;
+                while (m_infoCardIconCache.size() >= kIconCacheSize
+                       && !m_infoCardIconOrder.empty()) {
+                    const std::uint64_t oldest = m_infoCardIconOrder.front();
+                    m_infoCardIconOrder.erase(m_infoCardIconOrder.begin());
+                    const auto evicted = m_infoCardIconCache.find(oldest);
+                    if (evicted != m_infoCardIconCache.end()) {
+                        if (evicted->second.texture) {
+                            m_infoCardIconFree.push_back(
+                                std::move(evicted->second.texture));
+                            if (m_infoCardIconFree.size() > 4)
+                                m_infoCardIconFree.erase(
+                                    m_infoCardIconFree.begin());
+                        }
+                        m_infoCardIconCache.erase(evicted);
+                    }
+                }
+                nxui::Texture* raw = texture.get();
+                m_infoCardIconCache.emplace(
+                    doneTitle,
+                    InfoCardIconEntry{std::move(texture), result.version});
+                m_infoCardIconOrder.push_back(doneTitle);
+                m_infoCardIconRetryAt.erase(doneTitle);
+                if (doneTitle == titleId)
+                    return raw;
+                break; // one GPU upload per frame at most
+            }
+        }
+
+        if (doneTitle == titleId) {
+            // Cache miss or a bad image: try again later, not every frame.
+            m_infoCardIconCache.erase(doneTitle);
+            m_infoCardIconOrder.erase(
+                std::remove(m_infoCardIconOrder.begin(),
+                            m_infoCardIconOrder.end(), doneTitle),
+                m_infoCardIconOrder.end());
+            m_infoCardIconRetryAt[doneTitle] = now + 3.0;
+            return nullptr;
+        }
+        break;
+    }
+
+    // The focused title may already have its own load in flight.
+    for (const auto& pending : m_infoCardIconLoads) {
+        if (pending.titleId == titleId)
+            return nullptr;
+    }
+    constexpr std::size_t kMaxParallelLoads = 3;
+    if (m_infoCardIconLoads.size() >= kMaxParallelLoads)
+        return nullptr;
+
+    PendingInfoCardIcon pending;
+    pending.titleId = titleId;
+    try {
+        pending.future = std::async(std::launch::async, [this, titleId]() {
+            InfoCardIconLoad result;
+            // Use the All Apps loader: it falls back to the console's control
+            // data when the SD cache has no icon yet.
+            const auto bytes = loadAllAppsIconData(titleId);
+            if (!bytes.empty()) {
+                // The card draws this at 80 logical pixels (about 120 at the
+                // largest scale). 128 is sharp and uploads less than 192.
+                result.icon = IconStreamer::decodeIconData(
+                    bytes, false, 128, 128);
+            }
+#ifdef SWITCHU_MENU
+            // Read the version beside the icon. This was a synchronous SD read
+            // on the render thread whenever the row stopped.
+            switchu::control_cache::Meta meta{};
+            if (switchu::control_cache::readMeta(titleId, meta)
+                && meta.display_version[0] != '\0')
+                result.version = std::string("v") + meta.display_version;
+#endif
+            return result;
+        });
+    } catch (...) {
+        m_infoCardIconRetryAt[titleId] = now + 3.0;
+        return nullptr;
+    }
+    m_infoCardIconLoads.push_back(std::move(pending));
+    return nullptr;
 }
 
 void WiiUMenuApp::syncHomeInfoCard() {
@@ -13471,61 +13992,90 @@ void WiiUMenuApp::syncHomeInfoCard() {
         return;
     }
 
-    nxui::Texture* cover = icon->tallGamePoster();
-    if (!cover)
-        cover = icon->texture();
-
-    // Keep the plate on screen while the row moves, and follow its artwork so
-    // the preview is not stale, but defer every string, accessibility and
-    // play-time rebuild until the row settles. Those rebuilds were the hitch
-    // users saw on each crossed tile; the cover pointer alone is free.
+    const std::uint64_t titleId = icon->titleId();
     const bool rowMoving = m_grid && m_grid->isDynamicLine()
         && m_grid->lineMotionSpeed() > 0.02f;
-    if (allowed && rowMoving && !cardFocused) {
-        m_infoCard->setFocusable(false);
-        if (m_infoCard->isVisible())
-            m_infoCard->setCover(cover);
-        return;
+
+    // The card draws only the game's square icon. Never use the tile texture
+    // here: in single-row mode that texture is a tall poster. While an icon
+    // loads, the card shows its own square placeholder, not the poster.
+    // Start decodes only after the row settles, so scrolling starts no work.
+    nxui::Texture* cover = nullptr;
+    if (!rowMoving) {
+        cover = homeInfoCardSquareIcon(titleId);
+    } else {
+        const auto cachedIcon = m_infoCardIconCache.find(titleId);
+        if (cachedIcon != m_infoCardIconCache.end())
+            cover = cachedIcon->second.texture.get();
+    }
+    if (!cover) {
+        // Some layouts already hold a square icon in the tile texture. Use it
+        // without decoding, but reject the tall poster by its shape. This keeps
+        // the card square and avoids a placeholder while a poster tile would
+        // otherwise be the only art available.
+        nxui::Texture* tile = icon->texture();
+        if (tile && tile->valid() && !icon->usesPosterFrame()
+            && tile->width() == tile->height())
+            cover = tile;
     }
 
-    const std::uint64_t titleId = icon->titleId();
+    // The card name must match the focused tile during the scroll. Version
+    // metadata is read on the icon worker, never on this render thread.
     if (titleId != m_infoCardVersionTitleId) {
-        m_infoCardVersionTitleId = titleId;
-        m_infoCardVersion.clear();
-#ifdef SWITCHU_MENU
-        switchu::control_cache::Meta meta{};
-        if (switchu::control_cache::readMeta(titleId, meta)
-            && meta.display_version[0] != '\0')
-            m_infoCardVersion = std::string("v") + meta.display_version;
-#endif
+        const auto cachedVersion = m_infoCardVersionCache.find(titleId);
+        if (cachedVersion != m_infoCardVersionCache.end()) {
+            m_infoCardVersion = cachedVersion->second;
+            m_infoCardVersionTitleId = titleId;
+        } else {
+            const auto cachedIcon = m_infoCardIconCache.find(titleId);
+            if (cachedIcon != m_infoCardIconCache.end()) {
+                m_infoCardVersion = cachedIcon->second.version;
+                m_infoCardVersionTitleId = titleId;
+            } else {
+                m_infoCardVersion.clear();
+                // Do not leave an old tile's id here: a later visit could skip
+                // the worker result and keep an empty version chip.
+                m_infoCardVersionTitleId = 0;
+            }
+        }
     }
 
     const std::uint64_t seconds = switchu::playtime::secondsFor(titleId);
     const bool moreSelected = m_infoCard->moreSelected();
+    const std::string& cardTitle = icon->title();
     if (!m_infoCardInfoValid
         || titleId != m_infoCardInfoTitleId
         || seconds != m_infoCardInfoSeconds
-        || cover != m_infoCardInfoCover
+        || cardTitle != m_infoCardInfoName
+        || m_infoCardVersion != m_infoCardInfoVersion
         || moreSelected != m_infoCardInfoMore) {
         auto& i18n = nxui::I18n::instance();
         const std::string playtime = formatCardPlaytime(seconds);
         const std::string state = seconds >= 60ULL
             ? i18n.tr("home.info.played", "Played")
             : i18n.tr("home.info.never_played", "Never played");
-        m_infoCard->setInfo(cover, icon->title(), playtime, state,
+        m_infoCard->setInfo(cover, cardTitle, playtime, state,
                             m_infoCardVersion, i18n.tr("home.info.play", "Play"));
-        m_infoCard->setAccessibilityLabel(icon->title());
+        m_infoCard->setAccessibilityLabel(cardTitle);
         m_infoCard->setAccessibilityHint(moreSelected
             ? i18n.tr("home.info.options_hint", "Press A for game options")
             : i18n.tr("home.info.play_hint", "Press A to play"));
         m_infoCardInfoTitleId = titleId;
         m_infoCardInfoSeconds = seconds;
-        m_infoCardInfoCover = cover;
+        m_infoCardInfoName = cardTitle;
+        m_infoCardInfoVersion = m_infoCardVersion;
         m_infoCardInfoMore = moreSelected;
         m_infoCardInfoValid = true;
+    } else if (cover != m_infoCardInfoCover) {
+        // A texture pointer swap does not change any string. Hand it to the card
+        // without invalidating the text cache, which was the settle hitch.
+        m_infoCard->setCover(cover);
     }
+    m_infoCardInfoCover = cover;
     m_infoCard->setVisible(true);
-    m_infoCard->setFocusable(true);
+    // Keep the card out of the focus chain while the row moves. It comes back
+    // as soon as the row stops so the user can drop down to Play.
+    m_infoCard->setFocusable(!rowMoving || cardFocused);
 
     // UP returns to the row's focused tile; the other directions stay put so
     // the card cannot throw focus into the sidebars.

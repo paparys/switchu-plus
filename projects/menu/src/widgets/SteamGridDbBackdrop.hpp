@@ -158,7 +158,7 @@ private:
     // Canvas / blur changes need the focused hero decoded and uploaded again.
     // Sliders fire on every step, so the work waits for the value to settle.
     void applyPendingSettingsRework();
-    void beginCrossfade(int nextSet, std::uint64_t titleId);
+    void beginCrossfade(int nextSet, std::uint64_t titleId, bool quick = false);
     // Hero fade, advanced from real elapsed seconds instead of an
     // AnimatedFloat: an AnimatedFloat tween is also stepped by
     // AnimationManager every frame, which ran the fade at twice the
@@ -223,6 +223,10 @@ private:
     nxui::Rect m_logoArea{370.f, 149.f, 540.f, 150.f};
     bool m_showLogo = true;
     bool m_showPreviousDuringCrossfade = false;
+    // While the row is scrolling past titles without hero art, keep the last
+    // hero instead of fading to the wallpaper at every step. The fade waits
+    // until the selection settles.
+    bool m_pendingNoArtworkClear = false;
     // After Flip-Grip / canvas aspect change: keep the last hero on screen
     // until the new-size decode uploads (avoids a theme-background hole).
     bool m_holdDisplayedHero = false;

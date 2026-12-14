@@ -17,6 +17,9 @@ public:
         m_gradientA = a;
         m_gradientB = b;
     }
+    // Settings uses one calm accent ring instead of the HOME highlight
+    // gradient. The rest of the menu keeps the shared gradient.
+    void setUseSharedGradient(bool enabled) { m_useSharedGradient = enabled; }
     void setCornerRadius(float r)  { m_cornerRadius.setImmediate(r); }
     void setBorderWidth(float w)   { m_borderWidth = w; }
     void setMotionPaused(bool paused);
@@ -39,6 +42,7 @@ private:
     nxui::Color m_gradientA {0.f, 0.75f, 1.f, 1.f};
     nxui::Color m_gradientB {0.65f, 0.40f, 1.f, 1.f};
     bool  m_gradient = false;
+    bool  m_useSharedGradient = true;
     float m_borderWidth  = 3.f;
     float m_time = 0.f;
     float m_waveSpeed = 3.5f;
