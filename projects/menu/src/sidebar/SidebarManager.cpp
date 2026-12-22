@@ -56,6 +56,10 @@ std::string joinPath(const std::string& base, const std::string& name) {
     return base + "/" + name;
 }
 
+bool optionalShortcutShown(bool requested, bool actionPresent, bool iconAvailable) {
+    return requested && actionPresent && iconAvailable;
+}
+
 } // namespace
 
 
@@ -113,6 +117,11 @@ void SidebarManager::build(nxui::GpuDevice& gpu, nxui::Renderer& ren,
 
     m_leftButtons.clear();
     m_rightButtons.clear();
+    m_allLeftButtons.clear();
+    m_allRightButtons.clear();
+    m_glyphButtons.fill(nullptr);
+    m_youtubeButton.reset();
+    m_discordButton.reset();
     m_settingsButton = nullptr;
     m_allAppsButton  = nullptr;
     m_themeShopButton = nullptr;
@@ -120,6 +129,7 @@ void SidebarManager::build(nxui::GpuDevice& gpu, nxui::Renderer& ren,
     m_buttonGlides.clear();
     m_layoutArranged = false;
     m_anims.clear();
+    m_deferredAssets = DeferredAssets{};
     // Never clear this: every AppletButton stores &m_icons[i], so clearing
     // destroys the textures they point at and the next load writes new glyphs
     // into storage the buttons no longer reference. Size it once, in place.
@@ -144,48 +154,59 @@ void SidebarManager::build(nxui::GpuDevice& gpu, nxui::Renderer& ren,
     {
         auto album = makeBtn(&m_icons[0], "sidebar.album", "Album", actions.onAlbum);
         m_albumButton = album.get();
+        m_glyphButtons[0] = album.get();
         album->setRect({leftX, leftStartY + 0.f * (btnSize + gap), btnSize, btnSize});
-        m_leftButtons.push_back(std::move(album));
+        m_allLeftButtons.push_back(std::move(album));
 
         auto miiEditor = makeBtn(&m_icons[1], "sidebar.mii_editor", "Mii Editor", actions.onMiiEditor);
+        m_glyphButtons[1] = miiEditor.get();
         miiEditor->setRect({leftX, leftStartY + 1.f * (btnSize + gap), btnSize, btnSize});
-        m_leftButtons.push_back(std::move(miiEditor));
+        m_allLeftButtons.push_back(std::move(miiEditor));
 
         auto allApps = makeBtn(&m_icons[6], "sidebar.all_apps", "All Apps", actions.onAllApps);
         m_allAppsButton = allApps.get();
+        m_glyphButtons[6] = allApps.get();
         allApps->setRect({leftX, leftStartY + 2.f * (btnSize + gap), btnSize, btnSize});
-        m_leftButtons.push_back(std::move(allApps));
+        m_allLeftButtons.push_back(std::move(allApps));
 
         auto settings = makeBtn(&m_icons[5], "sidebar.settings", "Settings", actions.onSettings);
         m_settingsButton = settings.get();
+        m_glyphButtons[5] = settings.get();
         settings->setRect({leftX, leftStartY + 3.f * (btnSize + gap), btnSize, btnSize});
-        m_leftButtons.push_back(std::move(settings));
+        m_allLeftButtons.push_back(std::move(settings));
 
         auto youtube = makeBtn(&m_icons[7], "sidebar.youtube_music", "YouTube Music",
                                actions.onYouTubeMusic);
+        m_youtubeButton = youtube;
+        m_glyphButtons[7] = youtube.get();
         youtube->setRect({leftX, leftStartY + 4.f * (btnSize + gap), btnSize, btnSize});
-        m_leftButtons.push_back(std::move(youtube));
+        m_allLeftButtons.push_back(std::move(youtube));
     }
 
     {
         auto ctrl = makeBtn(&m_icons[2], "sidebar.controllers", "Controllers", actions.onControllers);
+        m_glyphButtons[2] = ctrl.get();
         ctrl->setRect({rightX, rightStartY + 0.f * (btnSize + gap), btnSize, btnSize});
-        m_rightButtons.push_back(std::move(ctrl));
+        m_allRightButtons.push_back(std::move(ctrl));
 
         // Theme Shop middle / Discord / Power (Sleep) bottom — matches left
         // stack rhythm (utility → destination → system action).
         auto themeShop = makeBtn(&m_icons[4], "sidebar.theme_shop", "Theme Shop", actions.onMiiverse);
         m_themeShopButton = themeShop.get();
+        m_glyphButtons[4] = themeShop.get();
         themeShop->setRect({rightX, rightStartY + 1.f * (btnSize + gap), btnSize, btnSize});
-        m_rightButtons.push_back(std::move(themeShop));
+        m_allRightButtons.push_back(std::move(themeShop));
 
         auto discord = makeBtn(&m_icons[8], "sidebar.discord", "Discord", actions.onDiscord);
+        m_discordButton = discord;
+        m_glyphButtons[8] = discord.get();
         discord->setRect({rightX, rightStartY + 2.f * (btnSize + gap), btnSize, btnSize});
-        m_rightButtons.push_back(std::move(discord));
+        m_allRightButtons.push_back(std::move(discord));
 
         auto sleep = makeBtn(&m_icons[3], "sidebar.sleep", "Sleep", actions.onSleep);
+        m_glyphButtons[3] = sleep.get();
         sleep->setRect({rightX, rightStartY + 3.f * (btnSize + gap), btnSize, btnSize});
-        m_rightButtons.push_back(std::move(sleep));
+        m_allRightButtons.push_back(std::move(sleep));
     }
 
     // Remember the stock applets so the pinned sockets below stay independent of
@@ -205,6 +226,26 @@ void SidebarManager::build(nxui::GpuDevice& gpu, nxui::Renderer& ren,
     }
     m_visiblePins = 0;
 
+    // Apply the optional shortcuts before the first arrangement so the active
+    // lists never include a shortcut that should stay hidden.
+    m_youtubeActionPresent = static_cast<bool>(actions.onYouTubeMusic);
+    m_discordActionPresent = static_cast<bool>(actions.onDiscord);
+    if (m_youtubeButton) {
+        const bool show = optionalShortcutShown(m_showYouTubeShortcut,
+                                                m_youtubeActionPresent,
+                                                m_youtubeIconAvailable);
+        m_youtubeButton->setVisible(show);
+        m_youtubeButton->setFocusable(show);
+    }
+    if (m_discordButton) {
+        const bool show = optionalShortcutShown(m_showDiscordShortcut,
+                                                m_discordActionPresent,
+                                                m_discordIconAvailable);
+        m_discordButton->setVisible(show);
+        m_discordButton->setFocusable(show);
+    }
+    refreshActiveButtons();
+
     if (!m_leftButtons.empty()) {
         m_leftButtons.front()->setCustomNavigation(nxui::FocusDirection::UP, m_leftButtons.front().get());
         m_leftButtons.back()->setCustomNavigation(nxui::FocusDirection::DOWN, m_leftButtons.back().get());
@@ -220,6 +261,50 @@ void SidebarManager::build(nxui::GpuDevice& gpu, nxui::Renderer& ren,
     (void)gpu;
     (void)ren;
     (void)assetsBase;
+}
+
+void SidebarManager::refreshActiveButtons() {
+    m_leftButtons.clear();
+    m_rightButtons.clear();
+    for (const auto& btn : m_allLeftButtons)
+        if (btn && btn->isVisible()) m_leftButtons.push_back(btn);
+    for (const auto& btn : m_allRightButtons)
+        if (btn && btn->isVisible()) m_rightButtons.push_back(btn);
+}
+
+void SidebarManager::updateOptionalButtons() {
+    const bool showYouTube = optionalShortcutShown(m_showYouTubeShortcut,
+                                                   m_youtubeActionPresent,
+                                                   m_youtubeIconAvailable);
+    const bool showDiscord = optionalShortcutShown(m_showDiscordShortcut,
+                                                   m_discordActionPresent,
+                                                   m_discordIconAvailable);
+    bool changed = false;
+    auto apply = [&](const std::shared_ptr<AppletButton>& btn, bool show) {
+        if (!btn) return;
+        if (btn->isVisible() == show && btn->isFocusable() == show)
+            return;
+        btn->setVisible(show);
+        btn->setFocusable(show);
+        changed = true;
+    };
+    apply(m_youtubeButton, showYouTube);
+    apply(m_discordButton, showDiscord);
+    if (!changed)
+        return;
+    refreshActiveButtons();
+    if (m_layoutArranged)
+        setDynamicLineLayout(m_dynamicLine, false);
+    else
+        syncStripPlateGeometry();
+}
+
+void SidebarManager::setOptionalShortcutsVisible(bool youtube, bool discord) {
+    if (m_showYouTubeShortcut == youtube && m_showDiscordShortcut == discord)
+        return;
+    m_showYouTubeShortcut = youtube;
+    m_showDiscordShortcut = discord;
+    updateOptionalButtons();
 }
 
 void SidebarManager::glideButtonTo(AppletButton* button, const nxui::Rect& target,
@@ -273,6 +358,42 @@ void SidebarManager::updateButtonGlides(float dt) {
     }
 }
 
+static nxui::Color switchShortcutAccent(const std::string& label, int index) {
+    std::string l;
+    l.reserve(label.size());
+    for (char c : label) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        l.push_back(c);
+    }
+    if (l.find("album") != std::string::npos)       return {0.20f, 0.55f, 0.96f, 1.f};
+    if (l.find("setting") != std::string::npos)     return {0.10f, 0.74f, 0.67f, 1.f};
+    if (l.find("sleep") != std::string::npos
+        || l.find("power") != std::string::npos)   return {0.48f, 0.51f, 0.56f, 1.f};
+    if (l.find("controller") != std::string::npos) return {0.56f, 0.59f, 0.64f, 1.f};
+    if (l.find("theme") != std::string::npos)      return {1.00f, 0.66f, 0.14f, 1.f};
+    if (l.find("mii") != std::string::npos)        return {1.00f, 0.57f, 0.20f, 1.f};
+    if (l.find("youtube") != std::string::npos)    return {1.00f, 0.26f, 0.27f, 1.f};
+    if (l.find("discord") != std::string::npos)    return {0.36f, 0.40f, 0.95f, 1.f};
+    if (l.find("all apps") != std::string::npos)   return {0.96f, 0.29f, 0.36f, 1.f};
+    if (l.find("search") != std::string::npos)     return {0.20f, 0.55f, 0.95f, 1.f};
+    static const nxui::Color kPalette[] = {
+        {1.00f, 0.32f, 0.40f, 1.f}, {1.00f, 0.72f, 0.20f, 1.f},
+        {0.95f, 0.55f, 0.20f, 1.f}, {0.35f, 0.55f, 0.95f, 1.f},
+    };
+    return kPalette[static_cast<std::size_t>(index < 0 ? 0 : index) % 4];
+}
+
+void SidebarManager::setSwitchMode(bool enabled) {
+    if (m_switchMode == enabled)
+        return;
+    m_switchMode = enabled;
+    applyChromeToButtons();
+    applyPaddingToButtons();
+    if (m_layoutArranged && (!m_leftButtons.empty() || !m_rightButtons.empty()))
+        setDynamicLineLayout(m_dynamicLine, false);
+    syncStripPlateGeometry();
+}
+
 void SidebarManager::setDynamicLineLayout(bool enabled, bool animate) {
     m_dynamicLine = enabled;
     std::vector<AppletButton*> ordered;
@@ -320,6 +441,58 @@ void SidebarManager::setDynamicLineLayout(bool enabled, bool animate) {
     // Portrait single-row: own row under the HUD — 3 left + 3 right groups
     // (avoids colliding with clock / orientation / battery).
     const bool portrait = m_canvasH > m_canvasW + 0.5f;
+    if (enabled && m_switchMode) {
+        std::vector<AppletButton*> chain;
+        chain.reserve(ordered.size() + m_pinButtons.size());
+        for (auto* button : ordered)
+            if (button) chain.push_back(button);
+        for (auto& btn : m_pinButtons)
+            if (btn && btn->isVisible()) chain.push_back(btn.get());
+        if (m_searchBar) {
+            m_searchBar->setVisible(false);
+            m_searchBar->setRect({0.f, 0.f, 0.f, 0.f});
+        }
+        m_visiblePins = 0;
+        for (auto& btn : m_pinButtons)
+            if (btn && btn->isVisible()) ++m_visiblePins;
+        if (chain.empty()) {
+            syncStripPlateGeometry();
+            return;
+        }
+        float size = portrait ? 58.f : 66.f;
+        float gap = portrait ? 16.f : 22.f;
+        const float maxW = std::max(1.f, m_canvasW - 40.f);
+        auto spanOf = [&]() {
+            return static_cast<float>(chain.size()) * size
+                + std::max(0.f, static_cast<float>(chain.size()) - 1.f) * gap;
+        };
+        float span = spanOf();
+        if (span > maxW) {
+            const float fit = maxW / span;
+            size = std::max(36.f, size * fit);
+            gap = std::max(8.f, gap * fit);
+            span = spanOf();
+        }
+        float x = (m_canvasW - span) * 0.5f;
+        const float y = portrait ? (m_canvasH * 0.78f) : (m_canvasH - 150.f);
+        int order = 0;
+        for (auto* button : chain) {
+            place(button, {x, y, size, size}, order++);
+            button->setCornerRadius(size * 0.5f);
+            button->setPadding(size * 0.16f);
+            x += size + gap;
+        }
+        for (std::size_t i = 0; i < chain.size(); ++i) {
+            nxui::Widget* left = chain[(i + chain.size() - 1) % chain.size()];
+            nxui::Widget* right = chain[(i + 1) % chain.size()];
+            chain[i]->setCustomNavigation(nxui::FocusDirection::LEFT, left);
+            chain[i]->setCustomNavigation(nxui::FocusDirection::RIGHT, right);
+            chain[i]->setCustomNavigation(nxui::FocusDirection::UP, nullptr);
+            chain[i]->setCustomNavigation(nxui::FocusDirection::DOWN, nullptr);
+        }
+        syncStripPlateGeometry();
+        return;
+    }
     if (enabled) {
         if (portrait) {
             // A 720-wide canvas has no room for the landscape cluster anchors
@@ -804,6 +977,22 @@ void SidebarManager::setDynamicLineDownAction(std::function<void()> action) {
     configure(m_searchBar.get());
 }
 
+void SidebarManager::setDynamicLineUpAction(std::function<void()> action) {
+    auto configure = [&action](nxui::Widget* button) {
+        if (!button)
+            return;
+        button->setCustomNavigation(nxui::FocusDirection::UP, nullptr);
+        button->removeAction(static_cast<uint64_t>(nxui::Button::DUp));
+        button->removeAction(static_cast<uint64_t>(nxui::Button::LStickU));
+        button->removeAction(static_cast<uint64_t>(nxui::Button::RStickU));
+        if (action)
+            button->addDirectionAction(nxui::FocusDirection::UP, action);
+    };
+    for (auto& button : m_leftButtons) configure(button.get());
+    for (auto& button : m_rightButtons) configure(button.get());
+    configure(m_searchBar.get());
+}
+
 void SidebarManager::setDynamicLineUpTarget(nxui::Widget* target) {
     for (auto& button : m_leftButtons)
         button->setCustomNavigation(nxui::FocusDirection::UP, target);
@@ -892,7 +1081,10 @@ void SidebarManager::loadAssets(nxui::GpuDevice& gpu, nxui::Renderer& ren,
                                 const std::string& assetsBase,
                                 const std::string& customIconsBase,
                                 const std::string& iconPackId) {
-    gpu.waitIdle();
+    // A synchronous reload supersedes any incremental one still running.
+    m_deferredAssets.active = false;
+    // Texture retirement is deferred, so reloading glyphs and animations does
+    // not need to drain the GPU queue here.
 
     // Pack glyphs live under icons/<pack>/ with per-file fallback to icons/default.
     // Theme customIconsBase still wins when present.
@@ -912,7 +1104,8 @@ void SidebarManager::loadAssets(nxui::GpuDevice& gpu, nxui::Renderer& ren,
     };
     // Parallel to iconFiles / button order: true when the loaded glyph is mono.
     std::array<bool, kSidebarIconCount> iconAdaptive{};
-    auto loadIconTexture = [&](int iconIdx, const char* fileName) {
+    auto loadIconTexture = [&](int iconIdx, const char* fileName) -> bool {
+        const bool optionalIcon = (iconIdx == 7 || iconIdx == 8);
         auto tryPath = [&](const std::string& path) -> bool {
             bool adaptive = false;
             float meanLuma = 0.5f;
@@ -930,21 +1123,45 @@ void SidebarManager::loadAssets(nxui::GpuDevice& gpu, nxui::Renderer& ren,
             std::string customPath = joinPath(customIconsBase, fileName);
             if (pathExists(customPath)) {
                 if (tryPath(customPath))
-                    return;
+                    return true;
                 DebugLog::log("[sidebar-assets] custom icon load failed, falling back: %s",
                               customPath.c_str());
             }
         }
 
-        const std::string fallbackPath = packAssetPath(fileName);
+        std::string fallbackPath;
+        if (optionalIcon) {
+            // The optional client glyphs come from the selected pack first,
+            // then the default pack, then the menu's own icon folder. A legacy
+            // pack with no YouTube Music or Discord art must not hide them.
+            const std::string dir = switchu::icons::resolvePackIconsDirectory(assetsBase, packId);
+            if (!dir.empty()) {
+                const std::string ownPath = joinPath(dir, fileName);
+                if (pathExists(ownPath))
+                    fallbackPath = ownPath;
+            }
+            if (fallbackPath.empty()) {
+                const std::string defaultPath = packAssetPath(fileName);
+                if (!defaultPath.empty() && pathExists(defaultPath))
+                    fallbackPath = defaultPath;
+            }
+            if (fallbackPath.empty() && !assetsBase.empty()) {
+                const std::string legacyPath = joinPath(assetsBase, fileName);
+                if (pathExists(legacyPath))
+                    fallbackPath = legacyPath;
+            }
+        } else {
+            fallbackPath = packAssetPath(fileName);
+        }
         if (!fallbackPath.empty() && tryPath(fallbackPath))
-            return;
+            return true;
         iconAdaptive[static_cast<std::size_t>(iconIdx)] = false;
         m_iconMeanLumas[static_cast<std::size_t>(iconIdx)] = 0.5f;
         DebugLog::log("[sidebar-assets] pack icon load failed: pack=%s file=%s path=%s",
                       packId.c_str(),
                       fileName,
                       fallbackPath.empty() ? "<empty>" : fallbackPath.c_str());
+        return false;
     };
 
     static const char* iconFiles[] = {
@@ -963,8 +1180,14 @@ void SidebarManager::loadAssets(nxui::GpuDevice& gpu, nxui::Renderer& ren,
     for (int i = 0; i < kSidebarIconCount; ++i)
         m_iconContrastMasks[static_cast<std::size_t>(i)] = nxui::Texture{};
     m_iconMeanLumas.assign(kSidebarIconCount, 0.5f);
+    std::array<bool, kSidebarIconCount> iconLoaded{};
     for (int i = 0; i < kSidebarIconCount; ++i)
-        loadIconTexture(i, iconFiles[i]);
+        iconLoaded[static_cast<std::size_t>(i)] =
+            loadIconTexture(i, iconFiles[i]);
+    // YouTube Music and Discord are optional: if their glyph is not present,
+    // hide the shortcut instead of drawing an empty button.
+    m_youtubeIconAvailable = iconLoaded[7];
+    m_discordIconAvailable = iconLoaded[8];
 
     static const struct { int iconIdx; const char* webpFile; bool useFirstFrame; } animDefs[] = {
         { 0, "album.webp",      false },
@@ -980,24 +1203,20 @@ void SidebarManager::loadAssets(nxui::GpuDevice& gpu, nxui::Renderer& ren,
     // entry's frame storage; clearing the entries first freed the texture and
     // left the pointer naming whatever the allocator reused next. That is how a
     // shortcut ended up wearing another shortcut's icon after a restart.
-    if (m_leftButtons.size() >= 5 && m_rightButtons.size() >= 4) {
-        AppletButton* byGlyph[kSidebarIconCount] = {
-            m_leftButtons[0].get(),   // album
-            m_leftButtons[1].get(),   // mii editor
-            m_rightButtons[0].get(),  // controllers
-            m_rightButtons[3].get(),  // power -> Sleep
-            m_rightButtons[1].get(),  // themes -> Theme Shop
-            m_leftButtons[3].get(),   // settings
-            m_leftButtons[2].get(),   // all apps
-            m_leftButtons[4].get(),   // YouTube Music
-            m_rightButtons[2].get(),  // Discord
-        };
-        for (int i = 0; i < kSidebarIconCount; ++i) {
-            if (!byGlyph[i])
-                continue;
-            byGlyph[i]->setIcon(&m_icons[static_cast<std::size_t>(i)]);
-            byGlyph[i]->setIconUsesColorArtwork(false);
-        }
+    for (int i = 0; i < kSidebarIconCount; ++i) {
+        AppletButton* btn = m_glyphButtons[static_cast<std::size_t>(i)];
+        if (!btn)
+            continue;
+        btn->setIcon(&m_icons[static_cast<std::size_t>(i)]);
+        btn->setIconUsesColorArtwork(false);
+    }
+    // Hand back any button that still points at an animation frame, even if
+    // the expected button counts changed, before the frames are destroyed.
+    for (auto& e : m_anims) {
+        if (!e.button)
+            continue;
+        e.button->setIcon(e.staticTex);
+        e.button->setIconUsesColorArtwork(false);
     }
     m_anims.clear();
     if (useCustomStaticIcons) {
@@ -1006,15 +1225,7 @@ void SidebarManager::loadAssets(nxui::GpuDevice& gpu, nxui::Renderer& ren,
     }
 
     for (const auto& def : animDefs) {
-        AppletButton* btn = nullptr;
-        // Map by glyph meaning (not old slot order): Theme Shop is middle,
-        // Sleep/Power is bottom on the right stack.
-        if (def.iconIdx == 0) btn = m_leftButtons[0].get();
-        else if (def.iconIdx == 1) btn = m_leftButtons[1].get();
-        else if (def.iconIdx == 2) btn = m_rightButtons[0].get();
-        else if (def.iconIdx == 3) btn = m_rightButtons[3].get(); // power → Sleep
-        else if (def.iconIdx == 4) btn = m_rightButtons[1].get(); // themes → Theme Shop
-        else if (def.iconIdx == 5) btn = m_leftButtons[3].get();
+        AppletButton* btn = m_glyphButtons[static_cast<std::size_t>(def.iconIdx)];
         if (!btn)
             continue;
 
@@ -1045,46 +1256,33 @@ void SidebarManager::loadAssets(nxui::GpuDevice& gpu, nxui::Renderer& ren,
     // Static glyphs without a WebP idle animation (All Apps, YouTube Music and
     // Discord) still need the adaptive/contrast metadata the animation path
     // applies, or they draw as colour artwork instead of themed line icons.
-    if (m_leftButtons.size() >= 5 && m_rightButtons.size() >= 4) {
-        const struct { int iconIdx; AppletButton* btn; } staticGlyphs[] = {
-            { 6, m_leftButtons[2].get() },
-            { 7, m_leftButtons[4].get() },
-            { 8, m_rightButtons[2].get() },
-        };
-        for (const auto& glyph : staticGlyphs) {
-            if (!glyph.btn) continue;
-            const std::size_t idx = static_cast<std::size_t>(glyph.iconIdx);
-            glyph.btn->setIcon(&m_icons[idx]);
-            glyph.btn->setIconAdaptive(iconAdaptive[idx]);
-            glyph.btn->setIconMeanLuma(m_iconMeanLumas[idx]);
-            glyph.btn->setIconContrastMask(
-                (!iconAdaptive[idx] && m_iconContrastMasks[idx].valid())
-                    ? &m_iconContrastMasks[idx] : nullptr);
-            glyph.btn->setColourContrastAdapt(m_colourContrastAdapt);
-            glyph.btn->setIconCustomTintEnabled(m_hslAdjust.enabled);
-            glyph.btn->setIconUsesColorArtwork(false);
-        }
+    for (int iconIdx : {6, 7, 8}) {
+        AppletButton* btn = m_glyphButtons[static_cast<std::size_t>(iconIdx)];
+        if (!btn) continue;
+        const std::size_t idx = static_cast<std::size_t>(iconIdx);
+        btn->setIcon(&m_icons[idx]);
+        btn->setIconAdaptive(iconAdaptive[idx]);
+        btn->setIconMeanLuma(m_iconMeanLumas[idx]);
+        btn->setIconContrastMask(
+            (!iconAdaptive[idx] && m_iconContrastMasks[idx].valid())
+                ? &m_iconContrastMasks[idx] : nullptr);
+        btn->setColourContrastAdapt(m_colourContrastAdapt);
+        btn->setIconCustomTintEnabled(m_hslAdjust.enabled);
+        btn->setIconUsesColorArtwork(false);
     }
 
     // Boot trace: one line per shortcut naming the glyph it resolved, the
     // button it was bound to and the texture object behind it. If the icons
     // ever cross over, the log shows whether the file resolution or the
     // pointer binding is the one at fault.
-    if (m_leftButtons.size() >= 5 && m_rightButtons.size() >= 4) {
+    {
         static const char* kTraceFiles[kSidebarIconCount] = {
             "album.png", "mii_editor.png", "controller.png",
             "power.png", "themes.png", "settings.png", "all_apps.png",
             "music.png", "discord.png",
         };
-        AppletButton* kTraceBtn[kSidebarIconCount] = {
-            m_leftButtons[0].get(), m_leftButtons[1].get(),
-            m_rightButtons[0].get(), m_rightButtons[3].get(),
-            m_rightButtons[1].get(), m_leftButtons[3].get(),
-            m_leftButtons[2].get(), m_leftButtons[4].get(),
-            m_rightButtons[2].get(),
-        };
         for (int i = 0; i < kSidebarIconCount; ++i) {
-            AppletButton* btn = kTraceBtn[i];
+            AppletButton* btn = m_glyphButtons[static_cast<std::size_t>(i)];
             const std::string resolved = resolveAsset(kTraceFiles[i]);
             DebugLog::log("[sidebar-bind] glyph=%s path=%s button=%p tex=%p label=%s",
                           kTraceFiles[i],
@@ -1099,6 +1297,217 @@ void SidebarManager::loadAssets(nxui::GpuDevice& gpu, nxui::Renderer& ren,
     m_loadedCustomIconsBase = customIconsBase;
     m_loadedIconPackId = packId;
     m_assetsLoaded = true;
+    updateOptionalButtons();
+}
+
+std::string SidebarManager::resolveAssetPath(const std::string& assetsBase,
+                                             const std::string& customIconsBase,
+                                             const std::string& packId,
+                                             const char* fileName) const {
+    if (!customIconsBase.empty()) {
+        std::string customPath = joinPath(customIconsBase, fileName);
+        if (pathExists(customPath))
+            return customPath;
+    }
+    return switchu::icons::resolveGlyphPath(assetsBase, packId, fileName);
+}
+
+bool SidebarManager::loadGlyphTexture(nxui::GpuDevice& gpu,
+                                      nxui::Renderer& ren,
+                                      const std::string& assetsBase,
+                                      const std::string& customIconsBase,
+                                      const std::string& packId,
+                                      int iconIdx, bool optionalIcon,
+                                      bool& adaptive, float& meanLuma) {
+    adaptive = false;
+    meanLuma = 0.5f;
+    if (iconIdx < 0 || iconIdx >= kGlyphCount)
+        return false;
+    static const char* iconFiles[kGlyphCount] = {
+        "album.png", "mii_editor.png", "controller.png", "power.png",
+        "themes.png", "settings.png", "all_apps.png", "music.png", "discord.png",
+    };
+    const char* fileName = iconFiles[iconIdx];
+    auto tryPath = [&](const std::string& path) -> bool {
+        bool iconAdaptive = false;
+        float luma = 0.5f;
+        if (!switchu::icons::loadMaybeAdaptiveIcon(
+                m_icons[static_cast<std::size_t>(iconIdx)], gpu, ren, path, &iconAdaptive, 128,
+                &luma, &m_iconContrastMasks[static_cast<std::size_t>(iconIdx)],
+                m_hslAdjust.enabled ? &m_hslAdjust : nullptr))
+            return false;
+        adaptive = iconAdaptive;
+        meanLuma = luma;
+        return true;
+    };
+    if (!customIconsBase.empty()) {
+        std::string customPath = joinPath(customIconsBase, fileName);
+        if (pathExists(customPath)) {
+            if (tryPath(customPath))
+                return true;
+            DebugLog::log("[sidebar-assets] custom icon load failed, falling back: %s",
+                          customPath.c_str());
+        }
+    }
+    std::string fallbackPath;
+    if (optionalIcon) {
+        const std::string dir = switchu::icons::resolvePackIconsDirectory(assetsBase, packId);
+        if (!dir.empty()) {
+            const std::string ownPath = joinPath(dir, fileName);
+            if (pathExists(ownPath))
+                fallbackPath = ownPath;
+        }
+        if (fallbackPath.empty()) {
+            const std::string defaultPath = switchu::icons::resolveGlyphPath(
+                assetsBase, packId, fileName);
+            if (!defaultPath.empty() && pathExists(defaultPath))
+                fallbackPath = defaultPath;
+        }
+        if (fallbackPath.empty() && !assetsBase.empty()) {
+            const std::string legacyPath = joinPath(assetsBase, fileName);
+            if (pathExists(legacyPath))
+                fallbackPath = legacyPath;
+        }
+    } else {
+        fallbackPath = switchu::icons::resolveGlyphPath(assetsBase, packId, fileName);
+    }
+    if (!fallbackPath.empty() && tryPath(fallbackPath))
+        return true;
+    DebugLog::log("[sidebar-assets] pack icon load failed: pack=%s file=%s path=%s",
+                  packId.c_str(), fileName,
+                  fallbackPath.empty() ? "<empty>" : fallbackPath.c_str());
+    return false;
+}
+
+void SidebarManager::bindGlyphMetadata(int iconIdx, bool adaptive, float meanLuma) {
+    if (iconIdx < 0 || iconIdx >= kGlyphCount)
+        return;
+    AppletButton* btn = m_glyphButtons[static_cast<std::size_t>(iconIdx)];
+    if (!btn)
+        return;
+    const std::size_t idx = static_cast<std::size_t>(iconIdx);
+    btn->setIcon(&m_icons[idx]);
+    btn->setIconAdaptive(adaptive);
+    btn->setIconMeanLuma(meanLuma);
+    btn->setIconContrastMask(
+        (!adaptive && m_iconContrastMasks[idx].valid())
+            ? &m_iconContrastMasks[idx] : nullptr);
+    btn->setColourContrastAdapt(m_colourContrastAdapt);
+    btn->setIconCustomTintEnabled(m_hslAdjust.enabled);
+    btn->setIconUsesColorArtwork(false);
+}
+
+bool SidebarManager::requestDeferredAssetsReload(const std::string& assetsBase,
+                                                 const std::string& customIconsBase,
+                                                 const std::string& iconPackId) {
+    m_deferredAssets = DeferredAssets{};
+    if (m_leftButtons.empty() || m_rightButtons.empty())
+        return false;
+    const std::string packId = iconPackId.empty()
+        ? switchu::icons::kDefaultPackId : iconPackId;
+    if (m_assetsLoaded
+        && m_loadedAssetsBase == assetsBase
+        && m_loadedCustomIconsBase == customIconsBase
+        && m_loadedIconPackId == packId) {
+        DebugLog::log("[sidebar-anim] deferred reload skipped: assets unchanged (custom=%s pack=%s)",
+                      customIconsBase.empty() ? "<empty>" : customIconsBase.c_str(),
+                      packId.c_str());
+        return false;
+    }
+    // Same hand-back order as the synchronous loader: buttons receive their
+    // static glyph pointer before the animation frame textures are destroyed.
+    for (int i = 0; i < kGlyphCount; ++i) {
+        AppletButton* btn = m_glyphButtons[static_cast<std::size_t>(i)];
+        if (!btn)
+            continue;
+        btn->setIcon(&m_icons[static_cast<std::size_t>(i)]);
+        btn->setIconUsesColorArtwork(false);
+    }
+    for (auto& e : m_anims) {
+        if (!e.button)
+            continue;
+        e.button->setIcon(e.staticTex);
+        e.button->setIconUsesColorArtwork(false);
+    }
+    m_anims.clear();
+    m_icons.reserve(kGlyphCount);
+    if ((int)m_icons.size() != kGlyphCount)
+        m_icons.resize(kGlyphCount);
+    m_iconContrastMasks.reserve(kGlyphCount);
+    if ((int)m_iconContrastMasks.size() != kGlyphCount)
+        m_iconContrastMasks.resize(kGlyphCount);
+    for (int i = 0; i < kGlyphCount; ++i)
+        m_iconContrastMasks[static_cast<std::size_t>(i)] = nxui::Texture{};
+    m_iconMeanLumas.assign(kGlyphCount, 0.5f);
+    m_loadedAssetsBase.clear();
+    m_loadedCustomIconsBase.clear();
+    m_loadedIconPackId.clear();
+    m_assetsLoaded = false;
+    m_youtubeIconAvailable = false;
+    m_discordIconAvailable = false;
+    m_deferredAssets.active = true;
+    m_deferredAssets.useCustomStaticIcons = !customIconsBase.empty();
+    m_deferredAssets.assetsBase = assetsBase;
+    m_deferredAssets.customIconsBase = customIconsBase;
+    m_deferredAssets.packId = packId;
+    m_deferredAssets.nextGlyph = 0;
+    m_deferredAssets.nextAnim = m_deferredAssets.useCustomStaticIcons ? 6 : 0;
+    return true;
+}
+
+bool SidebarManager::pumpDeferredAssetsReload(nxui::GpuDevice& gpu,
+                                              nxui::Renderer& ren) {
+    auto& st = m_deferredAssets;
+    if (!st.active)
+        return false;
+    if (st.nextGlyph < kGlyphCount) {
+        const int i = st.nextGlyph++;
+        const bool optionalIcon = (i == 7 || i == 8);
+        bool adaptive = false;
+        float meanLuma = 0.5f;
+        const bool ok = loadGlyphTexture(gpu, ren, st.assetsBase, st.customIconsBase,
+                                         st.packId, i, optionalIcon, adaptive, meanLuma);
+        st.adaptive[static_cast<std::size_t>(i)] = adaptive;
+        st.meanLuma[static_cast<std::size_t>(i)] = meanLuma;
+        if (i == 7)
+            m_youtubeIconAvailable = ok;
+        if (i == 8)
+            m_discordIconAvailable = ok;
+        bindGlyphMetadata(i, adaptive, meanLuma);
+        return true;
+    }
+    if (st.nextAnim < 6) {
+        static const struct { int iconIdx; const char* webpFile; bool useFirstFrame; } animDefs[] = {
+            { 0, "album.webp",      false },
+            { 1, "mii_editor.webp", false },
+            { 2, "controller.webp", true  },
+            { 3, "power.webp",      false },
+            { 4, "themes.webp",     false },
+            { 5, "settings.webp",   false },
+        };
+        const auto& def = animDefs[st.nextAnim++];
+        if (!st.useCustomStaticIcons) {
+            AppletButton* btn = m_glyphButtons[static_cast<std::size_t>(def.iconIdx)];
+            if (btn) {
+                nxui::Texture* staticTex = &m_icons[static_cast<std::size_t>(def.iconIdx)];
+                nxui::Texture* idleTex = def.useFirstFrame ? nullptr : staticTex;
+                tryLoadAnimation(gpu, ren,
+                                 resolveAssetPath(st.assetsBase, st.customIconsBase,
+                                                  st.packId, def.webpFile),
+                                 btn, idleTex);
+                btn->setIcon(idleTex ? idleTex : staticTex);
+            }
+        }
+        return true;
+    }
+    m_loadedAssetsBase = st.assetsBase;
+    m_loadedCustomIconsBase = st.customIconsBase;
+    m_loadedIconPackId = st.packId;
+    m_assetsLoaded = true;
+    st.active = false;
+    updateOptionalButtons();
+    DebugLog::log("[sidebar-assets] deferred reload done pack=%s", st.packId.c_str());
+    return false;
 }
 
 void SidebarManager::tryLoadAnimation(nxui::GpuDevice& gpu, nxui::Renderer& ren,
@@ -1175,9 +1584,9 @@ void SidebarManager::applyTheme(const nxui::Theme& theme) {
         btn->setColourContrastAdapt(m_colourContrastAdapt);
         btn->setIconCustomTintEnabled(m_hslAdjust.enabled);
     };
-    for (auto& btn : m_leftButtons)  apply(btn);
-    for (auto& btn : m_rightButtons) apply(btn);
-    for (auto& btn : m_pinButtons)   apply(btn);
+    for (auto& btn : m_allLeftButtons)  apply(btn);
+    for (auto& btn : m_allRightButtons) apply(btn);
+    for (auto& btn : m_pinButtons)      apply(btn);
     // Chrome colours live in the members now, so the plate and the buttons
     // always pick up the same theme in one pass.
     applyChromeToButtons();
@@ -1190,9 +1599,9 @@ void SidebarManager::setColourIconContrast(bool enabled) {
         btn->setColourContrastAdapt(enabled);
         btn->setIconCustomTintEnabled(m_hslAdjust.enabled);
     };
-    for (auto& btn : m_leftButtons)  apply(btn);
-    for (auto& btn : m_rightButtons) apply(btn);
-    for (auto& btn : m_pinButtons)   apply(btn);
+    for (auto& btn : m_allLeftButtons)  apply(btn);
+    for (auto& btn : m_allRightButtons) apply(btn);
+    for (auto& btn : m_pinButtons)      apply(btn);
 }
 
 void SidebarManager::setIconHslAdjust(const switchu::icons::HslAdjust& adj) {
@@ -1318,6 +1727,32 @@ void SidebarManager::setChromeStyle(float cornerRadius, float borderWidth) {
 }
 
 void SidebarManager::applyChromeToButtons() {
+    if (m_switchMode) {
+        int index = 0;
+        auto applySwitch = [&](std::shared_ptr<AppletButton>& btn) {
+            if (!btn) return;
+            btn->setSwitchStyle(true);
+            btn->setCornerRadius(33.f);
+            btn->setBorderWidth(1.5f);
+            btn->setBaseColor(nxui::Color(0.99f, 0.99f, 0.99f, 1.f));
+            // Hairline rim keeps the white Switch circle crisp on light
+            // backgrounds; the highlight gives the top edge a soft sheen.
+            btn->setBorderColor(nxui::Color(0.f, 0.f, 0.f, 0.14f));
+            btn->setHighlightColor(nxui::Color(1.f, 1.f, 1.f, 0.55f));
+            btn->setBlurEnabled(false);
+            btn->setCardStyle(false);
+            btn->setHaloStyle(false);
+            btn->setLabelFont(m_labelFont);
+            btn->setIconChromeTint(switchShortcutAccent(btn->label(), index));
+            ++index;
+        };
+        for (auto& btn : m_allLeftButtons)  applySwitch(btn);
+        for (auto& btn : m_allRightButtons) applySwitch(btn);
+        for (auto& btn : m_pinButtons)      applySwitch(btn);
+        if (m_searchBar)
+            m_searchBar->setChromeVisible(false);
+        return;
+    }
     // With the plate on, the buttons must not paint their own pills or the bar
     // turns back into six capsules. Their base alpha goes to zero so only the
     // plate shows; the rim colour goes with it, leaving the plate's rim alone.
@@ -1327,6 +1762,7 @@ void SidebarManager::applyChromeToButtons() {
     const bool plate = m_stripPlate && m_dynamicLine && m_shortcutLayout == 0;
     auto apply = [&](std::shared_ptr<AppletButton>& btn) {
         if (!btn) return;
+        btn->setSwitchStyle(false);
         btn->setCornerRadius(m_chromeRadius);
         btn->setBorderWidth(plate ? 0.f : m_chromeBorder);
         btn->setBaseColor(plate ? m_btnBase.withAlpha(0.f) : m_btnBase);
@@ -1340,9 +1776,9 @@ void SidebarManager::applyChromeToButtons() {
         btn->setLabelPlateColor(m_labelPlateColor);
         btn->setHaloColor(m_haloColor);
     };
-    for (auto& btn : m_leftButtons)  apply(btn);
-    for (auto& btn : m_rightButtons) apply(btn);
-    for (auto& btn : m_pinButtons)   apply(btn);
+    for (auto& btn : m_allLeftButtons)  apply(btn);
+    for (auto& btn : m_allRightButtons) apply(btn);
+    for (auto& btn : m_pinButtons)      apply(btn);
     if (m_searchBar)
         m_searchBar->setChromeVisible(!plate);
 }
@@ -1351,15 +1787,18 @@ void SidebarManager::applyPaddingToButtons() {
     // Keep the glyph inset proportional to the button so a large shortcut does
     // not look like a framed picture and a small one does not lose its rim.
     const float padding = std::max(2.f, kSidebarButtonPadding * m_buttonScale);
-    for (auto& btn : m_leftButtons) {
-        if (btn) btn->setPadding(padding);
-    }
-    for (auto& btn : m_rightButtons) {
-        if (btn) btn->setPadding(padding);
-    }
-    for (auto& btn : m_pinButtons) {
-        if (btn) btn->setPadding(padding);
-    }
+    auto apply = [&](std::shared_ptr<AppletButton>& btn) {
+        if (!btn) return;
+        if (m_switchMode) {
+            const float side = std::max(btn->rect().width, btn->rect().height);
+            btn->setPadding(side > 1.f ? side * 0.16f : 11.f);
+        } else {
+            btn->setPadding(padding);
+        }
+    };
+    for (auto& btn : m_allLeftButtons) apply(btn);
+    for (auto& btn : m_allRightButtons) apply(btn);
+    for (auto& btn : m_pinButtons) apply(btn);
 }
 
 void SidebarManager::setGameShortcutSide(int slot, int side) {
@@ -1406,6 +1845,8 @@ float SidebarManager::stripReserve() const {
 }
 
 float SidebarManager::reservedTop() const {
+    if (m_switchMode)
+        return 0.f;
     // Portrait already reserves the strip row inside HomeLayoutMetrics::gridBand;
     // insetting again would push the first tile row out of the band.
     if (m_canvasH > m_canvasW + 0.5f)
@@ -1414,6 +1855,8 @@ float SidebarManager::reservedTop() const {
 }
 
 float SidebarManager::reservedBottom() const {
+    if (m_switchMode)
+        return 0.f;
     // Pinned sockets ride beside the applet clusters in both layouts now, so
     // the grid only clears a strip that is actually at the bottom edge.
     if (m_canvasH > m_canvasW + 0.5f)
@@ -1472,7 +1915,7 @@ void SidebarManager::setOpacityTint(bool enabled, const nxui::Color& tint) {
 
 void SidebarManager::syncStripPlateGeometry() {
     if (m_searchBar) {
-        const bool show = m_dynamicLine && !m_plateSuppressed
+        const bool show = m_dynamicLine && !m_plateSuppressed && !m_switchMode
             && m_searchBar->rect().width > 0.f;
         m_searchBar->setVisible(show);
     }
@@ -1481,7 +1924,8 @@ void SidebarManager::syncStripPlateGeometry() {
     // Sync runs from update(), so the plate follows the buttons through a
     // layout morph instead of blinking out and back.
     if (!m_stripPlate || !m_dynamicLine || m_shortcutLayout != 0
-        || m_plateSuppressed || m_leftButtons.empty() || m_rightButtons.empty()) {
+        || m_plateSuppressed || m_switchMode
+        || m_leftButtons.empty() || m_rightButtons.empty()) {
         m_stripPlateWidget->setVisible(false);
         m_plateCacheValid = false;
         return;

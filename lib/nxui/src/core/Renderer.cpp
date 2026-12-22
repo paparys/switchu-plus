@@ -2,6 +2,7 @@
 #include <nxui/core/Texture.hpp>
 #include <nxui/core/Font.hpp>
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <cstdio>
 #include <cmath>
@@ -109,6 +110,7 @@ static void orthoRotated(float* m, float fbW, float fbH, int quarters) {
 
 Renderer::Renderer(GpuDevice& gpu) : m_gpu(gpu) {
     m_clipStack.reserve(8);
+    m_clipNoop.reserve(8);
     // Descriptor slots churn every icon swap; reserving keeps the frame path
     // from growing these vectors mid-render.
     m_freeDescSlots.reserve(64);
@@ -121,9 +123,11 @@ bool Renderer::initialize() {
     // force atlas owners to rebuild their descriptor-backed textures.
     ++m_patternEpoch;
     ++m_resourceEpoch;
+    m_sharedBackdropValid = false;
     std::printf("[Renderer] Loading shaders...\n");
     if (!loadShaders()) {
         std::printf("[Renderer] Shader initialization FAILED\n");
+        GpuDevice::logGpu("[Renderer] shader initialization failed\n");
         return false;
     }
     std::printf("[Renderer] Setting up sampler...\n");
@@ -202,8 +206,10 @@ bool Renderer::loadShaders() {
             return true;
 
         static constexpr const char* kRomfsShaderBase = "romfs:/shaders/";
-        if (path.rfind(kRomfsShaderBase, 0) == 0)
+        if (path.rfind(kRomfsShaderBase, 0) == 0) {
+            GpuDevice::logGpu("[Renderer] shader load failed: %s\n", path.c_str());
             return false;
+        }
 
         std::string fileName = path;
         std::size_t slash = fileName.find_last_of('/');
@@ -212,7 +218,10 @@ bool Renderer::loadShaders() {
 
         std::string fallbackPath = std::string(kRomfsShaderBase) + fileName;
         std::printf("[Renderer] Retrying shader from fallback path: %s\n", fallbackPath.c_str());
-        return tryLoad(fallbackPath);
+        const bool fallbackOk = tryLoad(fallbackPath);
+        if (!fallbackOk)
+            GpuDevice::logGpu("[Renderer] shader load failed: %s\n", path.c_str());
+        return fallbackOk;
     };
 
     bool ok = true;
@@ -234,6 +243,14 @@ bool Renderer::loadShaders() {
 
     ok = loadDksh(m_vertShaders[(int)ShaderProgram::Gradient], s_shaderBasePath + "basic_vsh.dksh") && ok;
     ok = loadDksh(m_fragShaders[(int)ShaderProgram::Gradient], s_shaderBasePath + "gradient_fsh.dksh") && ok;
+
+    // The hero crossfade shader is an optimization. Keep boot working with an
+    // older SD shader folder and let drawTextureCrossfade use two passes.
+    m_crossfadeShaderReady =
+        loadDksh(m_vertShaders[(int)ShaderProgram::Crossfade], s_shaderBasePath + "basic_vsh.dksh")
+        && loadDksh(m_fragShaders[(int)ShaderProgram::Crossfade], s_shaderBasePath + "hero_xfade_fsh.dksh");
+    if (!m_crossfadeShaderReady)
+        GpuDevice::logGpu("[Renderer] hero crossfade shader unavailable; using two-pass fallback\n");
 
     return ok;
 }
@@ -344,8 +361,12 @@ void Renderer::pushFsUniforms(const FsUniforms& fs) {
     // costing one draw call per effect pass even when nothing changed.
     if (m_fsUniformsValid && m_lastFsShader == m_curShader &&
         std::memcmp(&fs, &m_lastFsUniforms, sizeof(fs)) == 0) {
-        cmd.bindUniformBuffer(DkStage_Fragment, 1, m_lastFsUboAddr,
-                              GpuDevice::FS_UBO_SIZE);
+        if (!m_boundFsUboValid || m_boundFsUboAddr != m_lastFsUboAddr) {
+            cmd.bindUniformBuffer(DkStage_Fragment, 1, m_lastFsUboAddr,
+                                  GpuDevice::FS_UBO_SIZE);
+            m_boundFsUboAddr = m_lastFsUboAddr;
+            m_boundFsUboValid = true;
+        }
         return;
     }
 
@@ -355,6 +376,8 @@ void Renderer::pushFsUniforms(const FsUniforms& fs) {
     auto fsUboAddr = m_gpu.nextFsUboGpuAddr(slot);
     cmd.pushConstants(fsUboAddr, GpuDevice::FS_UBO_SIZE, 0, sizeof(fs), &fs);
     cmd.bindUniformBuffer(DkStage_Fragment, 1, fsUboAddr, GpuDevice::FS_UBO_SIZE);
+    m_boundFsUboAddr = fsUboAddr;
+    m_boundFsUboValid = true;
 
     m_lastFsUniforms = fs;
     m_lastFsShader = m_curShader;
@@ -374,9 +397,24 @@ void Renderer::bindBlendFactors(DkBlendFactor srcColor, DkBlendFactor dstColor,
     cmd.bindBlendStates(0, raw);
 }
 
+#ifdef NXUI_BACKEND_DEKO3D
+void Renderer::setScissorTracked(const DkScissor& scissor) {
+    if (m_scissorValid
+        && m_scissor.x == scissor.x && m_scissor.y == scissor.y
+        && m_scissor.width == scissor.width && m_scissor.height == scissor.height)
+        return;
+    m_gpu.cmdBuf().setScissors(0, scissor);
+    m_scissor = scissor;
+    m_scissorValid = true;
+}
+#endif
+
 void Renderer::beginFrame() {
     ++m_frameSerial;
-    m_sharedBackdropValid = false;
+    // m_sharedBackdropValid is deliberately kept across frames: the offscreen
+    // strip stays intact until a pass writes target 0, and each such write
+    // clears the flag. Re-capturing an unchanged frosted strip every frame
+    // cost a flush, barrier, blit and two blur passes for the same pixels.
     for (std::size_t i = 0; i < m_deferredDescSlots.size();) {
         if (m_deferredDescSlots[i].reusableFrame <= m_frameSerial) {
             m_freeDescSlots.push_back(m_deferredDescSlots[i].slot);
@@ -392,16 +430,25 @@ void Renderer::beginFrame() {
     m_vtxBatchStart = 0;
     m_drawCalls = 0;
     m_curTexSlot = -1;
+    m_curTexSlotB = -1;
     m_texturing  = false;
     m_curShader  = ShaderProgram::Basic;
     m_shapeRadius = 0.f;
     m_shapeThickness = 0.f;
     m_fsUniformsValid = false;
     m_basicFsUboValid = false;
+    m_boundFsUboValid = false;
+    m_boundFsUboAddr = 0;
+    m_scissorValid = false;
+    m_boundTexSlot = -1;
+    m_boundTexSlotB = -1;
+    m_boundTexValid = false;
+    m_boundTexValidB = false;
     m_lastFsUboAddr = 0;
     m_basicFsUboAddr = 0;
     m_gpu.resetFsUboRing(slot);
     m_clipStack.clear();
+    m_clipNoop.clear();
     m_reusableOffscreenCaptureValid = false;
 
     auto cmd = m_gpu.cmdBuf();
@@ -415,7 +462,7 @@ void Renderer::beginFrame() {
     const int fbHeight = m_gpu.framebufferHeight();
     cmd.setViewports(0, DkViewport{0.f, 0.f,
         (float)fbWidth, (float)fbHeight, 0.f, 1.f});
-    cmd.setScissors(0, DkScissor{0, 0,
+    setScissorTracked(DkScissor{0, 0,
         (uint32_t)fbWidth, (uint32_t)fbHeight});
 
     cmd.clearColor(0, DkColorMask_RGBA, 0.05f, 0.08f, 0.15f, 1.f);
@@ -504,6 +551,7 @@ void Renderer::setLayoutOrientation(DisplayOrientation orientation,
     // The pattern is baked framebuffer-shaped under the old projection. Any
     // cached copy is not valid after an orientation change.
     ++m_patternEpoch;
+    m_sharedBackdropValid = false;
     const bool portrait = orientation == DisplayOrientation::Rot90
         || orientation == DisplayOrientation::Rot270;
     m_layoutW = portrait ? (logicalW > 0.f ? logicalW : (float)m_gpu.height()) : 0.f;
@@ -563,14 +611,40 @@ void Renderer::flush() {
             m_basicFsUboValid = true;
             m_basicFsTexturing = m_texturing;
         }
-        cmd.bindUniformBuffer(DkStage_Fragment, 1, m_basicFsUboAddr,
-                              GpuDevice::FS_UBO_SIZE);
+        if (!m_boundFsUboValid || m_boundFsUboAddr != m_basicFsUboAddr) {
+            cmd.bindUniformBuffer(DkStage_Fragment, 1, m_basicFsUboAddr,
+                                  GpuDevice::FS_UBO_SIZE);
+            m_boundFsUboAddr = m_basicFsUboAddr;
+            m_boundFsUboValid = true;
+        }
         // Basic's block is the one now bound, so a cached custom block is stale.
         m_fsUniformsValid = false;
     }
 
     int texSlot = (m_texturing && m_curTexSlot >= 0) ? m_curTexSlot : WHITE_TEX_SLOT;
-    cmd.bindTextures(DkStage_Fragment, 0, dkMakeTextureHandle(texSlot, 0));
+    if (m_curShader == ShaderProgram::Crossfade) {
+        int texSlotB = (m_curTexSlotB >= 0) ? m_curTexSlotB : WHITE_TEX_SLOT;
+        if (!m_boundTexValid || !m_boundTexValidB
+            || m_boundTexSlot != texSlot || m_boundTexSlotB != texSlotB) {
+            const std::array<DkResHandle, 2> handles{
+                dkMakeTextureHandle(texSlot, 0),
+                dkMakeTextureHandle(texSlotB, 0),
+            };
+            cmd.bindTextures(DkStage_Fragment, 0, handles);
+            m_boundTexSlot = texSlot;
+            m_boundTexSlotB = texSlotB;
+            m_boundTexValid = true;
+            m_boundTexValidB = true;
+        }
+    } else {
+        if (!m_boundTexValid || m_boundTexSlot != texSlot) {
+            cmd.bindTextures(DkStage_Fragment, 0, dkMakeTextureHandle(texSlot, 0));
+            m_boundTexSlot = texSlot;
+            m_boundTexValid = true;
+        }
+        m_boundTexSlotB = -1;
+        m_boundTexValidB = false;
+    }
 
     DkGpuAddr vtxAddr = m_gpu.vtxGpuAddr(slot) + m_vtxBatchStart * sizeof(Vertex2D);
     cmd.bindVtxBuffer(0, vtxAddr, batchVerts * sizeof(Vertex2D));
@@ -594,7 +668,7 @@ void Renderer::bindRenderTarget(int offscreenIdx) {
     constexpr uint32_t offW = GpuDevice::OFFSCREEN_WIDTH;
     constexpr uint32_t offH = GpuDevice::OFFSCREEN_HEIGHT;
     cmd.setViewports(0, DkViewport{0.f, 0.f, (float)offW, (float)offH, 0.f, 1.f});
-    cmd.setScissors(0, DkScissor{0, 0, offW, offH});
+    setScissorTracked(DkScissor{0, 0, offW, offH});
 
     int slot = m_gpu.slot();
     VsUniforms vs;
@@ -636,7 +710,7 @@ int Renderer::beginPatternTarget(float renderScale) {
     // soft and authored in UV space, so the caller can composite only the used
     // sub-rect and trade linear resolution for a much cheaper fragment pass.
     cmd.setViewports(0, DkViewport{0.f, 0.f, (float)renderW, (float)renderH, 0.f, 1.f});
-    cmd.setScissors(0, DkScissor{0, 0, renderW, renderH});
+    setScissorTracked(DkScissor{0, 0, renderW, renderH});
     cmd.clearColor(0, DkColorMask_RGBA, 0.f, 0.f, 0.f, 0.f);
 
     // The pattern shader composites its own layers, so this one layer can be
@@ -679,10 +753,10 @@ void Renderer::restoreRenderTarget() {
     cmd.setViewports(0, DkViewport{0.f, 0.f,
         (float)fbWidth, (float)fbHeight, 0.f, 1.f});
     if (m_clipStack.empty()) {
-        cmd.setScissors(0, DkScissor{0, 0,
+        setScissorTracked(DkScissor{0, 0,
             (uint32_t)fbWidth, (uint32_t)fbHeight});
     } else {
-        cmd.setScissors(0, uiScissor(layoutToFramebuffer(m_clipStack.back()), fbWidth, fbHeight));
+        setScissorTracked(uiScissor(layoutToFramebuffer(m_clipStack.back()), fbWidth, fbHeight));
     }
 
     updateProjection();
@@ -769,7 +843,7 @@ void Renderer::captureSharedBackdrop(const Rect& region, float radius, int passe
     y1 = std::clamp(y1, 0, offH);
     if (x1 <= x0 || y1 <= y0) return;
 
-    if (m_sharedBackdropValid && m_sharedBackdropFrame == m_frameSerial
+    if (m_sharedBackdropValid
         && m_sharedBackdropPasses == effPasses
         && std::abs(m_sharedBackdropRadius - effRadius) < 0.001f
         && m_sharedBackdropX0 == x0 && m_sharedBackdropY0 == y0
@@ -825,7 +899,6 @@ void Renderer::captureSharedBackdrop(const Rect& region, float radius, int passe
     applyBlurRegion(effRadius, effPasses, &scissor);
 
     m_sharedBackdropValid = true;
-    m_sharedBackdropFrame = m_frameSerial;
     m_sharedBackdropRadius = effRadius;
     m_sharedBackdropPasses = effPasses;
     m_sharedBackdropX0 = x0;
@@ -834,10 +907,16 @@ void Renderer::captureSharedBackdrop(const Rect& region, float radius, int passe
     m_sharedBackdropY1 = y1;
 }
 
+void Renderer::invalidateSharedBackdrop() {
+    m_sharedBackdropValid = false;
+}
+
 bool Renderer::downloadFramebufferRgba(std::vector<uint8_t>& outRgba,
                                        int& outW, int& outH,
                                        bool halfRes) {
     flush();
+    // The half-res readback path reuses offscreen 0 as its staging blit.
+    m_sharedBackdropValid = false;
     return m_gpu.downloadFramebufferRgba(outRgba, outW, outH, halfRes);
 }
 
@@ -991,7 +1070,7 @@ void Renderer::applyBlurRegion(float radius, int passes, const DkScissor* scisso
         // quad, so the target neither needs a clear before the draw nor keeps
         // anything from the previous pass.
         bindRenderTarget(1);
-        if (scissor) m_gpu.cmdBuf().setScissors(0, *scissor);
+        if (scissor) setScissorTracked(*scissor);
         useShader(ShaderProgram::BlurH);
         FsUniforms fs = {};
         fs.useTexture = 1;
@@ -1000,17 +1079,20 @@ void Renderer::applyBlurRegion(float radius, int passes, const DkScissor* scisso
         fs.param3 = 1.f / offH;
         pushFsUniforms(fs);
         bindTexture(m_offDescSlot[0]);
-        addQuad(-1.f, -1.f, 1.f, 1.f, 0, 0, 1, 1, Color::white());
+        // bindRenderTarget sets the offscreen ortho projection (0..offW/offH),
+        // so the fullscreen quad must use target pixels, not NDC. NDC bounds
+        // only covered the top-left 2x2 texels and left the strip unblurred.
+        addQuad(0.f, 0.f, offW, offH, 0, 0, 1, 1, Color::white());
         flush();
         m_gpu.cmdBuf().barrier(DkBarrier_Full, DkInvalidateFlags_Image);
 
         // V blur: off1 -> off0
         bindRenderTarget(0);
-        if (scissor) m_gpu.cmdBuf().setScissors(0, *scissor);
+        if (scissor) setScissorTracked(*scissor);
         useShader(ShaderProgram::BlurV);
         pushFsUniforms(fs);
         bindTexture(m_offDescSlot[1]);
-        addQuad(-1.f, -1.f, 1.f, 1.f, 0, 0, 1, 1, Color::white());
+        addQuad(0.f, 0.f, offW, offH, 0, 0, 1, 1, Color::white());
         flush();
         m_gpu.cmdBuf().barrier(DkBarrier_Full, DkInvalidateFlags_Image);
     }
@@ -1162,7 +1244,10 @@ void Renderer::drawRoundedRectOutline(const Rect& r, const Color& c, float radiu
     const float rad = std::min(radius, std::min(r.width, r.height) * 0.5f);
     bindTexture(-1);
     const float band = t + 2.f;
-    if (band * 2.f >= std::min(r.width, r.height)) {
+    // Small shapes (keycaps, chips, icons) are cheaper as one masked quad than
+    // as the eight-quad ring band. Large panels keep the band to save fill.
+    if (band * 2.f >= std::min(r.width, r.height)
+        || r.width * r.height <= 4096.f) {
         drawRoundedMasked(r, rad, c, Rect{0.f, 0.f, 1.f, 1.f}, t);
         return;
     }
@@ -1197,9 +1282,9 @@ void Renderer::drawFrostedInset(const Rect& r, const Color& tint,
 
     // Layered shadow: the plate covers the core of each pass, leaving a soft
     // falloff around it instead of one hard offset rectangle.
-    constexpr float kShadowSpread[3] = {6.f, 3.f, 0.f};
-    constexpr float kShadowWeight[3] = {0.35f, 0.65f, 1.f};
-    for (int layer = 0; layer < 3; ++layer) {
+    constexpr float kShadowSpread[2] = {5.f, 0.f};
+    constexpr float kShadowWeight[2] = {0.45f, 1.f};
+    for (int layer = 0; layer < 2; ++layer) {
         const float s = kShadowSpread[layer];
         drawRoundedRect({r.x - s * 0.5f, r.y + 3.f - s * 0.25f,
                          r.width + s, r.height + s * 1.25f},
@@ -1211,9 +1296,6 @@ void Renderer::drawFrostedInset(const Rect& r, const Color& tint,
     drawRoundedRectOutline(r.shrunk(1.5f),
                            highlight.withAlpha(highlight.a * alpha),
                            std::max(0.f, radius - 1.5f), 1.f);
-    drawRoundedRectOutline(r.shrunk(3.f),
-                           Color::black().withAlpha(0.045f * alpha),
-                           std::max(0.f, radius - 3.f), 1.f);
 }
 
 void Renderer::drawCircle(const Vec2& center, float radius, const Color& c, int segments) {
@@ -1271,6 +1353,34 @@ void Renderer::drawTexture(const Texture* tex, const Rect& dest, const Color& ti
     if (fullyClipped(dest)) return;
     bindTexture(tex->descriptorSlot());
     addQuad(dest.x, dest.y, dest.right(), dest.bottom(), 0, 0, 1, 1, tint);
+}
+
+void Renderer::drawTextureCrossfade(const Texture* from, const Texture* to,
+                                    const Rect& dest, float t, const Color& tint) {
+    if (!from || !to) return;
+    if (dest.width <= 0.f || dest.height <= 0.f) return;
+    if (tint.a <= 0.0005f) return;
+    if (fullyClipped(dest)) return;
+    if (!m_crossfadeShaderReady) {
+        // Fallback: two alpha-blended passes when the dksh is absent.
+        drawTexture(from, dest, tint);
+        Color top = tint;
+        top.a *= std::clamp(t, 0.f, 1.f);
+        drawTexture(to, dest, top);
+        return;
+    }
+    flush();
+    useShader(ShaderProgram::Crossfade);
+    m_curTexSlot = from->descriptorSlot();
+    m_curTexSlotB = to->descriptorSlot();
+    m_texturing = true;
+    FsUniforms fs = {};
+    fs.useTexture = 1;
+    fs.param1 = std::clamp(t, 0.f, 1.f);
+    pushFsUniforms(fs);
+    addQuad(dest.x, dest.y, dest.right(), dest.bottom(), 0, 0, 1, 1, tint);
+    flush();
+    useShader(ShaderProgram::Basic);
 }
 
 namespace {
@@ -1615,7 +1725,6 @@ void Renderer::popRotation() {
 }
 
 void Renderer::pushClipRect(const Rect& r) {
-    flush();
     // Stack stays in layout (logical) space; GPU scissor uses FB AABB.
     Rect clip = r;
     if (!m_clipStack.empty()) {
@@ -1625,23 +1734,42 @@ void Renderer::pushClipRect(const Rect& r) {
         float x1 = std::min(clip.right(), prev.right());
         float y1 = std::min(clip.bottom(), prev.bottom());
         clip = {x0, y0, std::max(0.f, x1 - x0), std::max(0.f, y1 - y0)};
+        // The merged clip can equal the active one (for example a child push
+        // inside the same rect). That changes no pixel, so keep the current
+        // batch intact and record a no-op for the matching pop.
+        if (std::abs(clip.x - prev.x) <= 0.01f
+            && std::abs(clip.y - prev.y) <= 0.01f
+            && std::abs(clip.width - prev.width) <= 0.01f
+            && std::abs(clip.height - prev.height) <= 0.01f) {
+            m_clipNoop.push_back(1);
+            return;
+        }
     }
+    flush();
     const int fbWidth  = m_gpu.framebufferWidth();
     const int fbHeight = m_gpu.framebufferHeight();
     m_clipStack.push_back(clip);
-    m_gpu.cmdBuf().setScissors(0, uiScissor(layoutToFramebuffer(clip), fbWidth, fbHeight));
+    m_clipNoop.push_back(0);
+    setScissorTracked(uiScissor(layoutToFramebuffer(clip), fbWidth, fbHeight));
 }
 
 void Renderer::popClipRect() {
+    if (m_clipNoop.empty())
+        return;
+    if (m_clipNoop.back() != 0) {
+        m_clipNoop.pop_back();
+        return;
+    }
     flush();
+    m_clipNoop.pop_back();
     if (!m_clipStack.empty()) m_clipStack.pop_back();
     const int fbWidth  = m_gpu.framebufferWidth();
     const int fbHeight = m_gpu.framebufferHeight();
     if (m_clipStack.empty()) {
-        m_gpu.cmdBuf().setScissors(0, DkScissor{
+        setScissorTracked(DkScissor{
             0, 0, (uint32_t)fbWidth, (uint32_t)fbHeight});
     } else {
-        m_gpu.cmdBuf().setScissors(0, uiScissor(m_clipStack.back(), fbWidth, fbHeight));
+        setScissorTracked(uiScissor(m_clipStack.back(), fbWidth, fbHeight));
     }
 }
 

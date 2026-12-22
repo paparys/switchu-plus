@@ -463,10 +463,9 @@ void TutorialActivity::onUpdate(float dt) {
     for (auto* font : fonts)
         trimRequested = trimRequested || font->maintenanceRequested();
     if (trimRequested) {
-        app().gpu().waitIdle();
+        // trimCache retires old glyph textures through the deferred queue.
         for (auto* font : fonts)
             font->trimCache(font->cacheEntryCount() / 2, font->cacheBytes() / 2);
-        app().renderer().reclaimReleasedTextureSlotsAfterIdle();
     }
 
     if (m_finishing) {

@@ -5,6 +5,7 @@
 #include "launcher/AppListLoader.hpp"
 #include "core/PlaytimeStore.hpp"
 #include "core/UiTokens.hpp"
+#include "ui/DrawChrome.hpp"
 #include "ui/DrawFocusRing.hpp"
 #include "ui/KeycapHints.hpp"
 #include "ui/ScreenShell.hpp"
@@ -309,12 +310,38 @@ void AllAppsScreen::rebuildIcons() {
     syncFocusVisuals(true);
 }
 
+void AllAppsScreen::releaseTexturesExcept(int keepFrom, int keepTo) {
+    const int count = static_cast<int>(m_textures.size());
+    for (int i = 0; i < count; ++i) {
+        if (i >= keepFrom && i < keepTo)
+            continue;
+        if (!m_textures[(std::size_t)i])
+            continue;
+        if (i < (int)m_icons.size() && m_icons[(std::size_t)i])
+            m_icons[(std::size_t)i]->setTexture(nullptr);
+        m_textures[(std::size_t)i].reset();
+        if (i < (int)m_texState.size())
+            m_texState[(std::size_t)i] = 0;
+    }
+    m_loadQueue.erase(
+        std::remove_if(m_loadQueue.begin(), m_loadQueue.end(),
+                       [keepFrom, keepTo](int index) {
+                           return index < keepFrom || index >= keepTo;
+                       }),
+        m_loadQueue.end());
+}
+
 void AllAppsScreen::buildPage() {
     m_pageIcons.clear();
     const int start = m_page * perPage();
     const int end = std::min(start + perPage(), (int)m_apps.size());
     for (int i = start; i < end; ++i)
         m_pageIcons.push_back(i);
+    // Keep only this page and its neighbours. Without this cap every visited
+    // page kept its icon textures on the GPU until the screen was rebuilt.
+    const int keepFrom = std::max(0, m_page - 1) * perPage();
+    const int keepTo = std::min((int)m_apps.size(), (m_page + 2) * perPage());
+    releaseTexturesExcept(keepFrom, keepTo);
     queuePageTextures();
     m_pageTextKey = -1;
 }
@@ -393,6 +420,10 @@ void AllAppsScreen::pollIconDecodes() {
                                static_cast<std::ptrdiff_t>(i));
         if (index < 0 || index >= (int)m_icons.size() ||
             !m_icons[(std::size_t)index])
+            continue;
+        // The page moved away while this icon decoded: drop it instead of
+        // uploading art nobody is looking at.
+        if (m_texState[(std::size_t)index] != 2)
             continue;
         if (decoded.rgba.empty() || decoded.w <= 0 || decoded.h <= 0) {
             m_texState[(std::size_t)index] = 4;
@@ -610,8 +641,10 @@ void AllAppsScreen::update(float dt) {
     m_slide.update(dt);
     // The focus weights and ring use the shared AnimationManager, like the
     // rest of the menu's AnimatedProperty visuals.
-    startIconDecodes();
-    pollIconDecodes();
+    if (m_active && !m_animatingOut) {
+        startIconDecodes();
+        pollIconDecodes();
+    }
     for (int index : m_pageIcons) {
         if (index >= 0 && index < (int)m_icons.size() && m_icons[(std::size_t)index])
             m_icons[(std::size_t)index]->update(dt);
@@ -622,6 +655,10 @@ void AllAppsScreen::update(float dt) {
         setVisible(false);
         setFocusable(false);
         clearActions();
+        // The wall is closed: free every icon texture it loaded. They reload
+        // through the page window the next time it opens.
+        releaseTexturesExcept(0, 0);
+        m_pendingDecodes.clear();
         if (m_closedCb)
             m_closedCb();
     }
@@ -803,9 +840,7 @@ void AllAppsScreen::drawSortMenu(nxui::Renderer& ren, float alpha) {
                            panelW, panelH};
     ren.drawRect({0.f, 0.f, m_canvasW, m_canvasH},
                  nxui::Color{0.f, 0.f, 0.f, chrome::kScrimPage * alpha});
-    ren.drawRoundedRect(panel.expanded(8.f),
-                        nxui::Color{0.f, 0.f, 0.f, 0.10f * alpha},
-                        chrome::kRadiusCard + 2.f);
+    chrome::drawPanelShadow(ren, panel, chrome::kRadiusCard, alpha);
 
     const nxui::Color panelColor = m_theme
         ? m_theme->panelBase.withAlpha(chrome::kModalAlpha * alpha)
@@ -848,7 +883,7 @@ void AllAppsScreen::drawSortMenu(nxui::Renderer& ren, float alpha) {
             ren.drawRect({panel.x + 16.f, y - 3.f, panelW - 32.f, 1.f},
                          secondary.withAlpha(0.12f * alpha));
         if (i == m_menuIndex)
-            ren.drawRoundedRect(row, accent.withAlpha(0.13f * alpha),
+            ren.drawRoundedRect(row, accent.withAlpha(chrome::kSelectionWash * alpha),
                                 chrome::kRadiusControl);
         const float cy = row.y + row.height * 0.5f;
         if (i < 3) {
@@ -1032,9 +1067,9 @@ void AllAppsScreen::drawForegroundChrome(nxui::Renderer& ren, float alpha) {
         const float chipW = chipSize.x * kChipScale + 42.f;
         const nxui::Rect chipRect{m_canvasW - kSidePad - chipW, 22.f, chipW, 28.f};
         ren.drawRoundedRect(chipRect, accent.withAlpha(0.12f * alpha),
-                            chrome::kRadiusRow);
+                            chrome::kRadiusPill);
         ren.drawRoundedRectOutline(chipRect, accent.withAlpha(0.28f * alpha),
-                                   chrome::kRadiusRow, 1.f);
+                                   chrome::kRadiusPill, 1.f);
         ren.drawText(m_headerChip,
                      {chipRect.x + 14.f,
                       chipRect.y + (chipRect.height - chipSize.y * kChipScale) * 0.5f},
@@ -1112,7 +1147,7 @@ void AllAppsScreen::drawMetadata(nxui::Renderer& ren, float alpha) {
     ren.drawRoundedRect(metaPanel,
                         (m_theme ? m_theme->panelBase
                                  : nxui::Color{0.07f, 0.09f, 0.13f, 1.f})
-                            .withAlpha(0.38f * alpha),
+                            .withAlpha(0.72f * alpha),
                         chrome::kRadiusRow);
     ren.drawRoundedRectOutline(
         metaPanel,

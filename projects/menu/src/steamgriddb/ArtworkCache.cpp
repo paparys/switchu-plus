@@ -9,6 +9,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <list>
@@ -26,9 +27,10 @@ constexpr std::uint32_t kArtworkCacheVersion = 2;
 
 // Decoded fit RGBA in RAM so neighbour poster warm after layout morph skips
 // repeated SD .fit320x480.rgba-cache reads (~10–30ms each). Disk cache remains.
-// Cap ~4 MiB / 6 entries (was 10 MiB / 16) — MEMORY_OPTIMIZATION_PLAN.
-constexpr std::size_t kFitRamMaxEntries = 6;
-constexpr std::size_t kFitRamMaxBytes = 4ull * 1024ull * 1024ull;
+// Cap ~2 MiB / 4 entries (was 10 MiB / 16) — MEMORY_OPTIMIZATION_PLAN.
+// The disk .fit cache stays, so a miss still avoids a decode.
+constexpr std::size_t kFitRamMaxEntries = 4;
+constexpr std::size_t kFitRamMaxBytes = 2ull * 1024ull * 1024ull;
 
 struct ArtworkCacheHeader {
     std::uint32_t magic = kArtworkCacheMagic;
@@ -43,18 +45,25 @@ static_assert(sizeof(ArtworkCacheHeader) == 40);
 
 // stbi_load reads through stdio about a kilobyte at a time, so a multi-MB
 // SteamGridDB PNG cost thousands of SD round trips (load=561ms for a 4.4 MB
-// logo). Read the file in large chunks and decode from memory instead.
+// logo). Keep a large stdio buffer so reads stay big, but stream the file
+// through it: holding the whole compressed PNG in RAM while stb also allocates
+// the full-size RGBA image doubled the decode peak (up to ~10 MB for a hero).
 stbi_uc* loadSourceRgba(const std::string& source, int& width, int& height,
                         int& channels) {
-    std::ifstream input(source, std::ios::binary | std::ios::ate);
-    if (!input) return nullptr;
-    const std::streamoff size = input.tellg();
-    if (size <= 0 || size > (64ll << 20)) return nullptr;
-    input.seekg(0);
-    std::vector<stbi_uc> bytes(static_cast<std::size_t>(size));
-    if (!switchu::io::readChunked(input, bytes.data(), bytes.size())) return nullptr;
-    return stbi_load_from_memory(bytes.data(), static_cast<int>(bytes.size()),
-                                 &width, &height, &channels, 4);
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(source, ec);
+    if (ec || size == 0 || size > (64ull << 20)) return nullptr;
+    FILE* file = std::fopen(source.c_str(), "rb");
+    if (!file) return nullptr;
+    std::vector<char> ioBuffer(256u * 1024u);
+    std::setvbuf(file, ioBuffer.data(), _IOFBF, ioBuffer.size());
+    stbi_uc* pixels = stbi_load_from_file(file, &width, &height, &channels, 4);
+    std::fclose(file);
+    if (!pixels) {
+        width = 0;
+        height = 0;
+    }
+    return pixels;
 }
 
 struct SourceStamp {
@@ -368,19 +377,19 @@ void save(const std::string& source, int width, int height,
 namespace steamgriddb::artwork {
 
 DecodedImage decode(const std::string& source, int outputWidth, int outputHeight,
-                    bool fill, const std::atomic<bool>* cancel, bool useCache) {
+                    bool fill, const std::atomic<bool>* cancel, bool useCache,
+                    float focusX, float focusY, float zoom) {
     DecodedImage out;
     out.width = std::max(1, outputWidth);
     out.height = std::max(1, outputHeight);
-    // Upstream's framing controls (pan/zoom) are not wired to this fork's
-    // decode yet, so every call crops centred at 1x.
-    constexpr float focusX = 0.5f;
-    constexpr float focusY = 0.5f;
-    constexpr float zoom = 1.f;
-    auto cacheSave = [useCache, fill](const std::string& file, int w, int h,
-                                      const std::vector<std::uint8_t>& pixels) {
+    focusX = std::clamp(focusX, 0.f, 1.f);
+    focusY = std::clamp(focusY, 0.f, 1.f);
+    zoom = std::clamp(zoom, 1.f, 2.5f);
+    auto cacheSave = [useCache, fill, focusX, focusY, zoom](
+                         const std::string& file, int w, int h,
+                         const std::vector<std::uint8_t>& pixels) {
         if (useCache)
-            save(file, w, h, pixels, 0.5f, 0.5f, fill, 1.f);
+            save(file, w, h, pixels, focusX, focusY, fill, zoom);
     };
     if (cancel && cancel->load()) {
         out.width = 0;
@@ -388,7 +397,7 @@ DecodedImage decode(const std::string& source, int outputWidth, int outputHeight
         return out;
     }
     if (useCache && load(source, out.width, out.height, out.rgba, cancel,
-                         0.5f, 0.5f, fill, 1.f))
+                         focusX, focusY, fill, zoom))
         return out;
     if (cancel && cancel->load()) {
         out.width = 0;

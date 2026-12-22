@@ -434,5 +434,27 @@ SettingsScreen::Tab settings::tabs::StorageTab::build(SettingsScreen& screen) {
             });
     };
 
+    auto& deleteUnnamed = t.items.emplace_back();
+    deleteUnnamed.label = i18n.tr("settings.storage.delete_unnamed_games", "Delete Games Without Names");
+    deleteUnnamed.buttonLabel = i18n.tr("button.delete", "Delete");
+    deleteUnnamed.type = ItemType::Action;
+    deleteUnnamed.description = i18n.tr(
+        "settings.storage.delete_unnamed_games_desc",
+        "Deletes all installed games that have no name. Corrupted forwarders are removed.");
+    deleteUnnamed.onChange = [&screen, &i18n](SettingItem& /* self */) {
+        screen.requestDialog(
+            i18n.tr("settings.storage.delete_unnamed_confirm_title",
+                    "Delete Games Without Names"),
+            i18n.tr("settings.storage.delete_unnamed_confirm_msg",
+                    "Delete all installed games that have no name? Corrupted forwarders will be removed. This cannot be undone."),
+            {
+                { i18n.tr("button.delete", "Delete"), [&screen]() {
+                    if (screen.m_softwareDeleteUnnamedCb)
+                        screen.m_softwareDeleteUnnamedCb();
+                } },
+                { i18n.tr("button.cancel", "Cancel"), []() {} }
+            });
+    };
+
     return t;
 }

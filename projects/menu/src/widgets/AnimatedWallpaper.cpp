@@ -17,7 +17,7 @@ namespace {
 
 // The HOME background shares the GPU budget with icons, the WaraWara shapes and
 // the UI itself, so the animation is bounded rather than fully resident.
-constexpr std::size_t kWallpaperGpuBudget = 8u * 1024u * 1024u;
+constexpr std::size_t kWallpaperGpuBudget = 6u * 1024u * 1024u;
 constexpr int kWallpaperMaxWidth = 480;
 constexpr int kWallpaperMaxFrames = 48;
 constexpr int kWallpaperMinFrames = 3;

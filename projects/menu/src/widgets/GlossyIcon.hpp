@@ -30,13 +30,29 @@ public:
     }
     const std::string& title() const    { return m_title; }
 
-    void setTexture(nxui::Texture* tex) { m_tex = tex; }
+    void setTexture(nxui::Texture* tex) {
+        m_tex = tex;
+        // The texture object can keep its address while its image is replaced
+        // (fresh-texture move-assign). Mark the cached frosted strip dirty so
+        // the next Start prompt capture reads the new pixels.
+        m_promptBlurDirty = true;
+    }
     nxui::Texture* texture() const      { return m_tex; }
 
     // Single-row only: tall 2:3 frame (apps with poster art, or folders when
     // posters are enabled). Grid view ignores this.
     void setPosterFrame(bool enabled) { m_posterFrame = enabled; }
     bool usesPosterFrame() const { return m_posterFrame; }
+
+    // HOME app tiles only: draw the tile as a Switch game cartridge. Ignored
+    // for poster frames, list rows and non-app entries.
+    void setCartridgeStyle(bool enabled) { m_cartridge = enabled; }
+    bool usesCartridgeStyle() const { return m_cartridge; }
+    // True when the tile face really draws as a cartridge (not poster/list).
+    bool isCartridgeFace() const;
+    // Carved-out cartridge rect inside a tile rect, and its shell radius.
+    nxui::Rect cartridgeFaceRect(const nxui::Rect& r) const;
+    float cartridgeFaceRadius(const nxui::Rect& r) const;
 
     // Shape of this tile's icon face. Width / height; 1 = square.
     void setAspectRatio(float ratio) {
@@ -62,6 +78,12 @@ public:
     // sweeps across the focused tile, so a moving row keeps its light. The art
     // keeps its rounded silhouette; resting frames restore the rest.
     void setScrollLowDetail(bool low) { m_scrollLowDetail = low; }
+    // Suppresses the Start prompt through its tween while the row is moving,
+    // without dropping the tile to the full scroll detail tier (Flow/Fan).
+    void setPromptSuppressed(bool suppressed) { m_promptSuppressed = suppressed; }
+    // Grid renderers set this on the tile they are drawing as focused, so the
+    // prompt still appears if the app focus and grid focus ever disagree.
+    void setRenderFocusHint(bool focused) { m_renderFocusHint = focused; }
     // Slide-only LOD: the outgoing page keeps its artwork over a flat fill, so
     // a page change draws one page's worth of tile geometry. Cleared the frame
     // the slide settles. Distinct from setScrollLowDetail, which also applies
@@ -129,6 +151,9 @@ public:
     }
     // All Apps: thin inner edge so bright art does not merge with the backdrop.
     void setInnerHairline(bool show) { m_innerHairline = show; }
+    // Switch HOME: square art-filled game tile with Switch-style corners.
+    void setSwitchTile(bool on) { m_switchTile = on; }
+    bool switchTile() const { return m_switchTile; }
     void setEntryKind(GridEntryKind kind) { m_entryKind = kind; }
     GridEntryKind entryKind() const { return m_entryKind; }
     void setFolderPreviewCount(int count) { m_folderPreviewCount = count; }
@@ -168,6 +193,11 @@ public:
         m_playtimeMeasureValid = false;
         m_titleOverlayValid = false;
     }  // folder tiles carry their name
+    // Focused game prompt: button glyph font and the button glyph to show.
+    void setStartHint(nxui::Font* font, std::string glyph) {
+        m_hintFont = font;
+        m_startGlyph = std::move(glyph);
+    }
     void setWidgetData(switchu::widgets::WidgetType type, int columns, int rows,
                        std::string primary, std::string secondary,
                        const std::string& assetPath,
@@ -273,6 +303,12 @@ protected:
     void onContentRender(nxui::Renderer& ren) override;
     // Vignette / highlight pass over a tile face, clamped to its rounded shape.
     void drawIconOverlays(nxui::Renderer& ren, const nxui::Rect& r, float radius);
+    // Focused game prompt: a gently pulsing, frosted bottom bar with the
+    // button glyph and "Start", attached to the bottom of the focused tile.
+    // updateStartPrompt advances its tween and draws it on every render path.
+    void updateStartPrompt(nxui::Renderer& ren, const nxui::Rect& r,
+                           float alpha);
+    void drawStartPrompt(nxui::Renderer& ren, const nxui::Rect& r, float alpha);
     // Bottom-left caption used by the full-bleed All Apps grid.
     void drawTitleOverlay(nxui::Renderer& ren, const nxui::Rect& r, float radius,
                           bool reservePill);
@@ -299,6 +335,7 @@ private:
     bool        m_isGameCard = false;
     bool        m_notLaunchable = false;
     bool        m_posterFrame = false;
+    bool        m_cartridge = false;
     float       m_aspectRatio = 1.f;
     nxui::Color m_loadingColor = nxui::Color::white();
     float       m_playtimePillScale = 1.f;
@@ -306,6 +343,7 @@ private:
     bool        m_artworkFullBleed = false;
     bool        m_titleOverlay = false;
     bool        m_innerHairline = false;
+    bool        m_switchTile = false;
     bool        m_listRow = false;
     bool        m_artworkSquash = false;
     float       m_flowTurn = 0.f;
@@ -331,6 +369,32 @@ private:
     nxui::AnimatedFloat m_appearOpacity;
     nxui::AnimatedFloat m_focusScale;
     nxui::AnimatedFloat m_focusGlow;
+    // One-shot focus arrival pop (0..1): a small scale kick, hop and ring burst.
+    float         m_focusPopT = 1.f;
+    // Focused Start prompt visibility: 1 shown, 0 hidden. Its tween makes the
+    // prompt grow in from the bottom and slide away with the tile.
+    nxui::AnimatedFloat m_startPrompt;
+    // Own clock for the prompt entrance/exit, advanced in onContentUpdate from
+    // the frame dt. It does not depend on AnimationManager or the leave-motion
+    // freeze, so a focused tile always reveals its prompt.
+    float         m_promptReveal = 0.f;
+    bool          m_renderFocusHint = false;
+    // Fades the cached frosted strip in once the prompt has settled.
+    nxui::AnimatedFloat m_startPromptFrost;
+    bool          m_startPromptWanted = false;
+    const void*   m_promptBlurTex = nullptr;
+    bool          m_promptBlurDirty = true;
+    // Last tile rect the prompt was drawn in. The frosted strip is only used
+    // when the tile is still, so scrolling never recaptures it each frame.
+    nxui::Rect    m_promptBlurRect{};
+    bool          m_promptBlurRectValid = false;
+    // Cached Start label and glyph measurements to keep the frame path flat.
+    std::string   m_startLabelCache;
+    nxui::Vec2    m_startLabelCacheSize{};
+    nxui::Font*   m_startLabelCacheFont = nullptr;
+    nxui::Font*   m_startGlyphCacheFont = nullptr;
+    std::string   m_startGlyphCache;
+    nxui::Vec2    m_startGlyphCacheSize{};
     // Progress of the focus shine, 0..1; negative means idle.
     float         m_shineT      = -1.f;
     nxui::AnimatedFloat m_jiggleAmount;
@@ -359,6 +423,8 @@ private:
     std::uint64_t m_folderCoverTitleId = 0;
     nxui::ThemeMode m_themeMode = nxui::ThemeMode::Dark;
     nxui::Font*   m_font = nullptr;
+    nxui::Font*   m_hintFont = nullptr;
+    std::string   m_startGlyph;
     // Playtime label is rebuilt only when the value changes: it was an
     // allocation and a text measure for every visible tile, every frame.
     std::string m_playtimeLabel;
@@ -372,6 +438,14 @@ private:
     // The All Apps caption is ellipsized against the tile width. Keep the
     // finished label so a wall of captions does not re-measure every frame.
     std::string m_titleOverlayLabel;
+    // HOME List row caption: ellipsize is a font measurement loop, so keep the
+    // result until the title, width or scale changes.
+    std::string m_listRowLabel;
+    std::string m_listRowLabelTitle;
+    nxui::Font* m_listRowLabelFont = nullptr;
+    float m_listRowLabelAvail = -1.f;
+    float m_listRowLabelScale = -1.f;
+    bool  m_listRowLabelValid = false;
     float m_titleOverlayMaxW = -1.f;
     float m_titleOverlayScale = -1.f;
     float m_titleOverlayTextH = 0.f;
@@ -380,6 +454,7 @@ private:
     // edge detail. The silhouette is unchanged; only those extra passes are.
     bool m_lowDetail = false;
     bool m_scrollLowDetail = false;
+    bool m_promptSuppressed = false;
     switchu::widgets::WidgetType m_widgetType = switchu::widgets::WidgetType::Clock;
     int m_widgetColumns = 1;
     int m_widgetRows = 1;

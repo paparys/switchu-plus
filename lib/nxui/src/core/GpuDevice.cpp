@@ -42,9 +42,12 @@ bool GpuDevice::initialize() {
         m_cmdbuf[i].addMemory(m_cmdPool[i].block, 0, CMD_BUF_SIZE);
     }
 
-    m_uploadCmdPool.create(m_dev, 64 * 1024, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached);
-    m_uploadCmdbuf = dk::CmdBufMaker{m_dev}.create();
-    m_uploadCmdbuf.addMemory(m_uploadCmdPool.block, 0, 64 * 1024);
+    for (int i = 0; i < NUM_UPLOAD_LANES; ++i) {
+        m_uploadCmdPool[i].create(m_dev, 64 * 1024,
+                                  DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached);
+        m_uploadCmdbuf[i] = dk::CmdBufMaker{m_dev}.create();
+        m_uploadCmdbuf[i].addMemory(m_uploadCmdPool[i].block, 0, 64 * 1024);
+    }
 
     m_codePool.create(m_dev, CODE_POOL_SIZE,
         DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached | DkMemBlockFlags_Code);
@@ -70,7 +73,18 @@ bool GpuDevice::initialize() {
     m_imgDescOff = m_dataPool.alloc(MAX_TEXTURES * sizeof(DkImageDescriptor), DK_IMAGE_DESCRIPTOR_ALIGNMENT);
     m_samDescOff = m_dataPool.alloc(MAX_SAMPLERS * sizeof(DkSamplerDescriptor), DK_SAMPLER_DESCRIPTOR_ALIGNMENT);
 
-    m_stagingPool.create(m_dev, 256 * 1024, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached);
+    // The 4 MiB staging lane covers one full 1280x720 hero/logo upload so it
+    // can use a reusable buffer instead of allocating and draining per upload.
+    // CpuCached makes the multi-megabyte memcpy fast; the used range is
+    // cleaned before the GPU reads it.
+    for (int i = 0; i < NUM_UPLOAD_LANES; ++i) {
+        if (!m_stagingPools[i].create(m_dev, 4u * 1024u * 1024u,
+                                      DkMemBlockFlags_CpuCached | DkMemBlockFlags_GpuCached)) {
+            // Uploads fall back to a temporary staging block when a lane has
+            // no backing memory, so boot can still continue.
+            logGpu("[GpuDevice] staging lane %d allocation failed (4 MiB)\n", i);
+        }
+    }
 
     if (!createFramebuffers()) {
         logGpu("[GpuDevice] framebuffer allocation failed");
@@ -199,8 +213,12 @@ int GpuDevice::beginFrame() {
     for (std::size_t i = 0; i < m_retiredImages.size();) {
         if (--m_retiredImages[i].framesLeft <= 0) {
             const uint32_t size = m_retiredImages[i].size;
+            // The six-frame delay already guarantees every frame that could
+            // sample this image has finished. Wait only for any pending upload
+            // fence (not a full queue idle), then free the block.
+            waitForTextureUploads();
             m_retiredImages[i].block = nullptr;
-            freeImageMemory(size);
+            releaseImageMemoryBudget(size);
             if (i + 1 < m_retiredImages.size())
                 m_retiredImages[i] = std::move(m_retiredImages.back());
             m_retiredImages.pop_back();
@@ -273,11 +291,12 @@ bool GpuDevice::downloadFramebufferRgba(std::vector<uint8_t>& outRgba,
         tempImage.initialize(layout, tempImageMem, 0);
     }
 
-    m_uploadCmdbuf.clear();
-    m_uploadCmdbuf.addMemory(m_uploadCmdPool.block, 0, 64 * 1024);
+    auto& readbackCmd = m_uploadCmdbuf[0];
+    readbackCmd.clear();
+    readbackCmd.addMemory(m_uploadCmdPool[0].block, 0, 64 * 1024);
 
     dk::ImageView srcView{m_fbImages[m_slot]};
-    m_uploadCmdbuf.barrier(DkBarrier_Full, DkInvalidateFlags_Image);
+    readbackCmd.barrier(DkBarrier_Full, DkInvalidateFlags_Image);
     if (useHalf) {
         dk::ImageView dstView{m_offImages[0]};
         const DkImageRect srcRect{0, 0, 0,
@@ -286,33 +305,33 @@ bool GpuDevice::downloadFramebufferRgba(std::vector<uint8_t>& outRgba,
         const DkImageRect dstRect{0, 0, 0,
                                   static_cast<uint32_t>(outW),
                                   static_cast<uint32_t>(outH), 1};
-        m_uploadCmdbuf.blitImage(srcView, srcRect, dstView, dstRect, 0);
-        m_uploadCmdbuf.barrier(DkBarrier_Full, DkInvalidateFlags_Image);
+        readbackCmd.blitImage(srcView, srcRect, dstView, dstRect, 0);
+        readbackCmd.barrier(DkBarrier_Full, DkInvalidateFlags_Image);
         srcView = dk::ImageView{m_offImages[0]};
     } else {
         dk::ImageView dstView{tempImage};
         const DkImageRect rect{0, 0, 0,
                                static_cast<uint32_t>(fullW),
                                static_cast<uint32_t>(fullH), 1};
-        m_uploadCmdbuf.blitImage(srcView, rect, dstView, rect, 0);
-        m_uploadCmdbuf.barrier(DkBarrier_Full, DkInvalidateFlags_Image);
+        readbackCmd.blitImage(srcView, rect, dstView, rect, 0);
+        readbackCmd.barrier(DkBarrier_Full, DkInvalidateFlags_Image);
         srcView = dstView;
     }
 
     const DkImageRect copyRect{0, 0, 0,
                                static_cast<uint32_t>(outW),
                                static_cast<uint32_t>(outH), 1};
-    m_uploadCmdbuf.copyImageToBuffer(
+    readbackCmd.copyImageToBuffer(
         srcView, copyRect,
         DkCopyBuf{staging.getGpuAddr(), 0, 0});
 
     // Force a 3D-engine sync so the copy finishes before CPU reads.
     // See deko3d notes on copyImageToBuffer + L2 invalidation.
     const uint32_t threedNop = 0x80000040u;
-    m_uploadCmdbuf.replayCmds({threedNop});
-    m_uploadCmdbuf.barrier(DkBarrier_None, DkInvalidateFlags_L2Cache);
+    readbackCmd.replayCmds({threedNop});
+    readbackCmd.barrier(DkBarrier_None, DkInvalidateFlags_L2Cache);
 
-    m_queue.submitCommands(m_uploadCmdbuf.finishList());
+    m_queue.submitCommands(readbackCmd.finishList());
     m_queue.waitIdle();
 
     outRgba.resize(byteSize);
@@ -448,6 +467,10 @@ void GpuDevice::freeImageMemory(uint32_t size) {
     // allowing the MemBlock destructor to run.
     waitForTextureUploads();
     waitIdle();
+    releaseImageMemoryBudget(size);
+}
+
+void GpuDevice::releaseImageMemoryBudget(uint32_t size) {
     size = (size + kGpuAlign - 1) & ~(kGpuAlign - 1);
     if (size <= m_imageMemUsed)
         m_imageMemUsed -= size;
@@ -543,31 +566,37 @@ bool GpuDevice::uploadTexture(dk::Image& dst, const void* pixels, uint32_t size,
     }
 
     if (m_uploadBatchActive) {
-        const uint32_t stagingOffset = m_stagingPool.alloc(size, 256);
+        auto& staging = m_stagingPools[m_uploadBatchLane];
+        const uint32_t stagingOffset = staging.alloc(size, 256);
         if (stagingOffset == UINT32_MAX) {
             GpuDevice::logGpu( "[GpuDevice] upload batch staging budget exceeded (%u bytes)\n", size);
             return false;
         }
 
-        std::memcpy(m_stagingPool.cpuAddr(stagingOffset), pixels, size);
+        std::memcpy(staging.cpuAddr(stagingOffset), pixels, size);
         dk::ImageView view{dst};
-        m_uploadCmdbuf.copyBufferToImage(
-            {m_stagingPool.gpuAddr(stagingOffset), 0, 0},
+        m_uploadCmdbuf[m_uploadBatchLane].copyBufferToImage(
+            {staging.gpuAddr(stagingOffset), 0, 0},
             view,
             {0, 0, 0, w, h, 1});
         ++m_uploadBatchCount;
         return true;
     }
 
-    waitForTextureUploads();
+    const int lane = m_uploadCursor;
+    m_uploadCursor = (m_uploadCursor + 1) % NUM_UPLOAD_LANES;
+    waitForTextureUploadLane(lane);
+    auto& staging = m_stagingPools[lane];
+    auto& cmdbuf = m_uploadCmdbuf[lane];
 
     const void* srcCpu = nullptr;
     DkGpuAddr srcGpu = 0;
     dk::UniqueMemBlock tempStaging;
 
-    if (size <= m_stagingPool.size) {
-        srcCpu = m_stagingPool.cpuBase;
-        srcGpu = m_stagingPool.block.getGpuAddr();
+    const bool useStagingPool = staging.size > 0 && size <= staging.size;
+    if (useStagingPool) {
+        srcCpu = staging.cpuBase;
+        srcGpu = staging.block.getGpuAddr();
     } else {
         uint32_t allocSize = (size + kGpuAlign - 1) & ~(kGpuAlign - 1);
         tempStaging = dk::MemBlockMaker{m_dev, allocSize}
@@ -584,40 +613,65 @@ bool GpuDevice::uploadTexture(dk::Image& dst, const void* pixels, uint32_t size,
     }
 
     std::memcpy(const_cast<void*>(srcCpu), pixels, size);
+    if (useStagingPool
+        && staging.block.flushCpuCache(0, size) != DkResult_Success)
+        logGpu("[GpuDevice] staging cache flush failed (%u bytes)\n", size);
 
-    // Use dedicated upload command buffer
-    m_uploadCmdbuf.clear();
-    m_uploadCmdbuf.addMemory(m_uploadCmdPool.block, 0, 64 * 1024);
+    // Use this lane's upload command buffer.
+    cmdbuf.clear();
+    cmdbuf.addMemory(m_uploadCmdPool[lane].block, 0, 64 * 1024);
 
     dk::ImageView view{dst};
-    m_uploadCmdbuf.copyBufferToImage(
+    cmdbuf.copyBufferToImage(
         {srcGpu, 0, 0},
         view,
         {0, 0, 0, w, h, 1}
     );
+    // Make the copy visible to the next command list that samples the image.
+    cmdbuf.barrier(DkBarrier_Full, DkInvalidateFlags_Image);
 
-    m_queue.submitCommands(m_uploadCmdbuf.finishList());
-    m_queue.waitIdle();
+    // Do not waitIdle here: both this upload list and the frame's render list
+    // go to the same queue, so the GPU finishes the upload first. The next
+    // upload on this lane (two submissions later) waits on its fence.
+    cmdbuf.signalFence(m_uploadFences[lane]);
+    m_queue.submitCommands(cmdbuf.finishList());
+    // deko3d queues commands lazily. Flush now so the fence can signal before
+    // the next upload waits on this lane (no present may happen in between).
+    m_queue.flush();
+    m_uploadInFlight[lane] = true;
+    if (!useStagingPool) {
+        // This fallback owns a temporary staging block that must stay alive
+        // until the copy command has finished reading it.
+        waitForTextureUploadLane(lane);
+    }
     return true;
+}
+
+void GpuDevice::waitForTextureUploadLane(int lane) {
+    if (!m_uploadInFlight[lane])
+        return;
+    m_uploadFences[lane].wait();
+    m_uploadInFlight[lane] = false;
 }
 
 void GpuDevice::beginTextureUploadBatch() {
     if (m_uploadBatchActive)
         return;
-    waitForTextureUploads();
+    m_uploadBatchLane = m_uploadCursor;
+    m_uploadCursor = (m_uploadCursor + 1) % NUM_UPLOAD_LANES;
+    waitForTextureUploadLane(m_uploadBatchLane);
 
-    m_stagingPool.used = 0;
-    m_uploadCmdbuf.clear();
-    m_uploadCmdbuf.addMemory(m_uploadCmdPool.block, 0, 64 * 1024);
+    m_stagingPools[m_uploadBatchLane].used = 0;
+    auto& cmdbuf = m_uploadCmdbuf[m_uploadBatchLane];
+    cmdbuf.clear();
+    cmdbuf.addMemory(m_uploadCmdPool[m_uploadBatchLane].block, 0, 64 * 1024);
     m_uploadBatchCount = 0;
     m_uploadBatchActive = true;
 }
 
 void GpuDevice::waitForTextureUploads() {
-    if (!m_uploadInFlight)
-        return;
-    m_uploadFence.wait();
-    m_uploadInFlight = false;
+    for (int i = 0; i < NUM_UPLOAD_LANES; ++i)
+        waitForTextureUploadLane(i);
 }
 
 void GpuDevice::endTextureUploadBatch() {
@@ -627,9 +681,18 @@ void GpuDevice::endTextureUploadBatch() {
     if (m_uploadBatchCount == 0)
         return;
 
-    m_uploadCmdbuf.signalFence(m_uploadFence);
-    m_queue.submitCommands(m_uploadCmdbuf.finishList());
-    m_uploadInFlight = true;
+    const int lane = m_uploadBatchLane;
+    auto& staging = m_stagingPools[lane];
+    if (staging.block.flushCpuCache(0, staging.used) != DkResult_Success)
+        logGpu("[GpuDevice] batch staging cache flush failed (%u bytes)\n",
+               staging.used);
+    // Make every copied image visible to the next command list that samples it.
+    m_uploadCmdbuf[lane].barrier(DkBarrier_Full, DkInvalidateFlags_Image);
+    m_uploadCmdbuf[lane].signalFence(m_uploadFences[lane]);
+    m_queue.submitCommands(m_uploadCmdbuf[lane].finishList());
+    // Flush the batch now so its fence can signal without waiting for a present.
+    m_queue.flush();
+    m_uploadInFlight[lane] = true;
     m_uploadBatchCount = 0;
 }
 
@@ -643,7 +706,6 @@ void GpuDevice::shutdown() {
     m_swapchain    = {};
     for (int i = 0; i < NUM_FB; ++i)
         m_cmdbuf[i] = {};
-    m_uploadCmdbuf = {};
     m_queue        = {};
     m_imageChunks.clear();
     m_imageMemUsed = 0;
@@ -653,11 +715,15 @@ void GpuDevice::shutdown() {
     m_offscreenReady = false;
     for (int i = 0; i < NUM_FB; ++i)
         m_cmdPool[i] = {};
-    m_uploadCmdPool = {};
+    for (int i = 0; i < NUM_UPLOAD_LANES; ++i) {
+        m_uploadCmdbuf[i] = {};
+        m_uploadCmdPool[i] = {};
+        m_stagingPools[i] = {};
+        m_uploadInFlight[i] = false;
+    }
     m_codePool    = {};
-    m_dataPool  = {};
-    m_imagePool = {};
-    m_stagingPool = {};
+    m_dataPool    = {};
+    m_imagePool   = {};
     m_dev       = {};
 }
 

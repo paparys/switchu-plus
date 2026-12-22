@@ -49,6 +49,11 @@ public:
     void setSmallFont(nxui::Font* f)  { m_smallFont = f; }
     void setTheme(const nxui::Theme* t);
     void setInstantCursorMotion(bool instant) { m_focusCursor.setInstantMotion(instant); }
+    // Switch HOME layout active: dark Switch-style chrome, blue focus outline
+    // and greyed tabs/settings that do not apply to the Switch layout.
+    void setSwitchSettingsStyle(bool enabled);
+    bool switchSettingsStyle() const { return m_switchSettingsStyle; }
+    bool tabDisabledAt(int tabIndex) const;
     // Logical canvas (1280×720 landscape, 720×1280 portrait). Settings /
     // Game/Folder options use a top tab rail + full-width pages when portrait.
     void setCanvasSize(float width, float height);
@@ -210,6 +215,9 @@ public:
 
     struct SettingItem {
         std::string label;
+        // Optional stable key for rows that code shows, hides or updates in
+        // place without rebuilding the tab (e.g. the both-enabled warning).
+        std::string tag;
         std::string buttonLabel;
         // Optional second action drawn beside the primary button (e.g. Select + ×).
         std::string secondaryButtonLabel;
@@ -219,6 +227,8 @@ public:
         bool                     boolVal   = false;
         bool                     suppressToggleSfx = false;
         bool                     enabled   = true;
+        // Rows that still work while the Switch HOME layout is active.
+        bool                     allowInSwitchLayout = false;
         // When true, the row takes no height and is skipped for focus.
         bool                     hidden    = false;
         int                      indentLevel = 0;
@@ -226,6 +236,13 @@ public:
         int                      intVal    = 0;
         int                      sliderSteps = 20;
         std::vector<std::string> options;
+        // Optional per-option grey-out flag (same order as `options`). A
+        // disabled option is shown dimmed and cannot be chosen.
+        std::vector<bool>        optionDisabled;
+        bool optionEnabled(int index) const {
+            return index < 0 || index >= static_cast<int>(optionDisabled.size())
+                || !optionDisabled[static_cast<std::size_t>(index)];
+        }
         // Optional colour chips drawn beside the option names (colour pickers).
         // Same order as `options`; empty means a plain text selector.
         std::vector<nxui::Color> swatches;
@@ -292,6 +309,8 @@ public:
         // Stable identifier for saved settings pins. Never rebuilt from the
         // localized tab name.
         std::string              key;
+        // True when the tab is visible but cannot be opened (Switch layout).
+        bool                     disabled = false;
     };
 
 protected:
@@ -535,6 +554,7 @@ protected:
     virtual bool canApplyStashedFocusRestore() const { return true; }
 
     std::vector<Tab> m_tabs;
+    bool m_switchSettingsStyle = false;
     ScreenMode m_mode = ScreenMode::Settings;
     bool m_fullscreenPanel = false;
     nxui::Font*       m_font      = nullptr;

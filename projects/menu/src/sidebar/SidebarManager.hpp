@@ -39,6 +39,19 @@ public:
                       const std::string& customIconsBase = std::string(),
                       const std::string& iconPackId = std::string());
     void invalidateAssetsCache();
+    // Spreads a shortcut-icon reload over several frames. The HOME return
+    // path uses this instead of loading every glyph and animation in one
+    // frame, which showed up as a stutter while the menu became interactive.
+    bool requestDeferredAssetsReload(const std::string& assetsBase,
+                                     const std::string& customIconsBase = std::string(),
+                                     const std::string& iconPackId = std::string());
+    // Loads one pending sidebar asset step. Returns true while work remains.
+    bool pumpDeferredAssetsReload(nxui::GpuDevice& gpu, nxui::Renderer& ren);
+    bool deferredAssetsReloadPending() const { return m_deferredAssets.active; }
+
+    // Optional client shortcuts. A hidden shortcut leaves the layout, focus
+    // chain and strip plate, and its icon is not drawn.
+    void setOptionalShortcutsVisible(bool youtube, bool discord);
 
     void update(float dt, nxui::Widget* focusedWidget);
 
@@ -49,6 +62,10 @@ public:
     // The dynamic-line HOME layout turns the two side columns into one
     // horizontal control strip between the profile bar and the applications.
     void setDynamicLineLayout(bool enabled, bool animate = true);
+    // Switch HOME layout: round white shortcut buttons in one bottom-centred
+    // row, with coloured glyphs and a focused label under the selected icon.
+    void setSwitchMode(bool enabled);
+    bool switchMode() const { return m_switchMode; }
     // Re-place the live arrangement (pinned sockets come and go).
     void refreshLayout() { setDynamicLineLayout(m_dynamicLine); }
     // Shortcut size and chrome come from the same settings as the tiles, so
@@ -130,6 +147,7 @@ public:
     // gutter in every non-carousel layout.
     static float sideGutterWidth(int buttonScalePercent, int layout = 0);
     void setDynamicLineDownAction(std::function<void()> action);
+    void setDynamicLineUpAction(std::function<void()> action);
     void setDynamicLineUpTarget(nxui::Widget* target);
     void setDynamicLineProfileTarget(nxui::Widget* profile);
     // Battery is the strip's right-hand neighbour: RIGHT from the last shortcut
@@ -150,10 +168,14 @@ public:
     void setIconHslAdjust(const switchu::icons::HslAdjust& adj);
     const switchu::icons::HslAdjust& iconHslAdjust() const { return m_hslAdjust; }
 
+    // Active (visible) shortcuts in draw order. Widget trees attach the full
+    // lists below so an optional shortcut can come and go without a rebuild.
     std::vector<std::shared_ptr<AppletButton>>& leftButtons()  { return m_leftButtons; }
     std::vector<std::shared_ptr<AppletButton>>& rightButtons() { return m_rightButtons; }
     const std::vector<std::shared_ptr<AppletButton>>& leftButtons() const  { return m_leftButtons; }
     const std::vector<std::shared_ptr<AppletButton>>& rightButtons() const { return m_rightButtons; }
+    const std::vector<std::shared_ptr<AppletButton>>& allLeftButtons() const { return m_allLeftButtons; }
+    const std::vector<std::shared_ptr<AppletButton>>& allRightButtons() const { return m_allRightButtons; }
     // Pinned-game sockets, separate from the applet clusters.
     std::vector<std::shared_ptr<AppletButton>>& pinButtons() { return m_pinButtons; }
     const std::vector<std::shared_ptr<AppletButton>>& pinButtons() const { return m_pinButtons; }
@@ -171,6 +193,7 @@ public:
     nxui::Widget*  themeShopButton() const { return m_themeShopButton; }
 
 private:
+    static constexpr int kGlyphCount = 9;
     void loadAssets(nxui::GpuDevice& gpu, nxui::Renderer& ren,
                     const std::string& assetsBase,
                     const std::string& customIconsBase,
@@ -178,6 +201,17 @@ private:
     void tryLoadAnimation(nxui::GpuDevice& gpu, nxui::Renderer& ren,
                           const std::string& webpPath, AppletButton* button,
                           nxui::Texture* staticIcon);
+    std::string resolveAssetPath(const std::string& assetsBase,
+                                 const std::string& customIconsBase,
+                                 const std::string& packId,
+                                 const char* fileName) const;
+    bool loadGlyphTexture(nxui::GpuDevice& gpu, nxui::Renderer& ren,
+                          const std::string& assetsBase,
+                          const std::string& customIconsBase,
+                          const std::string& packId,
+                          int iconIdx, bool optionalIcon,
+                          bool& adaptive, float& meanLuma);
+    void bindGlyphMetadata(int iconIdx, bool adaptive, float meanLuma);
 
     // Chrome glide for a layout flip: each side button travels from its grid
     // column to the single-row strip (and back) on the same easing/duration as
@@ -195,6 +229,8 @@ private:
     void updateButtonGlides(float dt);
     void applyChromeToButtons();
     void applyPaddingToButtons();
+    void refreshActiveButtons();
+    void updateOptionalButtons();
     AppletButton* gameSlotButton(int slot) const;
     float stripReserve() const;
     void syncStripPlateGeometry();
@@ -218,6 +254,17 @@ private:
     switchu::icons::HslAdjust m_hslAdjust;
     std::vector<std::shared_ptr<AppletButton>> m_leftButtons;
     std::vector<std::shared_ptr<AppletButton>> m_rightButtons;
+    std::vector<std::shared_ptr<AppletButton>> m_allLeftButtons;
+    std::vector<std::shared_ptr<AppletButton>> m_allRightButtons;
+    std::array<AppletButton*, 9> m_glyphButtons{};
+    std::shared_ptr<AppletButton> m_youtubeButton;
+    std::shared_ptr<AppletButton> m_discordButton;
+    bool m_showYouTubeShortcut = true;
+    bool m_showDiscordShortcut = true;
+    bool m_youtubeActionPresent = true;
+    bool m_discordActionPresent = true;
+    bool m_youtubeIconAvailable = false;
+    bool m_discordIconAvailable = false;
     std::vector<std::shared_ptr<AppletButton>> m_pinButtons;
     int m_visiblePins = 0;
     std::array<int, kPinnedSlotCount> m_pinSides{};
@@ -242,6 +289,18 @@ private:
     std::string m_loadedCustomIconsBase;
     std::string m_loadedIconPackId;
     bool m_assetsLoaded = false;
+    struct DeferredAssets {
+        bool active = false;
+        bool useCustomStaticIcons = false;
+        std::string assetsBase;
+        std::string customIconsBase;
+        std::string packId;
+        int nextGlyph = 0;
+        int nextAnim = 0;
+        std::array<bool, kGlyphCount> adaptive{};
+        std::array<float, kGlyphCount> meanLuma{};
+    };
+    DeferredAssets m_deferredAssets;
     float m_buttonScale   = 1.f;
     // Logical layout canvas (landscape 1280x720, portrait 720x1280).
     float m_canvasW       = 1280.f;
@@ -250,6 +309,7 @@ private:
     float m_chromeBorder  = 2.2f;
     // Which arrangement is live, so a size change can re-run the right one.
     bool  m_dynamicLine   = false;
+    bool  m_switchMode    = false;
     int   m_stripEdge     = 0;
     float m_stripNudgeX   = 0.f;
     float m_stripNudgeRight = 0.f;

@@ -182,7 +182,8 @@ inline Result setLockScreen(bool enabled, int powerButtonAction = 0) {
     Result rc = pushOutStorage(buf, sizeof(buf));
     if (R_FAILED(rc)) return rc;
 
-    return waitForCommandResponse(requestId);
+    // Short wait only — a 4s IPC stall freezes HOME. Daemon apply is fail-fast.
+    return waitForCommandResponse(requestId, 15);
 }
 
 inline Result resumeApplication() {
@@ -230,7 +231,8 @@ struct AppEntry {
     std::vector<uint8_t> icon;
 };
 
-inline Result getAppList(std::vector<AppEntry>& outList, bool waitForDaemon = true) {
+inline Result getAppList(std::vector<AppEntry>& outList, bool waitForDaemon = true,
+                         bool loadIcons = true) {
     constexpr uint32_t kMaxCatalogEntries = 2048;
     constexpr uint32_t kMaxTitleNameBytes = 0x200;
     constexpr uint32_t kMaxIconBytes = 0x40000;
@@ -299,10 +301,18 @@ inline Result getAppList(std::vector<AppEntry>& outList, bool waitForDaemon = tr
         }
 
         if (eh.icon_data_len > 0) {
-            ent.icon.resize(eh.icon_data_len);
-            if (!file.read(reinterpret_cast<char*>(ent.icon.data()), static_cast<std::streamsize>(eh.icon_data_len))) {
-                outList.clear();
-                return kMalformedCatalog;
+            if (loadIcons) {
+                ent.icon.resize(eh.icon_data_len);
+                if (!file.read(reinterpret_cast<char*>(ent.icon.data()), static_cast<std::streamsize>(eh.icon_data_len))) {
+                    outList.clear();
+                    return kMalformedCatalog;
+                }
+            } else {
+                file.seekg(static_cast<std::streamoff>(eh.icon_data_len), std::ios::cur);
+                if (!file) {
+                    outList.clear();
+                    return kMalformedCatalog;
+                }
             }
         }
 

@@ -36,6 +36,7 @@ private:
 
     int m_total   = 1;
     int m_current = 0;
+    int m_prevPage = 0;
     nxui::Color m_activeColor{};
     bool m_hasActiveColor = false;
     float m_layoutWidth = 1280.f;

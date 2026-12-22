@@ -31,7 +31,15 @@ struct GpuPool {
     bool create(dk::Device dev, uint32_t sz, uint32_t flags) {
         size = (sz + kGpuAlign - 1) & ~(kGpuAlign - 1);
         block = dk::MemBlockMaker{dev, size}.setFlags(flags).create();
-        if (flags & DkMemBlockFlags_CpuUncached)
+        if (!block) {
+            size = used = 0;
+            cpuBase = nullptr;
+            gpuBase = 0;
+            return false;
+        }
+        // Only CPU-accessible pools have a CPU address. Cached and uncached
+        // mappings both need the base pointer; image-only pools do not.
+        if (flags & DkMemBlockFlags_CpuAccessMask)
             cpuBase = block.getCpuAddr();
         gpuBase = block.getGpuAddr();
         used = 0;
@@ -169,10 +177,11 @@ public:
     // presented. Destroying a texture must never stall the queue.
     void retireImageMemory(dk::UniqueMemBlock block, uint32_t size);
 
-    // The menu applet reserves a 224 MiB heap. Keep the dynamic image cache
-    // well below that process ceiling so CPU-side decodes, audio and Deko's
-    // fixed framebuffer/offscreen pools retain comfortable headroom.
-    static constexpr uint64_t kDefaultImageBudget = 64u * 1024u * 1024u;
+    // The menu applet runs on a lean heap (272 MiB or less) so the Applet pool
+    // keeps room for games and other applets. Keep the dynamic image cache well
+    // below that process ceiling so CPU-side decodes, audio and Deko's fixed
+    // framebuffer/offscreen pools retain comfortable headroom.
+    static constexpr uint64_t kDefaultImageBudget = 48u * 1024u * 1024u;
     // Process free-memory cushion before accepting a new image alloc.
     // Default 2 MiB keeps SwitchU lush; the Frame Tap headroom handshake
     // raises it temporarily so concurrent sysmodules keep remount headroom.
@@ -238,22 +247,27 @@ private:
     bool createFramebuffers();
     void createOffscreenTargets();
     bool rebuildSwapchain();
+    void releaseImageMemoryBudget(uint32_t size);
 
     dk::UniqueDevice    m_dev;
     dk::UniqueQueue     m_queue;
     dk::UniqueCmdBuf    m_cmdbuf[NUM_FB];
-    dk::UniqueCmdBuf    m_uploadCmdbuf;
+    // One upload lane: a single 4 MiB staging block covers the largest upload
+    // (1280x720 image). A second lane saved a microsecond-scale wait but cost
+    // another 4 MiB of process memory for the whole session.
+    static constexpr int NUM_UPLOAD_LANES = 1;
+    dk::UniqueCmdBuf    m_uploadCmdbuf[NUM_UPLOAD_LANES];
     dk::UniqueSwapchain m_swapchain;
     // Present interval: 1 = every vsync, 2 = 30 Hz idle presents.
     uint32_t m_swapInterval = 1;
 
     GpuPool m_fbPool;
     GpuPool m_cmdPool[NUM_FB];
-    GpuPool m_uploadCmdPool;
+    GpuPool m_uploadCmdPool[NUM_UPLOAD_LANES];
     GpuPool m_codePool;
     GpuPool m_dataPool;
     GpuPool m_imagePool;
-    GpuPool m_stagingPool;
+    GpuPool m_stagingPools[NUM_UPLOAD_LANES];
 
     dk::Image  m_fbImages[NUM_FB];
     dk::Image  m_offImages[NUM_OFFSCREEN];
@@ -263,10 +277,13 @@ private:
     // Per-slot fences: signalled in endFrame, waited in beginFrame, so that
     // the CPU never overwrites command/vertex memory the GPU is still reading.
     dk::Fence  m_frameFences[NUM_FB];
-    dk::Fence  m_uploadFence;
+    dk::Fence  m_uploadFences[NUM_UPLOAD_LANES];
+    bool       m_uploadInFlight[NUM_UPLOAD_LANES] {};
+    int        m_uploadCursor = 0;
+    int        m_uploadBatchLane = 0;
     bool       m_uploadBatchActive = false;
-    bool       m_uploadInFlight = false;
     unsigned   m_uploadBatchCount = 0;
+    void waitForTextureUploadLane(int lane);
 
     uint32_t m_vtxOff[NUM_FB] {};
     uint32_t m_idxOff[NUM_FB] {};

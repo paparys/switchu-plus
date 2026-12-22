@@ -26,8 +26,8 @@ inline void drawFocusRing(nxui::Renderer& ren, const nxui::Rect& rect,
     const nxui::Rect ringRect = rect.expanded(kFocusExpansion);
     const float ringRadius = std::max(0.f, radius + kFocusExpansion);
 
-    for (int i = 3; i >= 1; --i) {
-        const float t = static_cast<float>(i) / 3.f;
+    for (int i = 2; i >= 1; --i) {
+        const float t = static_cast<float>(i) / 2.f;
         const float spread = kFocusGlowSpread * t;
         ren.drawRoundedRectOutline(
             ringRect.expanded(spread),

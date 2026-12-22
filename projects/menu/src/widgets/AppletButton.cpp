@@ -108,53 +108,96 @@ void AppletButton::onContentRender(nxui::Renderer& ren) {
         tex = m_iconContrastMask;
     if (!tex || !tex->valid()) return;
 
+    if (m_switchStyle) {
+        const float focus = std::clamp(m_focus, 0.f, 1.f);
+        const nxui::Rect r = rect();
+        const nxui::Vec2 c = r.center();
+        const float side = std::min(r.width, r.height);
+        const float iconSz = side * 0.50f;
+        // Switch shortcuts use one Switch-style accent per applet, so every
+        // glyph reads as a clean coloured mark on its white circle.
+        ren.drawTextureRounded(tex,
+            {c.x - iconSz * 0.5f, c.y - iconSz * 0.5f, iconSz, iconSz},
+            0.f, m_iconChromeTint.withAlpha(m_opacity));
+        if (focus > 0.001f) {
+            const nxui::Color teal(0.07f, 0.72f, 0.67f, 1.f);
+            const float ringPad = 4.f;
+            ren.drawRoundedRectOutline(r.expanded(ringPad),
+                teal.withAlpha(focus * m_opacity), side * 0.5f + ringPad, 2.6f);
+        }
+        return;
+    }
+
     nxui::Rect cr = contentRect();
     // CardsNX cards give the name its own plate under the glyph, so the art
     // shrinks to the room above that plate instead of filling the square.
     // Long names wrap to two short lines instead of turning into "YouTu...",
     // the way a CardsNX card keeps a readable title.
-    std::vector<std::string> labelLines;
     float labelScale = 0.40f;
     float labelH = 0.f;
     float glyphH = 1.f;
     if (m_cardStyle && m_labelFont && !m_label.empty()) {
-        glyphH = std::max(1.f, m_labelFont->measure("Ag").y);
         const float maxW = std::max(10.f, cr.width - 8.f);
-        auto fitsAt = [&](const std::string& s, float scale) {
-            return m_labelFont->measure(s).x * scale <= maxW;
-        };
-        if (fitsAt(m_label, labelScale)) {
-            labelLines.push_back(m_label);
-        } else {
-            // Split at the space that balances the two lines best.
-            std::size_t best = std::string::npos;
-            float bestW = 1e9f;
-            for (std::size_t sp = m_label.find(' '); sp != std::string::npos;
-                 sp = m_label.find(' ', sp + 1)) {
-                const std::string first = m_label.substr(0, sp);
-                const std::string second = m_label.substr(sp + 1);
-                const float w = std::max(m_labelFont->measure(first).x,
-                                         m_labelFont->measure(second).x);
-                if (w < bestW) {
-                    bestW = w;
-                    best = sp;
-                }
-            }
-            if (best != std::string::npos) {
-                labelLines.push_back(m_label.substr(0, best));
-                labelLines.push_back(m_label.substr(best + 1));
-                labelScale = std::max(0.24f, std::min(labelScale,
-                                                      maxW / std::max(1.f, bestW)));
+        const std::uint64_t revision = m_labelFont->revision();
+        const bool cacheHit = m_labelCacheValid
+            && m_labelCacheFont == m_labelFont
+            && m_labelCacheRevision == revision
+            && m_labelCacheSource == m_label
+            && std::abs(m_labelCacheMaxW - maxW) < 0.5f
+            && std::abs(m_labelCacheCrH - cr.height) < 0.5f;
+        if (!cacheHit) {
+            m_labelLinesCache.clear();
+            float scale = 0.40f;
+            const float glyph = std::max(1.f, m_labelFont->measure("Ag").y);
+            auto fitsAt = [&](const std::string& s, float sc) {
+                return m_labelFont->measure(s).x * sc <= maxW;
+            };
+            if (fitsAt(m_label, scale)) {
+                m_labelLinesCache.push_back(m_label);
             } else {
-                labelLines.push_back(m_label);
+                // Split at the space that balances the two lines best.
+                std::size_t best = std::string::npos;
+                float bestW = 1e9f;
+                for (std::size_t sp = m_label.find(' '); sp != std::string::npos;
+                     sp = m_label.find(' ', sp + 1)) {
+                    const std::string first = m_label.substr(0, sp);
+                    const std::string second = m_label.substr(sp + 1);
+                    const float w = std::max(m_labelFont->measure(first).x,
+                                             m_labelFont->measure(second).x);
+                    if (w < bestW) {
+                        bestW = w;
+                        best = sp;
+                    }
+                }
+                if (best != std::string::npos) {
+                    m_labelLinesCache.push_back(m_label.substr(0, best));
+                    m_labelLinesCache.push_back(m_label.substr(best + 1));
+                    scale = std::max(0.24f, std::min(scale,
+                                                    maxW / std::max(1.f, bestW)));
+                } else {
+                    m_labelLinesCache.push_back(m_label);
+                }
+                for (auto& line : m_labelLinesCache)
+                    line = fitLabel(m_labelFont, line, maxW, scale);
             }
-            for (auto& line : labelLines)
-                line = fitLabel(m_labelFont, line, maxW, labelScale);
+            m_labelCacheSource = m_label;
+            m_labelCacheFont = m_labelFont;
+            m_labelCacheRevision = revision;
+            m_labelCacheMaxW = maxW;
+            m_labelCacheCrH = cr.height;
+            m_labelCacheGlyphH = glyph;
+            m_labelCacheScale = scale;
+            m_labelCacheH = std::clamp(
+                static_cast<float>(m_labelLinesCache.size()) * glyph * scale + 6.f,
+                12.f, cr.height * 0.48f);
+            m_labelCacheValid = true;
         }
-        labelH = std::clamp(static_cast<float>(labelLines.size()) * glyphH * labelScale + 6.f,
-                            12.f, cr.height * 0.48f);
+        labelScale = m_labelCacheScale;
+        labelH = m_labelCacheH;
+        glyphH = m_labelCacheGlyphH;
     }
-    const bool hasLabel = !labelLines.empty();
+    const bool hasLabel = m_cardStyle && m_labelFont && !m_label.empty()
+        && !m_labelLinesCache.empty();
     const float artH = std::max(1.f, cr.height - labelH - (hasLabel ? 2.f : 0.f));
 
     float iconSz = std::min(cr.width, artH);
@@ -198,8 +241,8 @@ void AppletButton::onContentRender(nxui::Renderer& ren) {
                             std::max(4.f, std::min(iconCorner * 0.6f, band.height * 0.5f)));
 
         const float lineH = glyphH * labelScale;
-        float ty = band.y + (band.height - lineH * static_cast<float>(labelLines.size())) * 0.5f;
-        for (const auto& line : labelLines) {
+        float ty = band.y + (band.height - lineH * static_cast<float>(m_labelLinesCache.size())) * 0.5f;
+        for (const auto& line : m_labelLinesCache) {
             const float tx = band.x + (band.width - m_labelFont->measure(line).x * labelScale) * 0.5f;
             ren.drawText(line, {tx, ty}, m_labelFont,
                          m_labelColor.withAlpha(m_labelColor.a * m_opacity), labelScale);

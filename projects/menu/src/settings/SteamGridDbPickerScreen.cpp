@@ -490,17 +490,20 @@ void SteamGridDbPickerScreen::onUpdate(float dt) {
             continue;
         }
         auto& image = slot.state->image;
+        nxui::Texture fresh;
         slot.ready = !image.rgba.empty()
-            && slot.texture.loadFromPixels(m_gpu, m_renderer, image.rgba.data(),
-                                           image.width, image.height);
+            && fresh.loadFromPixels(m_gpu, m_renderer, image.rgba.data(),
+                                    image.width, image.height);
+        if (slot.ready)
+            slot.texture = std::move(fresh);
         slot.failed = !slot.ready;
         image.rgba.clear();
         ++uploads;
     }
 
-    // Network/decode work is intentionally limited. Launching all eighteen
-    // previews at once saturated the shared worker pool and caused audible
-    // underruns while navigating the gallery.
+    // Network/decode work is intentionally limited. Launching every preview
+    // at once saturated the shared worker pool and caused audible underruns
+    // while navigating the gallery.
     int activeJobs = 0;
     for (const auto& slot : m_slots)
         if (slot.future.valid()) ++activeJobs;

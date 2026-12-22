@@ -193,25 +193,25 @@ void SettingsScreen::buildTabs() {
         {.name = i18n.tr("settings.tabs.backgrounds", "Backgrounds"),
          .glyph = TabGlyph::Themes, .group = appearanceGroup,
          .key = "backgrounds"},
-        {.name = i18n.tr("settings.tabs.appearance", "Icons & Wallpaper"),
+        {.name = i18n.tr("settings.tabs.appearance", "Home Screen"),
          .glyph = TabGlyph::Image, .group = appearanceGroup,
          .key = "appearance"},
-        {.name = i18n.tr("settings.tabs.carousel", "Carousel settings"),
+        {.name = i18n.tr("settings.tabs.carousel", "Carousel & Motion"),
          .glyph = TabGlyph::Carousel, .group = appearanceGroup,
          .key = "carousel"},
-        {.name = i18n.tr("settings.tabs.treatment", "Screen treatment"),
-         .glyph = TabGlyph::Treatment, .group = appearanceGroup,
-         .key = "treatment"},
-        {.name = i18n.tr("settings.tabs.style", "Style"),
+        {.name = i18n.tr("settings.tabs.style", "Theme & Style"),
          .glyph = TabGlyph::Palette, .group = appearanceGroup,
          .key = "style"},
-        {.name = i18n.tr("settings.tabs.launch", "Launch Animations"),
+        {.name = i18n.tr("settings.tabs.treatment", "Screen Effects"),
+         .glyph = TabGlyph::Treatment, .group = appearanceGroup,
+         .key = "treatment"},
+        {.name = i18n.tr("settings.tabs.launch", "Launch Animation"),
          .glyph = TabGlyph::Launch, .group = appearanceGroup,
          .key = "launch"},
-        {.name = i18n.tr("settings.tabs.shortcuts", "Shortcuts"),
+        {.name = i18n.tr("settings.tabs.shortcuts", "Shortcut Bar"),
          .glyph = TabGlyph::Shortcut, .group = appearanceGroup,
          .key = "shortcuts"},
-        {.name = i18n.tr("settings.tabs.steamgriddb", "SteamGridDB"),
+        {.name = i18n.tr("settings.tabs.steamgriddb", "Game Artwork"),
          .glyph = TabGlyph::SteamGridDb, .group = appearanceGroup,
          .key = "steamgriddb"},
         // --- Personal ---
@@ -230,6 +230,13 @@ void SettingsScreen::buildTabs() {
     };
     m_loadedTabs.assign(m_tabs.size(), false);
     m_loadingTabs.assign(m_tabs.size(), false);
+    // A language switch or a rebuild can run while a neighbour tab is still
+    // building. Destroying a std::async future blocks until its worker ends,
+    // so hand the old futures to the retired list and collect them later.
+    for (auto& task : m_tabTasks) {
+        if (task.valid())
+            m_retiredTabTasks.push_back(std::move(task));
+    }
     m_tabTasks.clear();
     m_tabTasks.resize(m_tabs.size());
     m_nextPrefetchTab = 1;
@@ -245,6 +252,31 @@ void SettingsScreen::drawOverlayHeader(nxui::Renderer& ren, const nxui::Rect& pa
     if (!m_theme || !m_font || !m_smallFont)
         return;
     auto& i18n = nxui::I18n::instance();
+    if (switchSettingsStyle()) {
+        // Nintendo Switch System Settings: gear mark + title, thin divider
+        // under the header and no breadcrumb or description band.
+        const nxui::Color ink = m_theme->textPrimary.withAlpha(opacity);
+        const float gx = panel.x + 34.f;
+        const float gy = panel.y + 32.f;
+        for (int i = 0; i < 8; ++i) {
+            const float a = static_cast<float>(i) * 3.14159265f / 4.f;
+            const float ca = std::cos(a);
+            const float sa = std::sin(a);
+            ren.drawLine({gx + ca * 9.f, gy + sa * 9.f},
+                         {gx + ca * 13.5f, gy + sa * 13.5f}, ink, 3.4f);
+        }
+        ren.drawRoundedRectOutline({gx - 9.f, gy - 9.f, 18.f, 18.f},
+                                   ink, 9.f, 3.2f);
+        ren.drawRoundedRect({gx - 3.2f, gy - 3.2f, 6.4f, 6.4f}, ink, 3.2f);
+        ren.drawText(i18n.tr("settings.switch.title", "System Settings"),
+                     {panel.x + 58.f, panel.y + 16.f}, m_font,
+                     ink, chrome::kTypeHeader);
+        const float dividerY = panel.y + overlayHeaderHeight() - 8.f;
+        ren.drawRect({panel.x + 24.f, dividerY,
+                      std::max(0.f, panel.width - 48.f), 1.f},
+                     m_theme->panelBorder.withAlpha(0.55f * opacity));
+        return;
+    }
     if (m_headerTitleText.empty())
         m_headerTitleText = i18n.tr("settings.title", "Settings");
 
@@ -289,6 +321,18 @@ void SettingsScreen::drawOverlayHeader(nxui::Renderer& ren, const nxui::Rect& pa
                      m_theme->textSecondary.withAlpha(0.82f * opacity), kCrumbScale);
     }
 
+    if (m_tabs.size() > 1 && m_tabIndex >= 0
+        && m_tabIndex < static_cast<int>(m_tabs.size())) {
+        const std::string counter = std::to_string(m_tabIndex + 1) + " / "
+                                  + std::to_string(static_cast<int>(m_tabs.size()));
+        const float counterW = m_smallFont->measure(counter).x * kCrumbScale;
+        ren.drawText(counter,
+                     {panel.right() - 30.f - counterW, crumbY},
+                     m_smallFont,
+                     m_theme->textSecondary.withAlpha(0.62f * opacity),
+                     kCrumbScale);
+    }
+
     ren.drawText(headline, {x, panel.y + 32.f}, m_font,
                  m_theme->textPrimary.withAlpha(opacity), chrome::kTypeHeader);
 
@@ -317,6 +361,19 @@ void SettingsScreen::drawOverlayFooter(nxui::Renderer& ren, const nxui::Rect& pa
     if (!m_theme || !m_smallFont)
         return;
     auto& i18n = nxui::I18n::instance();
+    if (switchSettingsStyle()) {
+        shell::drawOverlayFooter(ren, {
+            .panel = panel,
+            .theme = m_theme,
+            .font = m_smallFont,
+            .hints = i18n.tr("settings.switch.footer",
+                             "B  Back          A  OK"),
+            .note = std::string(),
+            .height = overlayFooterHeight(),
+            .opacity = opacity,
+        });
+        return;
+    }
 
     int hintsKey = 0;
     if (m_dropdownOpen) {
@@ -626,10 +683,43 @@ void SettingsScreen::applyLookPresetName(int slot, const std::string& name) {
 }
 
 void SettingsScreen::onContentUpdate(float dt) {
+    for (auto it = m_retiredTabTasks.begin(); it != m_retiredTabTasks.end();) {
+        if (!it->valid() ||
+            it->wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            if (it->valid()) {
+                try { it->get(); } catch (...) {}
+            }
+            it = m_retiredTabTasks.erase(it);
+        } else {
+            ++it;
+        }
+    }
     pollTabLoaders();
     if (m_ytPlaylistRefreshPending) {
         m_ytPlaylistRefreshPending = false;
         rebuildCurrentTab();
+    }
+    if (m_tabRefreshPending) {
+        m_tabRefreshPending = false;
+        // Only the optional warning row appeared or went away: update the
+        // cached tab items in place and rebuild the rows, keeping the cursor
+        // and the scroll where they were instead of reloading the tab.
+        const bool bothOn = m_ytMusicEnabled && m_discordEnabled;
+        bool changed = false;
+        for (auto& tab : m_tabs) {
+            for (auto& item : tab.items) {
+                if (item.tag != "yt_discord_both_warning") continue;
+                if (item.hidden != !bothOn) {
+                    item.hidden = !bothOn;
+                    changed = true;
+                }
+            }
+        }
+        if (changed) {
+            for (auto& widgets : m_cachedTabContentWidgets)
+                widgets.clear();
+            refreshCurrentTabWidgets();
+        }
     }
     if (m_uiFontRebuildPending) {
         m_uiFontRebuildPending = false;

@@ -22,12 +22,14 @@ public:
         m_measureTitle.clear();
         m_measureTitleWidth = -1.f;
         m_titleFits.clear();
+        m_textCacheDirty = true;
     }
     void setSmallFont(nxui::Font* font) {
         m_smallFont = font;
         m_measureVersion.clear();
         m_measurePlaytime.clear();
         m_measurePlayLabel.clear();
+        m_textCacheDirty = true;
     }
     void setTextColor(const nxui::Color& c) { m_textColor = c; }
     void setSecondaryTextColor(const nxui::Color& c) { m_secondaryColor = c; }
@@ -82,6 +84,10 @@ private:
     nxui::Color   m_accentColor {0.32f, 0.56f, 0.96f, 1.f};
     float         m_iconShadowOffset = 6.f;
     float         m_iconShadowAlpha = 0.20f;
+    // Text is only measured when the card receives new info or its width
+    // changes. The per-frame draw path skips the string comparisons otherwise.
+    float         m_textCacheWidth = -1.f;
+    bool          m_textCacheDirty = true;
     // Each key below is the last value measured for that part of the card.
     // A game change then re-measures only the title, not the version, play
     // time and Play label that did not change.

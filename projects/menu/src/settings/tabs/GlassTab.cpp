@@ -138,10 +138,10 @@ SettingsScreen::Tab settings::tabs::OpacityTab::build(SettingsScreen& screen) {
 
     SettingItem thickness;
     thickness.type = ItemType::Slider;
-    thickness.label = i18n.tr("settings.opacity.highlight_thickness", "Highlight thickness");
+    thickness.label = i18n.tr("settings.opacity.highlight_thickness", "Menu focus ring thickness");
     thickness.description = i18n.tr("settings.opacity.highlight_thickness_desc",
-        "Thickness of the focus ring around the highlighted icon, for solid and "
-        "gradient accents.");
+        "Thickness of the focus ring in menus, dialogs and these settings, for "
+        "solid and gradient accents.");
     thickness.sliderSteps = 7;
     thickness.valueBase = 1;
     thickness.valueSpan = 7;

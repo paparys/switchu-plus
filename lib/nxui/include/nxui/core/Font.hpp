@@ -103,7 +103,12 @@ private:
     // Extra faces opened at the raster size a scaled label asks for. A handful
     // of sizes covers every scale the UI uses; the base face stays for measure().
     std::unordered_map<int, TTF_Font*> m_sizeFonts;
-    mutable std::unordered_map<std::string, Vec2> m_measureCache;
+    struct MeasureEntry {
+        Vec2 size{};
+        std::uint64_t lastUse = 0;
+    };
+    mutable std::unordered_map<std::string, MeasureEntry> m_measureCache;
+    mutable std::uint64_t m_measureClock = 0;
     // Reused lookup key for the string-texture LRU, so a draw does not allocate.
     std::string m_keyScratch;
     int       m_ptSize = 0;

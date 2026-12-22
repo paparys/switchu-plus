@@ -23,31 +23,11 @@ SettingsScreen::Tab settings::tabs::TreatmentTab::build(SettingsScreen& screen) 
     auto& i18n = nxui::I18n::instance();
 
     SettingsScreen::Tab tab;
-    tab.name = i18n.tr("settings.tabs.treatment", "Screen treatment");
-
-    SettingItem orderSection;
-    orderSection.type = ItemType::Section;
-    orderSection.label = i18n.tr("settings.treatment.order_section", "Game order");
-    tab.items.push_back(std::move(orderSection));
-
-    SettingItem alpha;
-    alpha.type = ItemType::Toggle;
-    alpha.label = i18n.tr("settings.treatment.alpha_order", "Sort all games A-Z");
-    alpha.description = i18n.tr("settings.treatment.alpha_order_desc",
-        "Rearranges every game on the HOME screen by name: the "
-        "single-row carousel and the inside of folders. Folders and widgets "
-        "keep their place. Turning it off goes back to My order.");
-    alpha.boolVal = screen.alphaOrder();
-    alpha.anim01 = alpha.boolVal ? 1.f : 0.f;
-    alpha.onChange = [&screen](SettingItem& self) {
-        screen.setAlphaOrder(self.boolVal);
-        screen.notifyAlphaOrder(self.boolVal);
-    };
-    tab.items.push_back(std::move(alpha));
+    tab.name = i18n.tr("settings.tabs.treatment", "Screen Effects");
 
     SettingItem radiusPct;
     radiusPct.type = ItemType::Slider;
-    radiusPct.label = i18n.tr("settings.appearance.ui_radius", "Menu roundness");
+    radiusPct.label = i18n.tr("settings.appearance.ui_radius", "Menu & panel roundness");
     radiusPct.description = i18n.tr("settings.appearance.ui_radius_desc",
         "Scales every rounded corner together: tiles, focus ring, panels, clock cells "
         "and folders. 100% keeps the theme's own values.");
@@ -69,7 +49,7 @@ SettingsScreen::Tab settings::tabs::TreatmentTab::build(SettingsScreen& screen) 
 
     SettingItem dim;
     dim.type = ItemType::Slider;
-    dim.label = i18n.tr("settings.appearance.dim", "Screen dim");
+    dim.label = i18n.tr("settings.appearance.dim", "Screen dimming");
     dim.description = i18n.tr("settings.appearance.dim_desc",
         "Lays a flat veil over the whole menu so bright wallpapers stop fighting "
         "the tiles. 0% is off.");
@@ -90,7 +70,7 @@ SettingsScreen::Tab settings::tabs::TreatmentTab::build(SettingsScreen& screen) 
 
     SettingItem vignette;
     vignette.type = ItemType::Slider;
-    vignette.label = i18n.tr("settings.appearance.vignette", "Corner vignette");
+    vignette.label = i18n.tr("settings.appearance.vignette", "Screen edge shade");
     vignette.description = i18n.tr("settings.appearance.vignette_desc",
         "Darkens the edges of the screen, keeping the eye on the middle of the screen.");
     vignette.sliderSteps = 100;

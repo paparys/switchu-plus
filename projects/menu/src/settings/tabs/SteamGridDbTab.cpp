@@ -11,7 +11,7 @@ SettingsScreen::Tab settings::tabs::SteamGridDbTab::build(SettingsScreen& screen
     auto& i18n = nxui::I18n::instance();
 
     SettingsScreen::Tab tab;
-    tab.name = i18n.tr("settings.tabs.steamgriddb", "SteamGridDB");
+    tab.name = i18n.tr("settings.tabs.steamgriddb", "Game Artwork");
 
     SettingItem section;
     section.type = ItemType::Section;
@@ -141,50 +141,6 @@ SettingsScreen::Tab settings::tabs::SteamGridDbTab::build(SettingsScreen& screen
     };
     tab.items.push_back(std::move(logo));
 
-    SettingItem quality;
-    quality.type = ItemType::Selector;
-    quality.label = i18n.tr("settings.steamgriddb.hero_quality", "Hero backdrop quality");
-    quality.description = i18n.tr("settings.steamgriddb.hero_quality_desc",
-        "Adjust hero backdrop for quality/performance.");
-    quality.options = {
-        i18n.tr("settings.steamgriddb.hero_quality_off", "Off (don't store files)"),
-        i18n.tr("settings.steamgriddb.hero_quality_low", "Low (320, 4×)"),
-        i18n.tr("settings.steamgriddb.hero_quality_medium", "Medium (640, 2×)"),
-        i18n.tr("settings.steamgriddb.hero_quality_high", "High (full 1280)")
-    };
-    quality.intVal = std::clamp(screen.m_steamGridDbHeroQuality, 0, 3);
-    quality.indentLevel = 1;
-    quality.enabled = screen.m_steamGridDbEnabled;
-    quality.onChange = [&screen](SettingItem& self) {
-        if (!screen.m_steamGridDbEnabled)
-            return;
-        screen.m_steamGridDbHeroQuality = std::clamp(self.intVal, 0, 3);
-        if (screen.m_steamGridDbHeroQualityCb)
-            screen.m_steamGridDbHeroQualityCb(screen.m_steamGridDbHeroQuality);
-    };
-    tab.items.push_back(std::move(quality));
-
-    SettingItem blur;
-    blur.type = ItemType::Slider;
-    blur.label = i18n.tr("settings.steamgriddb.hero_blur", "Hero backdrop blur");
-    blur.description = i18n.tr("settings.steamgriddb.hero_blur_desc",
-        "Adjust Hero blur (hides low quality well).");
-    blur.sliderSteps = 10;
-    blur.floatVal = std::clamp(screen.m_steamGridDbHeroBlur, 0, 10) / 10.f;
-    blur.anim01 = blur.floatVal;
-    blur.indentLevel = 1;
-    blur.peekBackground = true;
-    blur.enabled = screen.m_steamGridDbEnabled && screen.m_steamGridDbHeroQuality != 0;
-    blur.onChange = [&screen](SettingItem& self) {
-        if (!screen.m_steamGridDbEnabled)
-            return;
-        screen.m_steamGridDbHeroBlur = std::clamp(
-            static_cast<int>(std::lround(self.floatVal * 10.f)), 0, 10);
-        if (screen.m_steamGridDbHeroBlurCb)
-            screen.m_steamGridDbHeroBlurCb(screen.m_steamGridDbHeroBlur);
-    };
-    tab.items.push_back(std::move(blur));
-
     SettingItem apiKey;
     apiKey.type = ItemType::Action;
     apiKey.label = i18n.tr("settings.steamgriddb.api_key", "API key");
@@ -206,8 +162,8 @@ SettingsScreen::Tab settings::tabs::SteamGridDbTab::build(SettingsScreen& screen
     scan.type = ItemType::Action;
     scan.label = i18n.tr("settings.steamgriddb.scan", "Search artwork for missing assets");
     scan.buttonLabel = i18n.tr("button.search", "Search");
-    scan.description = i18n.tr("settings.steamgriddb.scan_desc",
-        "Choose kinds below, then search.");
+    scan.description = i18n.tr("settings.steamgriddb.scan_desc_all",
+        "Searches each application for missing icons, logos, posters, wide grids, square covers and hero backdrops.");
     scan.onChange = [&screen](SettingItem&) {
         if (screen.m_steamGridDbRunning) {
             screen.requestToast(nxui::I18n::instance().tr(
@@ -219,15 +175,6 @@ SettingsScreen::Tab settings::tabs::SteamGridDbTab::build(SettingsScreen& screen
                 "settings.steamgriddb.need_key", "Configure an API key first."));
             return;
         }
-        const bool any = screen.m_steamGridDbScanHeroes
-            || screen.m_steamGridDbScanLogos
-            || screen.m_steamGridDbScanPosters
-            || screen.m_steamGridDbScanGridWide;
-        if (!any) {
-            screen.requestToast(nxui::I18n::instance().tr(
-                "settings.steamgriddb.scan_none", "Enable at least one artwork kind."));
-            return;
-        }
         if (screen.m_steamGridDbScrapeCb) screen.m_steamGridDbScrapeCb();
     };
     tab.items.push_back(std::move(scan));
@@ -237,24 +184,19 @@ SettingsScreen::Tab settings::tabs::SteamGridDbTab::build(SettingsScreen& screen
 
     tab.onUpdate = [](SettingsScreen::Tab& current, TabbedOverlayScreen& base) {
         auto& owner = static_cast<SettingsScreen&>(base);
-        // Section, master, hero, 2 view toggles, poster, logo, API key, scan
+        // 0=section, 1=master, 2..7=heroes through logo, 8=API key, 10=Search.
         if (current.items.size() < 9) return;
 
-        for (int i = 2; i <= 8; ++i) {
+        for (int i = 2; i <= 7; ++i) {
             current.items[static_cast<std::size_t>(i)].enabled = owner.m_steamGridDbEnabled;
             current.items[static_cast<std::size_t>(i)].indentLevel = 1;
         }
-        current.items[8].enabled = owner.m_steamGridDbEnabled
-            && owner.m_steamGridDbHeroQuality != 0;
 
-        auto& key = current.items[9];
+        auto& key = current.items[8];
         key.description = owner.m_steamGridDbHasApiKey
             ? nxui::I18n::instance().tr("settings.steamgriddb.api_key_set", "Configured (hidden)")
             : nxui::I18n::instance().tr("settings.steamgriddb.api_key_missing", "Not configured");
 
-        // Scan heroes (after Search action) follows Hero quality Off.
-        // 10=scan section, 11=Search, 12=Heroes, …
-        current.items[12].enabled = owner.m_steamGridDbHeroQuality != 0;
         (void)base;
     };
 

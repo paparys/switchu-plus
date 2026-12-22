@@ -409,6 +409,15 @@ void Renderer::drawTexture(const Texture* tex, const Rect& dest, const Color& ti
     SDL_RenderCopy(m_gpu.sdlRenderer(), sdlTex, nullptr, &dr);
 }
 
+void Renderer::drawTextureCrossfade(const Texture* from, const Texture* to,
+                                    const Rect& dest, float t, const Color& tint) {
+    if (!from || !to) return;
+    drawTexture(from, dest, tint);
+    Color top = tint;
+    top.a *= std::clamp(t, 0.f, 1.f);
+    drawTexture(to, dest, top);
+}
+
 void Renderer::drawTextureSub(const Texture* tex, const Rect& src, const Rect& dest, const Color& tint) {
     if (!tex || !tex->valid()) return;
 
@@ -569,6 +578,10 @@ void Renderer::captureToOffscreen(bool reuseIfValid) {
 void Renderer::captureSharedBackdrop(const Rect& region, float radius, int passes) {
     (void)region; (void)radius; (void)passes;
     // No-op: SDL2 backend has no offscreen render targets.
+}
+
+void Renderer::invalidateSharedBackdrop() {
+    // No-op: SDL2 backend has no cached offscreen backdrop.
 }
 
 int Renderer::beginPatternTarget(float renderScale) { (void)renderScale; return -1; }

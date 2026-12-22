@@ -37,7 +37,7 @@ public:
 
     Result launch(std::uint64_t titleId, AccountUid uid);
     Result resume();
-    Result terminate();
+    Result terminate(std::uint64_t gracefulTimeoutNs = 15'000'000'000ULL);
     Result requestExitLibraryAppletOrTerminate(std::uint64_t timeoutNs);
     Result areLibraryAppletsLeft(bool* out);
 
@@ -79,7 +79,7 @@ Result launch(std::uint64_t titleId, AccountUid uid);
 // so the fs work overlaps the menu's teardown instead of delaying the launch.
 Result prefetchLaunchData(std::uint64_t titleId, AccountUid uid);
 Result resume();
-Result terminate();
+Result terminate(std::uint64_t gracefulTimeoutNs = 15'000'000'000ULL);
 Result areLibraryAppletsLeft(bool* out);
 Result requestExitLibraryAppletOrTerminate(std::uint64_t timeoutNs);
 bool checkFinished();

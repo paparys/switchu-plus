@@ -1,7 +1,7 @@
 ================================================================================
  SWITCHU
  A Wii U-style custom HOME menu replacement for Nintendo Switch
- Version 1.4.2-plus.4
+ Version 1.4.2-plus.5
  Fork of SwitchU by PoloNX, based on upstream v1.4.2.
  Independently maintained by paparys; not an official upstream release.
 ================================================================================
@@ -137,7 +137,7 @@ packs and music are stored on the SD card.
     name, then pick a result to jump to its HOME tile.
   * Minus or Change View cycles Carousel, Shelf (5x2), Showcase (3x2),
     Poster Wall (6x2), Deck (3x2 wide), Cover (2x2), Metro (4x3), Grid (5x3),
-    Flow (poster coverflow), Fan (center stage) and List (rows). Inside a
+    Flow (poster coverflow), Fan (center stage), List (rows) and Switch. Inside a
     folder it toggles the folder's grid and single-row views.
   * Quick Settings opens from the battery widget and provides brightness,
     volume, network, music and power controls.
@@ -153,8 +153,38 @@ packs and music are stored on the SD card.
 
 This fork is SwitchU Plus, based on upstream SwitchU v1.4.2.
 
-This release (1.4.2-plus.4, 2026-12-14)
+This release (1.4.2-plus.5, 2026-12-22)
 ---------------------------------------
+  * Switch HOME layout: one row of square tiles with empty placeholders,
+    Switch-style top/bottom chrome, round shortcut buttons without labels, a
+    white focus ring and the game name over the focused tile. Backgrounds work;
+    tile movement/sizing/spacing, presets, All Apps, Game Card and shortcut-bar
+    options grey out; Settings uses Switch-style System Settings chrome.
+  * Cartridge icons: official-style Switch game cards with fitted art, the
+    Nintendo Switch label and no title text. Greyed out while poster artwork is
+    on, scales up to four times larger, and works in Flow, Fan and Switch.
+  * Launch animations: Cartridge Flip turns the card over; Cartridge Insert pops
+    a Switch console in, slides the card into the top-right slot, shows the icon
+    on insert and plays a Switch-style click. Both are greyed out without
+    cartridge icons.
+  * Wii U menu sounds and song toast: navigation, confirm, tab, toggle, volume
+    and launch sounds have Wii U-style clips and variation; the white song toast
+    slides in at the top left with a turning disc cover and holds for 3 seconds.
+  * YouTube Music and Discord can be disabled in Settings; they hide their
+    shortcuts and stop their services and network work. A warning shows when
+    both are on. YouTube Music has a cleaner player, fixed Discover/downloads,
+    correct song order and lower RAM use.
+  * Storage can delete games without names (corrupted forwarders). Game Options
+    can pick a custom icon file from the SD card. SteamGridDB scans every
+    artwork kind and mixes all portrait poster resolutions that fit 2:3.
+  * Settings is regrouped into Console, Connections, Appearance and Personal
+    with clearer tab names. The focused icon has a white frosted start prompt
+    that follows the tile, and time played is text-only at the top right. RAM
+    use is lower, scrolling is smoother, dark-theme text is white, and the
+    daemon force-closes a stuck game when HOME cannot take over.
+
+Previous release (1.4.2-plus.4, 2026-12-14)
+-------------------------------------------
   * The YouTube Music screen is rebuilt: a header band with the source and the
     player state, a search strip, a two column body with the song list and the
     player card, 46 px rows with an accent bar, an SD chip and a scrollbar, one
@@ -186,8 +216,8 @@ This release (1.4.2-plus.4, 2026-12-14)
     clear saved playlists, the saved song count, a switch for the R3 playlist
     tools, and Resume last song at start.
 
-Previous release (1.4.2-plus.3, 2026-12-07)
--------------------------------------------
+Older release (1.4.2-plus.3, 2026-12-07)
+-----------------------------------------
   * Fan HOME layout: the focused game sits large and upright in the center,
     with two angled neighbours either side stepping down into a shallow arc
     and the rest dissolving outwards. Fan follows the single-row poster

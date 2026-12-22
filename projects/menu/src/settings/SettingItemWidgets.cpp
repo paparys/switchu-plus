@@ -523,7 +523,7 @@ protected:
             m_track->setBaseColor(bg.withAlpha(a));
             m_knob->setBaseColor(nxui::Color(1.f, 1.f, 1.f, a));
         }
-        float travel = 64.f - 8.f - 24.f;
+        const float travel = 64.f - 8.f - 24.f;
         nxui::Rect trackRect = {
             rightRect.right() - 64.f,
             rightRect.y + (rightRect.height - 32.f) * 0.5f,
@@ -531,12 +531,34 @@ protected:
             32.f
         };
         m_track->setRect(trackRect);
+        // Knob swells a little mid-travel, then settles to its resting size.
+        const float bump = 4.f * t * (1.f - t);
+        const float knobSize = 24.f + 2.6f * bump;
+        const float knobCx = trackRect.x + 4.f + 12.f + travel * t;
+        const float knobCy = trackRect.y + 16.f;
+        m_knob->setCornerRadius(knobSize * 0.5f);
         m_knob->setRect({
-            trackRect.x + 4.f + travel * t,
-            trackRect.y + 4.f,
-            24.f,
-            24.f
+            knobCx - knobSize * 0.5f,
+            knobCy - knobSize * 0.5f,
+            knobSize,
+            knobSize
         });
+    }
+
+    void onRender(nxui::Renderer& ren) override {
+        SettingRowBase::onRender(ren);
+        const nxui::Theme* rowTheme = theme();
+        if (!rowTheme || opacity() <= 0.01f)
+            return;
+        const float t = std::clamp(m_item.anim01, 0.f, 1.f);
+        const float glow = std::sin(t * 3.14159265f);
+        const float alpha = (0.10f * t + 0.24f * glow) * contentOpacity();
+        if (alpha <= 0.01f)
+            return;
+        const nxui::Rect track = m_track->rect().expanded(2.f + 2.f * glow);
+        ren.drawRoundedRectOutline(track,
+                                   rowTheme->cursorNormal.withAlpha(alpha),
+                                   track.height * 0.5f, 1.5f);
     }
 private:
     std::shared_ptr<nxui::GlassBox> m_track;
@@ -839,6 +861,8 @@ protected:
         static const std::string kEmptyOption;
         const std::string& sourceText = m_item.options.empty()
             ? kEmptyOption : m_item.options[idx];
+        const bool optionOff = !m_item.options.empty()
+            && !m_item.optionEnabled(idx);
         const bool hasSwatch = idx >= 0 && idx < (int)m_item.swatches.size();
         const float textX = pillRect.x + (hasSwatch ? 12.f + 14.f + 8.f : 12.f);
         // Keep the fitted value clear of the chevron at the right edge.
@@ -857,12 +881,18 @@ protected:
             if (rowSmallFont)
                 m_value->setFont(rowSmallFont);
         }
+        const float openT = std::clamp(m_item.anim01, 0.f, 1.f);
+        const float openEase = openT * openT * (3.f - 2.f * openT);
         if (rowTheme) {
-            // Quieter value capsule: the console row itself is the surface; the
-            // control only needs a soft edge and a chevron.
-            m_pill->setBaseColor(rowTheme->panelBase.withAlpha(0.24f * opacity()));
-            m_pill->setBorderColor(rowTheme->panelBorder.withAlpha(0.28f * opacity()));
-            m_value->setTextColor(rowTheme->textPrimary);
+            // Quiet value capsule that warms to the accent while its list is open.
+            m_pill->setBaseColor(rowTheme->panelBase.withAlpha(
+                (optionOff ? 0.12f : (0.24f + 0.12f * openEase)) * opacity()));
+            const nxui::Color pillEdge = nxui::Color::lerp(
+                rowTheme->panelBorder, rowTheme->cursorNormal, openEase);
+            m_pill->setBorderColor(pillEdge.withAlpha(
+                (optionOff ? 0.16f : (0.28f + 0.30f * openEase)) * opacity()));
+            m_value->setTextColor(optionOff ? rowTheme->textSecondary
+                                            : rowTheme->textPrimary);
         }
         const float chipSize = 14.f;
 
@@ -879,7 +909,7 @@ protected:
         } else {
             m_swatch->setVisible(false);
         }
-        m_value->setOpacity(opacity());
+        m_value->setOpacity(opacity() * (optionOff ? 0.50f : 1.f));
         m_value->setRect({textX, pillRect.y,
                           std::max(0.f, pillRect.right() - 30.f - textX),
                           pillRect.height});
@@ -889,12 +919,29 @@ protected:
         SettingRowBase::onRender(ren);
         if (const nxui::Theme* rowTheme = theme();
             rowTheme && m_pill && opacity() > 0.01f) {
+            const int idx = std::clamp(m_item.intVal, 0, std::max(
+                0, (int)m_item.options.size() - 1));
+            const bool optionOff = !m_item.options.empty()
+                && !m_item.optionEnabled(idx);
             const nxui::Vec2 c{m_pill->rect().right() - 15.f,
                                m_pill->rect().center().y};
             const nxui::Color ink = rowTheme->textSecondary.withAlpha(
-                0.72f * contentOpacity());
-            ren.drawLine({c.x - 3.5f, c.y - 3.f}, {c.x + 0.5f, c.y}, ink, 1.4f);
-            ren.drawLine({c.x + 0.5f, c.y}, {c.x - 3.5f, c.y + 3.f}, ink, 1.4f);
+                (optionOff ? 0.32f : 0.72f) * contentOpacity());
+            // Chevron turns from right to down as its option list opens.
+            const float openT = std::clamp(m_item.anim01, 0.f, 1.f);
+            const float turn = openT * openT * (3.f - 2.f * openT);
+            auto mix = [turn](const nxui::Vec2& a, const nxui::Vec2& b) {
+                return nxui::Vec2{a.x + (b.x - a.x) * turn,
+                                  a.y + (b.y - a.y) * turn};
+            };
+            const nxui::Vec2 a = mix({c.x - 3.5f, c.y - 3.f},
+                                     {c.x - 3.f, c.y - 3.5f});
+            const nxui::Vec2 m = mix({c.x + 0.5f, c.y},
+                                     {c.x, c.y + 0.5f});
+            const nxui::Vec2 b = mix({c.x - 3.5f, c.y + 3.f},
+                                     {c.x + 3.f, c.y - 3.5f});
+            ren.drawLine(a, m, ink, 1.4f);
+            ren.drawLine(m, b, ink, 1.4f);
         }
     }
 

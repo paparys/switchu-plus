@@ -112,6 +112,23 @@ static constexpr float kPowerMoonScale = 1.18f;
 static constexpr float kPowerIconGap = 7.f;
 
 static constexpr float kPlaylistRowH = 40.f;
+static constexpr float kPlaylistRowVisualH = kPlaylistRowH - 4.f;
+
+// Visible row window for the playlist list. Drawing used to walk every track
+// in the library each frame just to skip the off-screen ones; a long playlist
+// paid O(N) work per frame while scrolling.
+static void playlistVisibleRowRange(int count, const nxui::Rect& list,
+                                    float scrollY, int& first, int& last) {
+    if (count <= 0) {
+        first = 0;
+        last = -1;
+        return;
+    }
+    first = std::max(0, static_cast<int>(std::floor(
+        (scrollY - kPlaylistRowVisualH) / kPlaylistRowH)) - 1);
+    last = std::min(count - 1, static_cast<int>(std::ceil(
+        (list.height + scrollY) / kPlaylistRowH)) + 1);
+}
 static constexpr float kPlaylistThumbSize = 28.f;
 static constexpr float kPlaylistThumbGap = 8.f;
 static constexpr float kSliderTrackH = 14.f;
@@ -642,9 +659,7 @@ void QuickSettingsOverlay::syncMusicFromCallbacks() {
 
     MusicUiState next = m_callbacks.onMusicQueryState();
     const bool listChanged =
-        next.playlistOrderKeys != m_music.playlistOrderKeys
-        || next.playlistTitles.size() != m_music.playlistTitles.size()
-        || next.hasAlbumFolders != m_music.hasAlbumFolders;
+        next.playlistRevision != m_music.playlistRevision;
 
     // Always refresh live playback fields; only swap heavy list data when needed.
     m_music.nowPlaying = std::move(next.nowPlaying);
@@ -656,11 +671,10 @@ void QuickSettingsOverlay::syncMusicFromCallbacks() {
     m_music.positionSeconds = next.positionSeconds;
     m_music.durationSeconds = next.durationSeconds;
     m_music.currentIndex = next.currentIndex;
+    m_music.hasAlbumFolders = next.hasAlbumFolders;
     if (listChanged) {
-        m_music.hasAlbumFolders = next.hasAlbumFolders;
+        m_music.playlistRevision = next.playlistRevision;
         m_music.playlistTitles = std::move(next.playlistTitles);
-        m_music.playlistFilenames = std::move(next.playlistFilenames);
-        m_music.playlistOrderKeys = std::move(next.playlistOrderKeys);
         m_music.playlistAlbumFolders = std::move(next.playlistAlbumFolders);
         if (m_music.hasAlbumFolders && m_playlistReorderMode)
             cancelPlaylistReorder();
@@ -2467,7 +2481,7 @@ nxui::Rect QuickSettingsOverlay::computePlaylistRowRect(int index) const {
     float y = list.y + static_cast<float>(index) * kPlaylistRowH - m_playlistScrollY;
     if (m_playlistDragging && index == m_playlistDragIndex)
         y += m_playlistDragOffsetY;
-    return {list.x, y, list.width, kPlaylistRowH - 4.f};
+    return {list.x, y, list.width, kPlaylistRowVisualH};
 }
 
 nxui::Rect QuickSettingsOverlay::computePlaylistHandleRect(int index) const {
@@ -3069,8 +3083,11 @@ void QuickSettingsOverlay::render(nxui::Renderer& ren) {
             } else {
                 nxui::Rect list = computePlaylistListRect();
                 const bool showHandle = playlistReorderAllowed();
+                int firstRow = 0, lastRow = -1;
+                playlistVisibleRowRange(count, list, m_playlistScrollY,
+                                        firstRow, lastRow);
                 ren.pushClipRect(list);
-                for (int i = 0; i < count; ++i) {
+                for (int i = firstRow; i <= lastRow; ++i) {
                     nxui::Rect rowRect = computePlaylistRowRect(i);
                     if (rowRect.y + rowRect.height < list.y || rowRect.y > list.y + list.height)
                         continue;
@@ -3862,7 +3879,7 @@ void QuickSettingsOverlay::render(nxui::Renderer& ren) {
                                 {(sw - fw) * 0.5f, (sh - fh) * 0.5f, fw, fh},
                                 nxui::Color(1.f, 1.f, 1.f, 1.f));
                 ren.captureToOffscreen(false);
-                ren.applyBlur(2.2f, 5);
+                ren.applyBlur(2.2f, 2);
                 ren.copyOffscreen(0, kCoverFsBlurTarget);
                 m_coverFsBlurCached = true;
             }
@@ -3938,8 +3955,11 @@ void QuickSettingsOverlay::render(nxui::Renderer& ren) {
                                  {list.x + 4.f, list.y + 8.f}, m_smallFont, mutedText, 0.78f);
                 }
             } else {
+                int firstRow = 0, lastRow = -1;
+                playlistVisibleRowRange(count, list, m_playlistScrollY,
+                                        firstRow, lastRow);
                 ren.pushClipRect(list);
-                for (int i = 0; i < count; ++i) {
+                for (int i = firstRow; i <= lastRow; ++i) {
                     nxui::Rect rowRect = computePlaylistRowRect(i);
                     if (rowRect.y + rowRect.height < list.y || rowRect.y > list.y + list.height)
                         continue;

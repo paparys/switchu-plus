@@ -162,7 +162,7 @@ bool inside(const nxui::Rect& r, float x, float y) {
 
 constexpr uint32_t kMarkFirst = 0xF0000; // emoji pictures (DiscordService::Line::emojis)
 constexpr uint32_t kMarkLast = 0xFFFFD;
-constexpr std::size_t kPictureBudget = 24u << 20; // decoded images + GIFs on the GPU
+constexpr std::size_t kPictureBudget = 12u << 20; // decoded images + GIFs on the GPU
 
 // Fancy Unicode letters as plain ones when no font has them: switchu::plainLetter.
 using switchu::plainLetter;
@@ -587,7 +587,7 @@ void DiscordPanel::rebuildRows() {
     // Only Discord's data changed (not what's shown): now and then, not every frame.
     if ((int)st == m_builtState && m_view == m_builtView && m_guild == m_builtGuild && m_rebuildIn > 0.f)
         return;
-    m_rebuildIn = 0.3f;
+    m_rebuildIn = 0.45f;
     m_builtState = (int)st;
     m_builtVersion = version;
     m_builtView = m_view;
@@ -710,7 +710,7 @@ void DiscordPanel::rebuildChat() {
     const uint64_t version = m_service->version();
     if (m_chatBuiltFor == m_chat && m_chatVersion == version) return;
     if (m_chatBuiltFor == m_chat && m_rebuildIn > 0.f) return; // the same chat: now and then (see m_rebuildIn)
-    m_rebuildIn = 0.25f;
+    m_rebuildIn = 0.45f;
     m_chatBuiltFor = m_chat;
     m_chatVersion = version;
     m_chatItems.clear();

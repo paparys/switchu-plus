@@ -138,6 +138,15 @@ public:
     void onSteamGridDbAspectChange(IntCb cb) { m_steamGridDbAspectCb = std::move(cb); }
     void onIconCornersChange(IntCb cb) { m_iconCornersCb = std::move(cb); }
     void onIconCornerPctChange(IntCb cb) { m_iconCornerPctCb = std::move(cb); }
+    void onCartridgeIconsChange(BoolCb cb) { m_cartridgeIconsCb = std::move(cb); }
+    void setCartridgeIconsState(bool on) { m_cartridgeIcons = on; }
+    bool cartridgeIcons() const { return m_cartridgeIcons; }
+    // True while SteamGridDB poster artwork is the active single-row look;
+    // cartridge icons are greyed out and ignored while this is true.
+    bool posterIconsEnabled() const {
+        return m_steamGridDbEnabled
+            && (m_steamGridDbShowPosterInDynamicLine || m_steamGridDbFanPoster);
+    }
     void onGridNudgeChange(IntCb cb) { m_gridNudgeCb = std::move(cb); }
     void onLineNudgeChange(IntCb cb) { m_lineNudgeCb = std::move(cb); }
     void onIconScaleChange(IntCb cb) { m_iconScaleCb = std::move(cb); }
@@ -184,6 +193,9 @@ public:
     // The YouTube Music page changed the saved playlist file. Rebuild the page
     // on the next frame, never inside the row callback.
     void scheduleYouTubePlaylistRefresh() { m_ytPlaylistRefreshPending = true; }
+    // Rebuild the current tab on the next frame, e.g. after a toggle adds or
+    // removes the both-enabled warning row. Never rebuild inside onChange.
+    void scheduleCurrentTabRefresh() { m_tabRefreshPending = true; }
     void setYouTubeMusicAutoResumeState(bool on) { m_ytMusicAutoResume = on; }
     bool youtubeMusicAutoResume() const { return m_ytMusicAutoResume; }
     void notifyYouTubeMusicAutoResume(bool on) {
@@ -306,6 +318,8 @@ public:
     }
     void onShortcutFlushTopChange(BoolCb cb) { m_shortcutFlushTopCb = std::move(cb); }
     void onShortcutNudgeYChange(IntCb cb) { m_shortcutNudgeYCb = std::move(cb); }
+    void onYouTubeMusicEnabledChange(BoolCb cb) { m_ytMusicEnabledCb = std::move(cb); }
+    void onDiscordEnabledChange(BoolCb cb) { m_discordEnabledCb = std::move(cb); }
     void onIconSpacingChange(IntCb cb) { m_iconSpacingCb = std::move(cb); }
     void onCarouselShrinkChange(IntCb cb) { m_carouselShrinkCb = std::move(cb); }
     void onLineNudgeXChange(IntCb cb) { m_lineNudgeXCb = std::move(cb); }
@@ -574,7 +588,7 @@ public:
         return m_backgroundGradientSpeckRandomGlow;
     }
     void setLaunchAnimationState(int style, int speed, int intensity, int fadeMs) {
-        m_launchAnimationStyle = std::clamp(style, 0, 3);
+        m_launchAnimationStyle = std::clamp(style, 0, 5);
         m_launchAnimationSpeed = std::clamp(speed, 50, 150);
         m_launchAnimationIntensity = std::clamp(intensity, 0, 100);
         m_launchAnimationFadeMs = std::clamp(fadeMs, 80, 800);
@@ -706,12 +720,16 @@ public:
     // Settings keeps its own shell: a persistent header that names the tab and
     // explains the focused row, flat single-line rows, and a footer with the
     // controller hints.
-    float overlayHeaderHeight() const override { return 116.f; }
+    float overlayHeaderHeight() const override {
+        return switchSettingsStyle() ? 64.f : 116.f;
+    }
     // A little wider than the stock rail so icons and long category names fit
     // without squeezing the page.
     float overlayTabWidth() const override { return 292.f; }
     void drawOverlayHeader(nxui::Renderer&, const nxui::Rect&, float) override;
-    float overlayFooterHeight() const override { return 34.f; }
+    float overlayFooterHeight() const override {
+        return switchSettingsStyle() ? 40.f : 34.f;
+    }
     void drawOverlayFooter(nxui::Renderer&, const nxui::Rect&, float) override;
     bool showsRowDescriptions() const override { return false; }
     bool usesConsoleSettingsStyle() const override { return true; }
@@ -732,6 +750,7 @@ public:
     }
     void setHeroBackdropBlurState(int pct) {
         m_heroBackdropBlur = std::clamp(pct, 0, 100);
+        m_steamGridDbHeroBlur = m_heroBackdropBlur / 10;
     }
     int heroBackdropBlur() const { return m_heroBackdropBlur; }
     void notifyHeroBackdropBlur() {
@@ -756,6 +775,12 @@ public:
     void setShortcutNudgeYState(int px) {
         m_shortcutNudgeY = (std::clamp(px, -24, 24) / 2) * 2;
     }
+    void setOptionalShortcutsState(bool youtube, bool discord) {
+        m_ytMusicEnabled = youtube;
+        m_discordEnabled = discord;
+    }
+    bool youtubeMusicEnabled() const { return m_ytMusicEnabled; }
+    bool discordEnabled() const { return m_discordEnabled; }
     void setHudChromeState(bool hideHints, int scale) {
         m_hideActionHints = hideHints;
         m_hudScale = std::clamp(scale, 70, 160);
@@ -858,17 +883,11 @@ public:
     void onSteamGridDbLogoInLineChange(BoolCb cb) {
         m_steamGridDbLogoInLineCb = std::move(cb);
     }
-    void onSteamGridDbHeroQualityChange(IntCb cb) {
-        m_steamGridDbHeroQualityCb = std::move(cb);
-    }
     void onSteamGridDbHeroBlurChange(IntCb cb) {
         m_steamGridDbHeroBlurCb = std::move(cb);
     }
     void onSteamGridDbApiKeyRequest(VoidCb cb) { m_steamGridDbApiKeyCb = std::move(cb); }
     void onSteamGridDbScrapeRequest(VoidCb cb) { m_steamGridDbScrapeCb = std::move(cb); }
-    void onSteamGridDbScanKindsChange(std::function<void(bool, bool, bool, bool)> cb) {
-        m_steamGridDbScanKindsCb = std::move(cb);
-    }
     void onSteamGridDbClearDecodeCaches(VoidCb cb) {
         m_steamGridDbClearDecodeCachesCb = std::move(cb);
     }
@@ -879,6 +898,7 @@ public:
     void onControllerTest(VoidCb cb) { m_controllerTestCb = std::move(cb); }
     using SoftwareDeleteCb = std::function<void(uint64_t, const std::string&)>;
     void onSoftwareDelete(SoftwareDeleteCb cb) { m_softwareDeleteCb = std::move(cb); }
+    void onSoftwareDeleteUnnamed(VoidCb cb) { m_softwareDeleteUnnamedCb = std::move(cb); }
     void onSleepRequest(VoidCb cb)      { m_sleepCb = std::move(cb); }
     void onShutdownRequest(VoidCb cb)   { m_shutdownCb = std::move(cb); }
     void onRebootRequest(VoidCb cb)     { m_rebootCb = std::move(cb); }
@@ -965,6 +985,7 @@ private:
     friend class settings::tabs::StorageTab;
     friend class settings::tabs::AboutTab;
     friend class settings::tabs::AppearanceTab;
+    friend class settings::tabs::BackgroundsTab;
     friend class settings::tabs::CarouselMovementTab;
     friend class settings::tabs::LaunchTab;
     friend class settings::tabs::LayoutTab;
@@ -1001,6 +1022,7 @@ private:
     IntCb m_steamGridDbAspectCb;
     IntCb m_iconCornersCb;
     IntCb m_iconCornerPctCb;
+    BoolCb m_cartridgeIconsCb;
     IntCb m_gridNudgeCb;
     IntCb m_lineNudgeCb;
     IntCb m_iconScaleCb;
@@ -1045,6 +1067,11 @@ private:
     IntCb m_shortcutNudgeXCbRight;
     BoolCb m_shortcutStripCb;
     BoolCb m_shortcutFlushTopCb;
+    BoolCb m_ytMusicEnabledCb;
+    BoolCb m_discordEnabledCb;
+    bool m_ytMusicEnabled = true;
+    bool m_discordEnabled = true;
+    bool m_tabRefreshPending = false;
     bool m_shortcutStrip = true;
     BoolCb m_shortcutGradientCb;
     IntCb m_shortcutGradientACb;
@@ -1168,11 +1195,9 @@ private:
     BoolCb m_steamGridDbPosterInLineCb;
     BoolCb m_fanPosterCb;
     BoolCb m_steamGridDbLogoInLineCb;
-    IntCb m_steamGridDbHeroQualityCb;
     IntCb m_steamGridDbHeroBlurCb;
     VoidCb m_steamGridDbApiKeyCb;
     VoidCb m_steamGridDbScrapeCb;
-    std::function<void(bool, bool, bool, bool)> m_steamGridDbScanKindsCb;
     VoidCb m_steamGridDbClearDecodeCachesCb;
     VoidCb m_steamGridDbClearUnusedCb;
     VoidCb m_steamGridDbClearAllCb;
@@ -1180,6 +1205,7 @@ private:
     VoidCb m_controllerRemappingCb;
     VoidCb m_controllerTestCb;
     SoftwareDeleteCb m_softwareDeleteCb;
+    VoidCb m_softwareDeleteUnnamedCb;
     VoidCb m_sleepCb;
     VoidCb m_shutdownCb;
     VoidCb m_rebootCb;
@@ -1210,6 +1236,7 @@ private:
     int m_steamGridDbAspect = 0;
     int m_iconCorners = 0;
     int m_iconCornerPct = 100;
+    bool m_cartridgeIcons = false;
     int m_wallpaperDim = 0;
     int m_vignette = 0;
     int m_uiRadiusPct = 100;
@@ -1279,12 +1306,7 @@ private:
     bool m_steamGridDbShowPosterInDynamicLine = true;
     bool m_steamGridDbFanPoster = false;
     bool m_steamGridDbShowLogoInDynamicLine = true;
-    int m_steamGridDbHeroQuality = 2;
     int m_steamGridDbHeroBlur = 0;
-    bool m_steamGridDbScanHeroes = true;
-    bool m_steamGridDbScanLogos = true;
-    bool m_steamGridDbScanPosters = true;
-    bool m_steamGridDbScanGridWide = true;
     bool m_steamGridDbHasApiKey = false;
     bool m_steamGridDbRunning = false;
     bool m_steamGridDbFinished = false;
@@ -1303,6 +1325,10 @@ private:
     std::vector<bool> m_loadedTabs;
     std::vector<bool> m_loadingTabs;
     std::vector<std::future<Tab>> m_tabTasks;
+    // Futures from a tab rebuild that replaced the active list. Keeping them
+    // here lets the worker finish without blocking the frame; ready ones are
+    // collected on the next update.
+    std::vector<std::future<Tab>> m_retiredTabTasks;
     int m_nextPrefetchTab = 0;
     // Quiet period after a tab switch before a neighbour is built in the
     // background, so the switch animation is not competing with a build.

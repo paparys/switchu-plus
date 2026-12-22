@@ -34,7 +34,7 @@ SettingsScreen::Tab settings::tabs::ShortcutsTab::build(SettingsScreen& screen) 
     }
 
     SettingsScreen::Tab tab;
-    tab.name = i18n.tr("settings.tabs.shortcuts", "Shortcuts");
+    tab.name = i18n.tr("settings.tabs.shortcuts", "Shortcut Bar");
 
     SettingItem section;
     section.type = ItemType::Section;
@@ -211,5 +211,82 @@ SettingsScreen::Tab settings::tabs::ShortcutsTab::build(SettingsScreen& screen) 
     };
     tab.items.push_back(std::move(vertical));
 
+    SettingItem optionalSection;
+    optionalSection.type = ItemType::Section;
+    optionalSection.label = i18n.tr("settings.shortcuts.optional_section",
+                                    "YouTube Music and Discord");
+    tab.items.push_back(std::move(optionalSection));
+
+    SettingItem youtube;
+    youtube.type = ItemType::Toggle;
+    youtube.tag = "enable_youtube";
+    youtube.label = i18n.tr("settings.shortcuts.enable_youtube",
+                            "Enable YouTube Music");
+    youtube.description = i18n.tr(
+        "settings.shortcuts.enable_youtube_desc",
+        "Shows the YouTube Music shortcut in the shortcut bar. Turn it off to "
+        "hide the shortcut and stop YouTube Music: no music screen, no "
+        "background service polling and less memory use.");
+    youtube.boolVal = screen.m_ytMusicEnabled;
+    youtube.anim01 = youtube.boolVal ? 1.f : 0.f;
+    youtube.onChange = [&screen](SettingItem& self) {
+        screen.m_ytMusicEnabled = self.boolVal;
+        if (screen.m_ytMusicEnabledCb)
+            screen.m_ytMusicEnabledCb(screen.m_ytMusicEnabled);
+        screen.scheduleCurrentTabRefresh();
+    };
+    tab.items.push_back(std::move(youtube));
+
+    SettingItem discord;
+    discord.type = ItemType::Toggle;
+    discord.tag = "enable_discord";
+    discord.label = i18n.tr("settings.shortcuts.enable_discord",
+                            "Enable Discord");
+    discord.description = i18n.tr(
+        "settings.shortcuts.enable_discord_desc",
+        "Shows the Discord shortcut in the shortcut bar. Turn it off to hide "
+        "the shortcut and stop Discord: the menu disconnects and stops all "
+        "Discord network and image work.");
+    discord.boolVal = screen.m_discordEnabled;
+    discord.anim01 = discord.boolVal ? 1.f : 0.f;
+    discord.onChange = [&screen](SettingItem& self) {
+        screen.m_discordEnabled = self.boolVal;
+        if (screen.m_discordEnabledCb)
+            screen.m_discordEnabledCb(screen.m_discordEnabled);
+        screen.scheduleCurrentTabRefresh();
+    };
+    tab.items.push_back(std::move(discord));
+
+    {
+        // Always built, shown only while both are on. The warning text is the
+        // wrapped label so the whole warning is readable, and the row updates
+        // in place on a toggle, so the tab does not reload and the cursor stays.
+        SettingItem warning;
+        warning.type = ItemType::Info;
+        warning.tag = "yt_discord_both_warning";
+        warning.label = i18n.tr(
+            "settings.shortcuts.both_warning_text",
+            "Warning: YouTube Music and Discord are both on. Together they use a "
+            "lot of memory and network, which may cause instability and freezes. "
+            "Turn one of them off if the menu becomes slow or unstable.");
+        warning.infoText = "";
+        warning.wrapLabel = true;
+        warning.hidden = !(screen.m_ytMusicEnabled && screen.m_discordEnabled);
+        tab.items.push_back(std::move(warning));
+    }
+
+    tab.onUpdate = [](SettingsScreen::Tab& current, TabbedOverlayScreen& base) {
+        const bool sw = base.switchSettingsStyle();
+        current.disabled = false;
+        for (auto& item : current.items) {
+            if (item.type == SettingsScreen::ItemType::Section)
+                continue;
+            // The shortcut bar look is fixed in the Switch HOME layout, so
+            // only the optional client switches stay live there.
+            const bool optional = item.tag == "enable_youtube"
+                || item.tag == "enable_discord";
+            item.enabled = !sw || optional;
+        }
+    };
     return tab;
 }

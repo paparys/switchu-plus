@@ -92,12 +92,14 @@ Rect Widget::contentRect() const {
 // Custom navigation
 
 void Widget::setCustomNavigation(FocusDirection dir, Widget* target) {
-    m_customNav[static_cast<int>(dir)] = target;
+    m_customNav[static_cast<std::size_t>(dir)] = target;
 }
 
 Widget* Widget::getCustomNavigation(FocusDirection dir) const {
-    auto it = m_customNav.find(static_cast<int>(dir));
-    return (it != m_customNav.end()) ? it->second : nullptr;
+    const int index = static_cast<int>(dir);
+    if (index < 0 || index >= static_cast<int>(m_customNav.size()))
+        return nullptr;
+    return m_customNav[static_cast<std::size_t>(index)];
 }
 
 // Actions

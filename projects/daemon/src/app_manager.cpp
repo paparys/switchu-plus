@@ -394,12 +394,12 @@ Result ApplicationSession::resume() {
     return 0;
 }
 
-Result ApplicationSession::terminate() {
+Result ApplicationSession::terminate(std::uint64_t gracefulTimeoutNs) {
     if (!isRunning() && !appletApplicationActive(&m_application)) {
         resetToIdle();
         return 0;
     }
-    return stopCurrent(kGracefulExitTimeoutNs, "explicit-terminate");
+    return stopCurrent(gracefulTimeoutNs, "explicit-terminate");
 }
 
 Result ApplicationSession::areLibraryAppletsLeft(bool* out) {
@@ -453,7 +453,9 @@ SessionSnapshot snapshot() { return session().snapshot(); }
 Event* stateChangedEvent() { return session().stateChangedEvent(); }
 Result launch(std::uint64_t titleId, AccountUid uid) { return session().launch(titleId, uid); }
 Result resume() { return session().resume(); }
-Result terminate() { return session().terminate(); }
+Result terminate(std::uint64_t gracefulTimeoutNs) {
+    return session().terminate(gracefulTimeoutNs);
+}
 Result areLibraryAppletsLeft(bool* out) { return session().areLibraryAppletsLeft(out); }
 Result requestExitLibraryAppletOrTerminate(std::uint64_t timeoutNs) {
     return session().requestExitLibraryAppletOrTerminate(timeoutNs);

@@ -125,8 +125,9 @@ void IconStreamer::setIconDataLoaderInto(IconDataLoaderInto loader) {
 }
 
 void IconStreamer::softInvalidateArt() {
-    for (auto& bytes : m_compressed)
-        bytes.clear();
+    for (auto& bytes : m_compressed) {
+        std::vector<uint8_t>().swap(bytes);
+    }
     m_decodedCache.clear();
     cancelPending();
     m_pendingDecodes.clear();
@@ -1080,7 +1081,6 @@ void IconStreamer::onPageChanged(int currentPage, int iconsPerPage,
         } catch (...) {
             pending.state->failed = true;
         }
-
         const auto uploadStartedAt = std::chrono::steady_clock::now();
         const auto requestedAt = pending.requestedAt;
         const uint64_t titleId = pending.titleId;
@@ -1148,7 +1148,14 @@ void IconStreamer::onPageChanged(int currentPage, int iconsPerPage,
                     icon->setTexture(nullptr);
             }
         }
-        if (slot.texture.loadFromPixels(gpu, ren, decoded.rgba.data(), decoded.w, decoded.h)) {
+        // Load into a fresh texture and move-assign it into the slot. The
+        // slot object keeps its address, so icons still point at it, while the
+        // old image retires on the deferred queue instead of draining the GPU.
+        nxui::Texture fresh;
+        const bool uploaded = fresh.loadFromPixels(
+            gpu, ren, decoded.rgba.data(), decoded.w, decoded.h);
+        if (uploaded) {
+            slot.texture = std::move(fresh);
             slot.appIndex = appIndex;
             m_appToSlot[(size_t)appIndex] = poolIdx;
             if (appIndex < (int)m_artProxy.size()) {
@@ -1182,6 +1189,12 @@ void IconStreamer::onPageChanged(int currentPage, int iconsPerPage,
             // poster crops, not square icons, so they must not enter that cache.
             rememberDecodedIcon(titleId, poster || proxy, *state);
         } else {
+            // A failed reload must not leave the old art attached to the icon
+            // while the slot is returned to the free list.
+            for (const auto& icon : allIcons) {
+                if (icon && icon->texture() == &slot.texture)
+                    icon->setTexture(nullptr);
+            }
             slot.appIndex = -1;
             m_appToSlot[(size_t)appIndex] = -1;
             if (appIndex < (int)m_artProxy.size())
@@ -1193,7 +1206,7 @@ void IconStreamer::onPageChanged(int currentPage, int iconsPerPage,
         }
         ++uploads;
         if (uploadedBytes > kCheapUploadBytes)
-            uploadBudget = uploads;   // this frame already paid a GPU drain
+            uploadBudget = uploads;   // this frame already paid a large upload
     }
 
     // 4. Fill the bounded decode queue for visible icons. In single-row mode,
@@ -1317,6 +1330,9 @@ void IconStreamer::onPageChanged(int currentPage, int iconsPerPage,
         IconDataLoaderInto intoLoader = m_iconLoaderInto;
         auto work = [state, titleId, loader, intoLoader, preferPoster, proxyArt,
                      compressed = std::move(compressed)]() mutable {
+            // Keep icon decode off the render core and below menu priority so
+            // a burst of background decodes cannot steal frame time.
+            nxui::moveToWorkerCores();
             if (state->cancelled.load())
                 return;
             if (preferPoster) {
@@ -1460,6 +1476,7 @@ void IconStreamer::startShadowPrefetch(bool preferPoster,
             || (preferQuery && preferQuery(titleId));
         IconDataLoaderInto intoLoader = m_iconLoaderInto;
         auto work = [state, titleId, loader, intoLoader, titlePreferPoster]() {
+            nxui::moveToWorkerCores();
             const auto started = std::chrono::steady_clock::now();
             if (state->cancelled.load())
                 return;
@@ -1606,8 +1623,9 @@ void IconStreamer::installShadowPrefetch(
     // Destination preference is now live; drop stale bytes so we never re-bind
     // the previous art kind for these titles.
     m_preferPosterArt = m_shadowPreferPoster;
-    for (auto& bytes : m_compressed)
-        bytes.clear();
+    for (auto& bytes : m_compressed) {
+        std::vector<uint8_t>().swap(bytes);
+    }
 
     for (int appIndex = 0; appIndex < (int)allIcons.size(); ++appIndex) {
         if (!allIcons[(size_t)appIndex])
@@ -1668,7 +1686,7 @@ void IconStreamer::invalidateTitleArt(uint64_t titleId) {
             pending.state->cancelled.store(true);
     }
     if (appIndex < static_cast<int>(m_compressed.size()))
-        m_compressed[static_cast<std::size_t>(appIndex)].clear();
+        std::vector<uint8_t>().swap(m_compressed[static_cast<std::size_t>(appIndex)]);
     if (appIndex < static_cast<int>(m_artStale.size()))
         m_artStale[static_cast<std::size_t>(appIndex)] = 1;
     if (appIndex < static_cast<int>(m_artProxy.size()))
@@ -1698,7 +1716,7 @@ void IconStreamer::reloadTitle(
         m_failedTitleIds.end());
     m_decodedCache.erase(titleId);
     if (appIndex < static_cast<int>(m_compressed.size()))
-        m_compressed[(size_t)appIndex].clear();
+        std::vector<uint8_t>().swap(m_compressed[(size_t)appIndex]);
     if (appIndex < static_cast<int>(m_artStale.size()))
         m_artStale[(size_t)appIndex] = 1;
     if (appIndex < static_cast<int>(m_artProxy.size()))

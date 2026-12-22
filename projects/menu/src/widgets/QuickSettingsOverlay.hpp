@@ -65,9 +65,8 @@ public:
         float durationSeconds = 0.f;
         int currentIndex = 0;
         bool hasAlbumFolders = false;
+        std::uint64_t playlistRevision = 0;
         std::vector<std::string> playlistTitles;
-        std::vector<std::string> playlistFilenames;
-        std::vector<std::string> playlistOrderKeys;
         std::vector<std::string> playlistAlbumFolders; // parallel to titles
     };
 

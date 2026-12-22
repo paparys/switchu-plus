@@ -5,12 +5,14 @@
 #include "core/FolderStore.hpp"
 #include "core/WidgetStore.hpp"
 #include "BatteryDrawing.hpp"
+#include "CartridgeDraw.hpp"
 #include "core/DebugLog.hpp"
 #include "ui/UiStyle.hpp"
 #include "ui/FocusHighlight.hpp"
 #include "ui/TextFit.hpp"
 #include <nxui/core/Renderer.hpp>
 #include <nxui/core/Font.hpp>
+#include <nxui/core/I18n.hpp>
 #include <nxui/core/ThreadPool.hpp>
 #include <nxui/third_party/stb/stb_image.h>
 #include <algorithm>
@@ -92,6 +94,10 @@ void decodeWidgetGif(const std::string& path,
         if (delays) stbi_image_free(delays);
         return;
     }
+    // stb has already produced every frame; the compressed GIF copy is no
+    // longer needed while the scaled frames are built.
+    bytes.clear();
+    bytes.shrink_to_fit();
 
     int outputWidth = width;
     int outputHeight = height;
@@ -354,6 +360,9 @@ GlossyIcon::GlossyIcon() {
     m_appearOpacity.setImmediate(0.f);
     m_focusScale.setImmediate(1.f);
     m_focusGlow.setImmediate(0.f);
+    m_startPrompt.setImmediate(0.f);
+    m_promptReveal = 0.f;
+    m_startPromptFrost.setImmediate(0.f);
     m_jiggleAmount.setImmediate(0.f);
     setCornerRadius(16.f);
     setPadding(8.f);
@@ -613,12 +622,19 @@ void GlossyIcon::copyWidgetPresentationFrom(GlossyIcon& source) {
     m_wideGameHero = source.m_wideGameHero;
     m_wideGameLogo = source.m_wideGameLogo;
     m_tallGamePoster = source.m_tallGamePoster;
-    m_widgetExternalTexture = source.m_widgetAnimation.hasFrames()
+    m_widgetExternalTexture = source.    m_widgetAnimation.hasFrames()
         ? source.m_widgetAnimation.currentFrame()
         : source.m_widgetTexture.get();
     m_font = source.m_font;
     m_loadingColor = source.m_loadingColor;
     m_tex = source.m_tex;
+    m_posterFrame = source.m_posterFrame;
+    m_cartridge = source.m_cartridge;
+    m_artworkFullBleed = source.m_artworkFullBleed;
+    m_titleOverlay = source.m_titleOverlay;
+    m_listRow = source.m_listRow;
+    m_aspectRatio = source.m_aspectRatio;
+    setCornerRadius(source.cornerRadius());
     setBaseColor(source.baseColor());
 }
 
@@ -639,14 +655,22 @@ void GlossyIcon::onFocusGained() {
     m_focusScale.set(1.f + lift, 0.20f,
                      overshoot > 0 ? nxui::Easing::outBack : nxui::Easing::outCubic);
     m_focusGlow.set(1.f, 0.16f, nxui::Easing::outCubic);
-    if (!m_motionPaused)
+    if (!m_motionPaused) {
         m_shineT = 0.f;
+        m_focusPopT = 0.f;
+    }
 }
 
 void GlossyIcon::onFocusLost() {
     m_focused = false;
+    m_focusPopT = 1.f;
     m_focusScale.set(1.f, 0.20f, nxui::Easing::outCubic);
     m_focusGlow.set(0.f, 0.16f, nxui::Easing::outCubic);
+    m_startPromptFrost.setImmediate(0.f);
+    m_promptBlurRectValid = false;
+    m_renderFocusHint = false;
+    m_startPromptWanted = false;
+    m_startPrompt.setImmediate(m_promptReveal);
     // Drop an in-flight sweep too: scrolling fast can hand focus to a new tile
     // every few frames, and letting each old tile finish would pile many
     // stepped bands (and their vertices) on screen at once.
@@ -705,6 +729,18 @@ void GlossyIcon::setJiggle(bool on, float phaseSeed) {
 }
 
 void GlossyIcon::onContentUpdate(float dt) {
+    // The Start prompt has its own clock so it does not stop when the global
+    // animation manager is frozen or a shared tween is dropped.
+    const float promptTarget = m_startPromptWanted ? 1.f : 0.f;
+    if (m_promptReveal != promptTarget) {
+        const float step = dt * (m_startPromptWanted ? 4.5f : 6.5f);
+        if (m_promptReveal < promptTarget)
+            m_promptReveal = std::min(promptTarget, m_promptReveal + step);
+        else
+            m_promptReveal = std::max(promptTarget, m_promptReveal - step);
+    }
+    if (!m_motionPaused && m_focusPopT < 1.f)
+        m_focusPopT = std::min(1.f, m_focusPopT + dt / 0.30f);
     if (m_appearing) {
         m_appearTimer += dt;
         if (m_appearTimer >= m_appearDelay) {
@@ -764,6 +800,26 @@ void GlossyIcon::drawFanTiltedTile(nxui::Renderer& ren, const nxui::Rect& r) {
     // artwork across the rigid turn; folder, widget and still-loading faces
     // use the renderer's scoped rotation so their normal content turns with
     // the card. The focused card (tilt 0) keeps the normal rounded glass card.
+    if (isCartridgeFace()) {
+        const nxui::Rect card = switchu::cart::fitRect(r);
+        const nxui::Vec2 centre{r.center().x, r.center().y};
+        const bool low = m_scrollLowDetail || m_lowDetail;
+        ren.pushRotation(m_fanTilt, centre);
+        if (!m_scrollLowDetail && m_shadowOffsetY > 0.01f
+            && m_shadowAlpha > 0.001f) {
+            ren.drawRoundedRect(
+                {card.x + 1.5f, card.y + m_shadowOffsetY,
+                 card.width, card.height},
+                nxui::Color(0.02f, 0.04f, 0.06f,
+                            m_shadowAlpha * 0.8f * m_opacity),
+                switchu::cart::shellRadiusFor(card));
+        }
+        switchu::cart::drawFront(ren, card, m_tex,
+                                 low ? nullptr : m_font,
+                                 m_titleId, m_opacity, false, 1.f);
+        ren.popRotation();
+        return;
+    }
     const float cs = std::cos(m_fanTilt);
     const float sn = std::sin(m_fanTilt);
     const nxui::Vec2 centre{r.center().x, r.center().y};
@@ -827,6 +883,48 @@ void GlossyIcon::drawFanTiltedTile(nxui::Renderer& ren, const nxui::Rect& r) {
             src.y / texH + v * src.height / texH,
         };
     };
+
+    // Motion tier: a turned card keeps its rotated silhouette and artwork but
+    // drops the rounded outline, shadow and border lines. The full mesh below
+    // is ~500 triangles per tile; at scroll speed a two-triangle quad is not
+    // distinguishable and keeps the whole fan inside the frame budget.
+    if (m_scrollLowDetail) {
+        nxui::Color body = baseColor();
+        body.a = std::max(0.42f, body.a) * m_opacity;
+        ren.drawPolygon(q, 4, body);
+        const bool missingGameArt = m_entryKind == GridEntryKind::Application
+            && (!m_tex || !m_tex->valid());
+        if (m_entryKind == GridEntryKind::Folder
+            || m_entryKind == GridEntryKind::Widget || missingGameArt) {
+            const nxui::Rect savedContentRect = m_rect;
+            m_rect = r;
+            ren.pushRotation(m_fanTilt, centre);
+            onContentRender(ren);
+            ren.popRotation();
+            m_rect = savedContentRect;
+            return;
+        }
+        if (m_tex && m_tex->valid() && !m_artworkFullBleed) {
+            const nxui::Vec2 a = toScreen(-artHW, -artHH);
+            const nxui::Vec2 b = toScreen( artHW, -artHH);
+            const nxui::Vec2 c = toScreen( artHW,  artHH);
+            const nxui::Vec2 d = toScreen(-artHW,  artHH);
+            const nxui::Vec2 meshPts[6] = {a, b, c, a, c, d};
+            const nxui::Vec2 meshUvs[6] = {
+                {0.f, 0.f}, {1.f, 0.f}, {1.f, 1.f},
+                {0.f, 0.f}, {1.f, 1.f}, {0.f, 1.f}};
+            ren.drawTextureTriangles(m_tex, meshPts, meshUvs, 6,
+                                     nxui::Color::white().withAlpha(m_opacity));
+        } else if (m_tex && m_tex->valid()) {
+            const nxui::Vec2 meshPts[6] = {q[0], q[1], q[2], q[0], q[2], q[3]};
+            const nxui::Vec2 meshUvs[6] = {
+                finalUv(q[0]), finalUv(q[1]), finalUv(q[2]),
+                finalUv(q[0]), finalUv(q[2]), finalUv(q[3])};
+            ren.drawTextureTriangles(m_tex, meshPts, meshUvs, 6,
+                                     nxui::Color::white().withAlpha(m_opacity));
+        }
+        return;
+    }
 
     const float radius = std::min(cornerRadius(), std::min(hw, hh) * 0.45f);
     nxui::Vec2 pts[29];
@@ -995,6 +1093,73 @@ void GlossyIcon::drawFlowTurnedTile(nxui::Renderer& ren, const nxui::Rect& r) {
     // shorter, the edge facing the focus keeps its full height. Shrinking
     // symmetrically keeps the tile's centreline on the shelf while the top and
     // bottom edges converge towards the outer side.
+    if (isCartridgeFace()) {
+        if (const nxui::Texture* chrome =
+                switchu::cart::detail::frontTemplate(ren)) {
+            const nxui::Rect card = switchu::cart::fitRect(r);
+            const float shrink = card.height * 0.20f * m_flowTurn;
+            nxui::Vec2 q[4] = {
+                {card.x, card.y},
+                {card.right(), card.y},
+                {card.right(), card.bottom()},
+                {card.x, card.bottom()},
+            };
+            if (m_flowTurnLeft) {
+                q[0].y += shrink * 0.5f;
+                q[3].y -= shrink * 0.5f;
+            } else {
+                q[1].y += shrink * 0.5f;
+                q[2].y -= shrink * 0.5f;
+            }
+            const auto pointAt = [&](float u, float v) {
+                const nxui::Vec2 top{q[0].x + (q[1].x - q[0].x) * u,
+                                     q[0].y + (q[1].y - q[0].y) * u};
+                const nxui::Vec2 bottom{q[3].x + (q[2].x - q[3].x) * u,
+                                        q[3].y + (q[2].y - q[3].y) * u};
+                return nxui::Vec2{top.x + (bottom.x - top.x) * v,
+                                  top.y + (bottom.y - top.y) * v};
+            };
+            // Card shell/template mapped onto the turned trapezoid.
+            const nxui::Vec2 meshPts[6] = {
+                q[0], q[1], q[2], q[0], q[2], q[3]};
+            const nxui::Vec2 meshUvs[6] = {
+                {0.f, 0.f}, {1.f, 0.f}, {1.f, 1.f},
+                {0.f, 0.f}, {1.f, 1.f}, {0.f, 1.f}};
+            ren.drawTextureTriangles(chrome, meshPts, meshUvs, 6,
+                                     nxui::Color::white().withAlpha(m_opacity));
+            // Game art printed over the label window, following the same
+            // keystone so the cover bends with the turned card.
+            if (m_tex && m_tex->valid()) {
+                const auto lay = switchu::cart::detail::frontLayout(card);
+                const nxui::Rect src =
+                    switchu::cart::detail::coverSource(*m_tex, lay.art);
+                const float texW = std::max(
+                    1.f, static_cast<float>(m_tex->width()));
+                const float texH = std::max(
+                    1.f, static_cast<float>(m_tex->height()));
+                const float u0 = (lay.art.x - card.x) / card.width;
+                const float u1 = (lay.art.right() - card.x) / card.width;
+                const float v0 = (lay.art.y - card.y) / card.height;
+                const float v1 = (lay.art.bottom() - card.y) / card.height;
+                const nxui::Vec2 artPts[6] = {
+                    pointAt(u0, v0), pointAt(u1, v0), pointAt(u1, v1),
+                    pointAt(u0, v0), pointAt(u1, v1), pointAt(u0, v1)};
+                const nxui::Vec2 artUvs[6] = {
+                    {src.x / texW, src.y / texH},
+                    {(src.x + src.width) / texW, src.y / texH},
+                    {(src.x + src.width) / texW,
+                     (src.y + src.height) / texH},
+                    {src.x / texW, src.y / texH},
+                    {(src.x + src.width) / texW,
+                     (src.y + src.height) / texH},
+                    {src.x / texW, (src.y + src.height) / texH},
+                };
+                ren.drawTextureTriangles(m_tex, artPts, artUvs, 6,
+                                         nxui::Color::white().withAlpha(m_opacity));
+            }
+            return;
+        }
+    }
     const float shrink = r.height * 0.20f * m_flowTurn;
     nxui::Vec2 q[4] = {
         {r.x, r.y},
@@ -1046,6 +1211,35 @@ void GlossyIcon::drawFlowTurnedTile(nxui::Renderer& ren, const nxui::Rect& r) {
             src.y / texH + uv.y * src.height / texH,
         };
     };
+
+    // Motion tier: keep the trapezoid silhouette and its artwork, skip the
+    // rounded boundary mesh and border lines while the row is moving.
+    if (m_scrollLowDetail) {
+        nxui::Color body = baseColor();
+        body.a = std::max(0.42f, body.a) * m_opacity;
+        ren.drawPolygon(q, 4, body);
+        if (m_entryKind == GridEntryKind::Application && m_tex && m_tex->valid()) {
+            const nxui::Vec2 meshPts[6] = {q[0], q[1], q[2], q[0], q[2], q[3]};
+            const nxui::Vec2 meshUvs[6] = {
+                finalUv(q[0]), finalUv(q[1]), finalUv(q[2]),
+                finalUv(q[0]), finalUv(q[2]), finalUv(q[3])};
+            ren.drawTextureTriangles(m_tex, meshPts, meshUvs, 6,
+                                     nxui::Color::white().withAlpha(m_opacity));
+        } else if (m_entryKind == GridEntryKind::Folder
+                   || m_entryKind == GridEntryKind::Widget) {
+            const float pad = std::min(cornerRadius() * 0.40f + 2.f,
+                                       std::min(r.width, r.height) * 0.16f);
+            const nxui::Rect savedRect = m_rect;
+            const nxui::Rect face{r.x + pad,
+                                  r.y + shrink * 0.5f + pad,
+                                  std::max(1.f, r.width - pad * 2.f),
+                                  std::max(1.f, r.height - shrink - pad * 2.f)};
+            m_rect = face;
+            onContentRender(ren);
+            m_rect = savedRect;
+        }
+        return;
+    }
 
     // Round the turned face to the same radius as the focused card. Each
     // corner becomes a short quadratic arc; the straight runs between corners
@@ -1185,12 +1379,35 @@ void GlossyIcon::drawFlowTurnedTile(nxui::Renderer& ren, const nxui::Rect& r) {
     }
 }
 
+bool GlossyIcon::isCartridgeFace() const {
+    // Flow and Fan keep a poster-shaped cell but still draw the cartridge face
+    // inside it, so only list rows and non-apps are excluded.
+    return m_cartridge && m_entryKind == GridEntryKind::Application
+        && !m_listRow;
+}
+
+nxui::Rect GlossyIcon::cartridgeFaceRect(const nxui::Rect& r) const {
+    return switchu::cart::fitRect(r);
+}
+
+float GlossyIcon::cartridgeFaceRadius(const nxui::Rect& r) const {
+    return switchu::cart::shellRadiusFor(r);
+}
+
 void GlossyIcon::onRender(nxui::Renderer& ren) {
     // One getter for every tile is cheaper than a tree walk in onContentUpdate.
     m_viewW = ren.layoutWidth();
     m_viewH = ren.layoutHeight();
     float externalScale = scale();
     float focusS = m_focusScale.value();
+    // Focus arrival pop: a short extra scale kick and hop layered over the
+    // resting focus lift, independent of the user's overshoot setting.
+    float focusPopKick = 0.f;
+    if (m_focusPopT < 1.f && m_focusLiftEnabled) {
+        const float p = std::clamp(m_focusPopT, 0.f, 1.f);
+        focusPopKick = std::sin(p * 3.14159265f) * (1.f - p);
+        focusS += focusPopKick * 0.028f;
+    }
     float appear = m_animScale.value();
     float a = m_appearOpacity.value();
 
@@ -1217,6 +1434,9 @@ void GlossyIcon::onRender(nxui::Renderer& ren) {
         drawRect.height = h;
     }
 
+    if (focusPopKick > 0.001f)
+        drawRect.y -= focusPopKick * 5.f;
+
     const float jig = m_jiggleAmount.value();
     if (jig > 0.001f) {
         const float p = m_jigglePhase;
@@ -1229,6 +1449,16 @@ void GlossyIcon::onRender(nxui::Renderer& ren) {
                     + 1.8f * jig * std::sin(p * 11.3f + m_jiggleSeed * 1.7f);
         drawRect.width  = jw;
         drawRect.height = jh;
+    }
+
+    // Switch HOME tiles use their own corner curve, close to a Switch game
+    // icon: about a tenth of the tile side, on every tile size.
+    if (m_switchTile && m_entryKind == GridEntryKind::Application
+        && !m_cartridge) {
+        const float side = std::min(drawRect.width, drawRect.height);
+        const float switchRad = std::clamp(side * 0.095f, 6.f, 28.f);
+        if (std::abs(cornerRadius() - switchRad) > 0.05f)
+            setCornerRadius(switchRad);
     }
 
     // Nothing off-screen can contribute a pixel. The grid lays out far pages
@@ -1267,6 +1497,11 @@ void GlossyIcon::onRender(nxui::Renderer& ren) {
         && m_entryKind != GridEntryKind::Empty
         && m_entryKind != GridEntryKind::WidgetContinuation) {
         drawFanTiltedTile(ren, drawRect);
+        // Keep an exiting prompt attached to the turned card instead of
+        // drawing it upright over the rotated face.
+        ren.pushRotation(m_fanTilt, {drawRect.center().x, drawRect.center().y});
+        updateStartPrompt(ren, drawRect, a * savedOp);
+        ren.popRotation();
         m_rect = savedRect;
         m_opacity = savedOp;
         return;
@@ -1279,10 +1514,19 @@ void GlossyIcon::onRender(nxui::Renderer& ren) {
         && m_entryKind != GridEntryKind::Empty
         && m_entryKind != GridEntryKind::WidgetContinuation) {
         drawFlowTurnedTile(ren, drawRect);
+        updateStartPrompt(ren, drawRect, a * savedOp);
         m_rect = savedRect;
         m_opacity = savedOp;
         return;
     }
+
+    // Cartridge faces use the cartridge silhouette for every piece of tile
+    // chrome: glass/opacity panel, shadow, shine, focus glow, badge and prompt.
+    const bool cartridgeFace = isCartridgeFace();
+    const nxui::Rect faceRect = cartridgeFace
+        ? cartridgeFaceRect(drawRect) : drawRect;
+    const float faceRadius = cartridgeFace
+        ? switchu::cart::shellRadiusFor(faceRect) : cornerRadius();
 
     // Focus lift: the tile already scales up, so also deepen and spread the
     // shadow a touch. Without it the tile inflates but does not rise.
@@ -1299,29 +1543,35 @@ void GlossyIcon::onRender(nxui::Renderer& ren) {
     const bool shadowEnabled = m_shadowOffsetY > 0.01f;
     if (shadowEnabled && shadowStrength > 0.001f
         && (!m_scrollLowDetail || focusedTile)) {
-        // Three concentric layers: the tile covers their cores, so all that
+        // Two concentric layers: the tile covers their cores, so all that
         // shows around it is a soft falloff instead of a hard offset copy.
-        constexpr float kSpread[3] = {7.f, 3.5f, 0.f};
-        constexpr float kWeight[3] = {0.34f, 0.58f, 1.f};
+        constexpr float kSpread[2] = {5.f, 0.f};
+        constexpr float kWeight[2] = {0.45f, 1.f};
         const nxui::Color shadowColor(0.02f, 0.04f, 0.06f, 1.f);
         const float offsetY = m_shadowOffsetY + 2.f * focusLift;
-        // Only the focused tile draws the full three-layer falloff. Unfocused
-        // neighbours skip the outermost, widest layer; at rest its weight is
-        // low enough to vanish under the two remaining layers.
-        const int firstShadowLayer = m_lowDetail ? 2 : (focusedTile ? 0 : 1);
-        for (int layer = firstShadowLayer; layer < 3; ++layer) {
+        // Only the focused tile draws the outer falloff. Unfocused neighbours
+        // keep the contact layer, which is enough at rest and much cheaper.
+        const int firstShadowLayer = focusedTile && !m_lowDetail ? 0 : 1;
+        for (int layer = firstShadowLayer; layer < 2; ++layer) {
             const float s = kSpread[layer] * (1.f + 0.22f * focusLift);
-            ren.drawRoundedRect({drawRect.x - s * 0.55f,
-                                 drawRect.y + offsetY - s * 0.30f,
-                                 drawRect.width + s * 1.10f,
-                                 drawRect.height + s * 1.30f},
+            ren.drawRoundedRect({faceRect.x - s * 0.55f,
+                                 faceRect.y + offsetY - s * 0.30f,
+                                 faceRect.width + s * 1.10f,
+                                 faceRect.height + s * 1.30f},
                                 shadowColor.withAlpha(shadowStrength * kWeight[layer]),
-                                cornerRadius() + 1.f + s);
+                                faceRadius + 1.f + s);
         }
     }
-    nxui::GlassWidget::onRender(ren);
+    if (cartridgeFace) {
+        // The cached card image is opaque, so the glass panel would only be
+        // painted over. Skip it and draw the cartridge content directly.
+        onContentRender(ren);
+    } else {
+        nxui::GlassWidget::onRender(ren);
+    }
 
-    if (m_innerHairline && m_opacity > 0.01f && !m_scrollLowDetail) {
+    if (m_innerHairline && m_opacity > 0.01f && !m_scrollLowDetail
+        && !cartridgeFace) {
         ren.drawRoundedRectOutline(drawRect.shrunk(0.5f),
             nxui::Color(1.f, 1.f, 1.f, 0.075f * m_opacity),
             std::max(0.f, cornerRadius() - 0.5f), 1.f);
@@ -1331,15 +1581,19 @@ void GlossyIcon::onRender(nxui::Renderer& ren) {
     // tile that holds focus (focus loss drops the sweep, so neighbours cannot
     // pile bands up), and it is the detail that reads as motion: the row
     // should still catch the light as it travels. Captions, rim steps and the
-    // outer shadow layers are what scrolling actually skips.
+    // outer shadow layers are what scrolling actually skips. The focused tile
+    // keeps its glint during scroll low-detail and page slides, which used to
+    // hide the sweep whenever the row moved.
+    const bool shineTile = (m_focused || m_renderFocusHint) && m_shineT >= 0.f;
     if (m_entryKind != GridEntryKind::Empty
         && m_entryKind != GridEntryKind::WidgetContinuation
-        && (!m_lowDetail || (m_focused && m_shineT >= 0.f)))
-        drawShine(ren, drawRect, cornerRadius());
+        && (!m_scrollLowDetail || shineTile)
+        && (!m_lowDetail || shineTile))
+        drawShine(ren, faceRect, faceRadius);
 
     std::uint64_t playtimeSeconds = 0;
     if (m_showPlaytimeBadge && m_entryKind == GridEntryKind::Application &&
-        m_titleId != 0 && !m_scrollLowDetail) {
+        m_titleId != 0) {
         if (!m_playtimeSourceValid) {
             m_playtimeSourceSeconds = switchu::playtime::secondsFor(m_titleId);
             m_playtimeSourceValid = true;
@@ -1351,8 +1605,10 @@ void GlossyIcon::onRender(nxui::Renderer& ren) {
         drawTitleOverlay(ren, drawRect, cornerRadius(),
                          m_showPlaytimeBadge && playtimeSeconds >= 60ULL);
 
-    // Time played, bottom-right: "12h 30m" / "45m" / "3d". Hidden below a
-    // minute so titles that were never played stay clean.
+    // Time played, top-right text only: "12h 30m" / "45m" / "3d". Hidden
+    // below a minute so titles that were never played stay clean. Text only
+    // avoids the rounded pill pass, and it still draws during scrolling so the
+    // readout never blinks out of the row.
     if (m_showPlaytimeBadge && m_entryKind == GridEntryKind::Application &&
         m_titleId != 0 && m_font && !m_scrollLowDetail) {
         const std::uint64_t seconds = playtimeSeconds;
@@ -1374,33 +1630,33 @@ void GlossyIcon::onRender(nxui::Renderer& ren) {
                 }
             }
             const std::string& label = m_playtimeLabel;
-            const float kTextScale = 1.20f * m_playtimePillScale;
+            const float kTextScale = 1.00f * m_playtimePillScale;
             if (!m_playtimeMeasureValid) {
                 const nxui::Vec2 measured = m_font->measure(label);
                 m_playtimeTextWidth = measured.x;
                 m_playtimeTextHeight = measured.y;
                 m_playtimeMeasureValid = true;
             }
-            const float padX = 12.f * m_playtimePillScale;
-            const float padY = 6.f * m_playtimePillScale;
-            const float pillW = m_playtimeTextWidth * kTextScale + padX * 2.f;
-            const float pillH = m_playtimeTextHeight * kTextScale + padY * 2.f;
-            const float inset = 6.f * m_playtimePillScale;
-            const nxui::Rect pill{drawRect.x + drawRect.width - pillW - inset,
-                                  drawRect.y + drawRect.height - pillH - inset,
-                                  pillW, pillH};
-            ren.drawRoundedRect(pill, nxui::Color(0.f, 0.f, 0.f, 0.46f * m_opacity),
-                                pillH * 0.5f);
-            ren.drawText(label, {pill.x + padX, pill.y + padY}, m_font,
-                         nxui::Color(1.f, 1.f, 1.f, 0.92f * m_opacity), kTextScale);
+            const float inset = std::max(8.f, 8.f * m_playtimePillScale);
+            const float sideInset =
+                std::max(inset, faceRadius * 0.55f);
+            const float textX = faceRect.x + faceRect.width -
+                                m_playtimeTextWidth * kTextScale - sideInset;
+            const float textY = faceRect.y + inset;
+            ren.drawText(label, {textX + 1.f, textY + 1.f}, m_font,
+                         nxui::Color(0.f, 0.f, 0.f, 0.60f * m_opacity),
+                         kTextScale);
+            ren.drawText(label, {textX, textY}, m_font,
+                         nxui::Color(1.f, 1.f, 1.f, 0.96f * m_opacity),
+                         kTextScale);
         }
     }
 
     if (m_skeletonT < 1.6f && m_entryKind == GridEntryKind::Application
         && (!m_tex || !m_tex->valid())) {
         // Drawn under the artwork, so a tile that streams in simply covers it.
-        const nxui::Rect sk = drawRect;
-        const float skRad = cornerRadius();
+        const nxui::Rect sk = faceRect;
+        const float skRad = faceRadius;
         ren.drawRoundedRect(sk, nxui::Color(1.f, 1.f, 1.f, 0.055f * m_opacity), skRad);
         const float bandW = sk.width * 0.34f;
         const float sweep = std::clamp(std::fmod(m_skeletonT / 1.1f, 1.f), 0.f, 1.f);
@@ -1413,8 +1669,21 @@ void GlossyIcon::onRender(nxui::Renderer& ren) {
     m_rect = savedRect;
     setScale(externalScale);
 
-    nxui::Rect r = drawRect;
-    float rad = cornerRadius();
+    nxui::Rect r = faceRect;
+    float rad = faceRadius;
+
+    if (focusPopKick > 0.01f && s > 0.5f && !m_scrollLowDetail) {
+        const float p = std::clamp(m_focusPopT, 0.f, 1.f);
+        const float ease = 1.f - (1.f - p) * (1.f - p);
+        const float spread = 3.f + 15.f * ease;
+        const float burstAlpha = (1.f - p) * (1.f - p) * 0.32f * m_opacity * a;
+        const nxui::Color burst = switchu::ui::highlight::gradientEnabled()
+            ? switchu::ui::highlight::colorAt(0.f, burstAlpha)
+            : nxui::Color(1.f, 1.f, 1.f, burstAlpha);
+        ren.drawRoundedRectOutline(
+            r.expanded(spread), burst, rad + spread,
+            std::max(1.4f, 2.f * switchu::ui::style::focusRingPx / 3.f));
+    }
 
     float focusGlow = m_focusGlow.value();
     const float glowScale = std::clamp(switchu::ui::style::focusGlowPct, 0, 100) / 100.f;
@@ -1450,8 +1719,8 @@ void GlossyIcon::onRender(nxui::Renderer& ren) {
     }
 
     if (m_isGameCard && !m_notLaunchable && s > 0.5f) {
-        float badgeW = 66.f * s;
-        float badgeH = 48.f * s;
+        float badgeW = std::min(66.f * s, r.width * 0.42f);
+        float badgeH = badgeW * (48.f / 66.f);
         float badgeX = r.x + 1.f * s;
         float badgeY = r.y + 6.f * s;
 
@@ -1493,7 +1762,7 @@ void GlossyIcon::onRender(nxui::Renderer& ren) {
                                    glow.withAlpha(innerAlpha),
                                    rad + 2.f * s, 3.2f * s);
 
-        float badgeSize = 28.f * s;
+        float badgeSize = std::min(28.f * s, r.width * 0.24f);
         float badgeX = r.x + 4.f * s;
         float badgeY = r.y + r.height - badgeSize - 4.f * s;
 
@@ -1510,6 +1779,58 @@ void GlossyIcon::onRender(nxui::Renderer& ren) {
         nxui::Vec2 p3 = { badgeCenter.x + triW * 0.65f, badgeCenter.y };
         ren.drawTriangle(p1, p2, p3, glow.withAlpha(0.98f * a));
     }
+
+    {
+        const float savedRadius = cornerRadius();
+        if (cartridgeFace)
+            setCornerRadius(faceRadius);
+        updateStartPrompt(ren, r, a * m_opacity);
+        if (cartridgeFace)
+            setCornerRadius(savedRadius);
+    }
+}
+
+void GlossyIcon::updateStartPrompt(nxui::Renderer& ren, const nxui::Rect& r,
+                                   float alpha) {
+    // Focused game tile: a small pulsing Start prompt with the button hint.
+    // It follows the focused tile at every scroll speed, and eases out with the
+    // tile when focus leaves instead of vanishing on a single frame.
+    const bool focusedNow = m_focused || m_renderFocusHint;
+    if (!focusedNow && !m_startPromptWanted && m_promptReveal <= 0.005f)
+        return;
+    // The prompt is launch chrome, not artwork: a focused launchable app keeps
+    // it while its icon is still loading (spinner/skeleton), when its icon
+    // failed to decode, and when the visible art comes from the tall-poster or
+    // wide-hero texture instead of the streamed m_tex. Only non-app tiles and
+    // tiles that cannot start are excluded.
+    const bool promptEligible = m_entryKind == GridEntryKind::Application
+        && !m_listRow && !m_titleOverlay;
+    if (!promptEligible) {
+        m_startPromptWanted = false;
+        m_promptReveal = 0.f;
+        return;
+    }
+    // Scrolling suppresses the prompt while the row moves; the reveal eases
+    // back in as soon as the focused tile is at rest again.
+    const bool wantPrompt = focusedNow && !m_scrollLowDetail && !m_promptSuppressed;
+    if (wantPrompt != m_startPromptWanted) {
+        m_startPromptWanted = wantPrompt;
+        m_startPromptFrost.setImmediate(0.f);
+        m_promptBlurRectValid = false;
+        if (wantPrompt) {
+            ren.invalidateSharedBackdrop();
+            m_promptBlurTex = nullptr;
+            // Show on the very first focused frame; the fade finishes on the
+            // next update ticks instead of waiting for a tween to start.
+            if (m_promptReveal <= 0.005f)
+                m_promptReveal = 0.65f;
+        }
+    }
+    if (!wantPrompt && m_promptReveal <= 0.005f)
+        m_promptReveal = 0.f;
+    // Keep drawing while it slides out; only the eligibility gate can stop it.
+    if (m_promptReveal > 0.005f)
+        drawStartPrompt(ren, r, alpha);
 }
 
 void GlossyIcon::drawTitleOverlay(nxui::Renderer& ren, const nxui::Rect& r,
@@ -1524,7 +1845,7 @@ void GlossyIcon::drawTitleOverlay(nxui::Renderer& ren, const nxui::Rect& r,
     // paints outside the artwork. The ramp starts at near-zero alpha.
     const float scrimH = std::min(side * 0.36f, 52.f);
     const float rad = std::clamp(radius, 0.f, side * 0.5f);
-    const int rows = std::max(6, static_cast<int>(std::lround(scrimH / 4.f)));
+    const int rows = std::max(4, static_cast<int>(std::lround(scrimH / 8.f)));
     const float rowH = scrimH / static_cast<float>(rows);
     for (int i = 0; i < rows; ++i) {
         const float t = (static_cast<float>(i) + 0.5f) / static_cast<float>(rows);
@@ -1623,8 +1944,8 @@ void GlossyIcon::drawIconOverlays(nxui::Renderer& ren, const nxui::Rect& r,
     // follows the tile's own radius, so nothing paints past a rounded corner.
     if (m_vignetteStrength > 0.001f) {
         const float band = std::clamp(side * 0.16f, 6.f, 26.f);
-        const int steps = std::clamp(static_cast<int>(std::lround(band * 1.25f)),
-                                     lowDetail ? 5 : 10, lowDetail ? 14 : 30);
+        const int steps = std::clamp(static_cast<int>(std::lround(band * 0.5f)),
+                                     3, lowDetail ? 4 : 6);
         const float step = band / static_cast<float>(steps);
         const float peak = 0.34f * m_vignetteStrength * m_opacity;
         for (int i = 0; i < steps; ++i) {
@@ -1652,8 +1973,8 @@ void GlossyIcon::drawIconOverlays(nxui::Renderer& ren, const nxui::Rect& r,
     // paint a square patch onto a rounded tile.
     if (m_highlightStrength > 0.001f) {
         const float band = std::clamp(side * 0.07f, 3.f, 12.f);
-        const int steps = std::clamp(static_cast<int>(std::lround(band * 2.f)),
-                                     lowDetail ? 4 : 8, lowDetail ? 12 : 24);
+        const int steps = std::clamp(static_cast<int>(std::lround(band * 0.5f)),
+                                     2, lowDetail ? 3 : 4);
         const float step = band / static_cast<float>(steps);
         const float peakAlpha = 0.30f * m_highlightStrength * m_opacity;
         for (int i = 0; i < steps; ++i) {
@@ -1683,8 +2004,8 @@ void GlossyIcon::drawIconOverlays(nxui::Renderer& ren, const nxui::Rect& r,
         const float sheenPeakAlpha = 0.16f * m_highlightStrength * m_opacity;
         const float sheenVeilAlpha = 0.05f * m_highlightStrength * m_opacity;
         const int rows = std::clamp(
-            static_cast<int>(std::lround(sheenH / (lowDetail ? 5.f : 3.f))),
-            lowDetail ? 6 : 12, lowDetail ? 18 : 44);
+            static_cast<int>(std::lround(sheenH / (lowDetail ? 8.f : 6.f))),
+            lowDetail ? 4 : 5, lowDetail ? 6 : 8);
         const float rowH = sheenH / static_cast<float>(rows);
         const float sheenTop = r.y + 0.5f;
         const auto sheenAlpha = [&](float y) {
@@ -1727,9 +2048,9 @@ void GlossyIcon::drawIconOverlays(nxui::Renderer& ren, const nxui::Rect& r,
         const float rimAlpha = highlightColor().a * 0.65f * m_opacity;
         const nxui::Rect rimRect = r.shrunk(0.5f);
         const float rimRadius = std::max(0.f, radius - 0.5f);
-        if (switchu::ui::highlight::gradientEnabled()) {
-            // Gradient highlight: the rim is the animated two-colour ribbon, not
-            // a flat outline in the first accent.
+        if (m_focused && switchu::ui::highlight::gradientEnabled()) {
+            // Gradient highlight: only the focused tile pays for the animated
+            // two-colour ribbon. Unfocused tiles keep a flat outline.
             switchu::ui::highlight::drawGradientRing(
                 ren, rimRect, rimRadius,
                 std::clamp(rimAlpha * 1.6f, 0.f, 1.f), 1.8f,
@@ -1773,9 +2094,9 @@ void GlossyIcon::drawShine(nxui::Renderer& ren, const nxui::Rect& r, float radiu
     // The sweep is a soft, skewed band: it does not need one row per 4 px and
     // eight alpha slices per row. The old density built ~1,400 quads for a
     // single tile every focus change, a quarter of the vertex buffer.
-    const int rows = std::max(6, static_cast<int>(std::lround(r.height / 7.f)));
+    const int rows = std::max(4, static_cast<int>(std::lround(r.height / 12.f)));
     const float rowH = r.height / static_cast<float>(rows);
-    constexpr int kSteps = 6;
+    constexpr int kSteps = 4;
     for (int row = 0; row < rows; ++row) {
         const float y0 = r.y + rowH * static_cast<float>(row);
         const float yc = y0 + rowH * 0.5f;
@@ -1805,6 +2126,188 @@ void GlossyIcon::drawShine(nxui::Renderer& ren, const nxui::Rect& r, float radiu
                          nxui::Color(1.f, 1.f, 1.f, a));
         }
     }
+}
+
+void GlossyIcon::drawStartPrompt(nxui::Renderer& ren, const nxui::Rect& r,
+                                 float alpha) {
+    if (!m_font || alpha <= 0.01f ||
+        r.width <= 12.f || r.height <= 12.f)
+        return;
+    const float tRaw = m_promptReveal;
+    const float fade = std::clamp(tRaw, 0.f, 1.f) * alpha;
+    if (fade <= 0.005f)
+        return;
+    const float side = std::min(r.width, r.height);
+    const float rad = std::clamp(cornerRadius(), 0.f, side * 0.5f);
+    const float barH = std::clamp(side * 0.185f, 24.f, 46.f);
+    // A turned card (Fan rotation or Flow trapezoid) cannot use the bottom-edge
+    // slide clip, so its exiting prompt fades in place on the card shape.
+    const bool rotated = ren.rotationActive();
+    const bool flowTurned = m_flowTurn > 0.001f;
+    const bool fadeOnly = rotated || flowTurned;
+    const float geomT = fadeOnly ? 1.f : std::clamp(tRaw, 0.f, 1.f);
+    // The bar keeps its full height and slides up from below the tile edge. The
+    // clip reveals whatever part has crossed the bottom edge, so the text moves
+    // with the bar instead of being squeezed as the strip grows.
+    const float visibleH = barH * geomT;
+    if (visibleH <= 0.5f)
+        return;
+    const float bandY = r.bottom() - visibleH;
+    const nxui::Rect band{r.x, bandY, r.width, visibleH};
+    const float gap = barH * 0.18f;
+    if (m_startLabelCacheFont != m_font || m_startLabelCache.empty()) {
+        m_startLabelCache =
+            nxui::I18n::instance().tr("hint.start", "Start");
+        m_startLabelCacheSize = m_font->measure(m_startLabelCache);
+        m_startLabelCacheFont = m_font;
+    }
+    const std::string& label = m_startLabelCache;
+    const nxui::Vec2 labelSize = m_startLabelCacheSize;
+    nxui::Vec2 glyphSize{};
+    const bool hasGlyph = m_hintFont && !m_startGlyph.empty();
+    if (hasGlyph) {
+        if (m_startGlyphCacheFont != m_hintFont
+            || m_startGlyphCache != m_startGlyph) {
+            m_startGlyphCache = m_startGlyph;
+            m_startGlyphCacheSize = m_hintFont->measure(m_startGlyph);
+            m_startGlyphCacheFont = m_hintFont;
+        }
+        glyphSize = m_startGlyphCacheSize;
+    }
+
+    // Keep the content near final size and let the rise and fade carry the
+    // entrance. No continuous scale or alpha pulse, so the text never shimmers
+    // while the row scrolls underneath it.
+    float scale = std::clamp(side / 280.f, 0.44f, 0.68f) *
+                  (0.94f + 0.06f * geomT);
+    const float fallbackD = hasGlyph ? 0.f : barH * 0.56f;
+    auto contentWidth = [&]() {
+        return (hasGlyph ? glyphSize.x * scale : fallbackD) + gap +
+               labelSize.x * scale;
+    };
+    const float flowShrink = flowTurned ? r.height * 0.20f * m_flowTurn : 0.f;
+    const float maxContent = std::max(16.f, r.width - 20.f - flowShrink * 0.5f);
+    if (contentWidth() > maxContent)
+        scale *= maxContent / contentWidth();
+
+    const float glyphW = hasGlyph ? glyphSize.x * scale : fallbackD;
+    const float glyphH = hasGlyph ? glyphSize.y * scale : fallbackD;
+    const float labelW = labelSize.x * scale;
+    const float labelH = labelSize.y * scale;
+    const float contentW = glyphW + gap + labelW;
+    const float cx = r.x + r.width * 0.5f;
+    const float cy = bandY + barH * 0.5f - flowShrink * 0.25f;
+    const float contentX = cx - contentW * 0.5f;
+    // Text fades in smoothly with the rising bar instead of waiting for a
+    // hard threshold.
+    const float textFade =
+        fade * std::clamp(geomT * 1.5f, 0.f, 1.f);
+
+    const nxui::Color white(1.f, 1.f, 1.f, 1.f);
+    const nxui::Color clear(1.f, 1.f, 1.f, 0.f);
+    const nxui::Color dark(0.02f, 0.03f, 0.06f, 1.f);
+    auto drawPromptText = [&](float textCy) {
+        if (textFade <= 0.005f)
+            return;
+        if (hasGlyph) {
+            ren.drawText(m_startGlyph, {contentX, textCy - glyphH * 0.5f},
+                         m_hintFont, white.withAlpha(0.97f * textFade), scale);
+        } else {
+            ren.drawCircle({contentX + fallbackD * 0.5f, textCy}, fallbackD * 0.5f,
+                           white.withAlpha(0.95f * textFade), 24);
+            const nxui::Vec2 aSize = m_font->measure("A");
+            const float aScale = scale * 0.82f;
+            ren.drawText("A",
+                         {contentX + fallbackD * 0.5f - aSize.x * aScale * 0.5f,
+                          textCy - aSize.y * aScale * 0.5f},
+                         m_font, dark.withAlpha(0.95f * textFade), aScale);
+        }
+        const float textX = contentX + glyphW + gap;
+        ren.drawText(label, {textX + 1.f, textCy - labelH * 0.5f + 1.f}, m_font,
+                     nxui::Color(0.f, 0.f, 0.f, 0.55f * textFade), scale);
+        ren.drawText(label, {textX, textCy - labelH * 0.5f}, m_font,
+                     white.withAlpha(0.98f * textFade), scale);
+    };
+
+    // The frosted strip is only captured when the tile is still between
+    // frames and the prompt has fully settled. With a moving icon we keep the
+    // cheap tint only: recapturing the moving strip caused shimmer and extra
+    // GPU passes, and sampling an old strip at a new rect looked wrong.
+    const bool rectStill = m_promptBlurRectValid
+        && std::abs(m_promptBlurRect.x - r.x) < 0.01f
+        && std::abs(m_promptBlurRect.y - r.y) < 0.01f
+        && std::abs(m_promptBlurRect.width - r.width) < 0.01f
+        && std::abs(m_promptBlurRect.height - r.height) < 0.01f;
+    m_promptBlurRect = r;
+    m_promptBlurRectValid = true;
+    const bool blurAllowed = rectStill
+        && m_tex && m_tex->valid()
+        && m_focused && !m_scrollLowDetail && !m_lowDetail && !fadeOnly
+        && geomT >= 0.999f && m_shineT < 0.f
+        && std::abs(m_focusScale.value() - m_focusScale.target()) < 0.001f
+        && ren.gpu().offscreenReady()
+        && ren.layoutOrientation() == nxui::DisplayOrientation::Landscape0;
+    if (m_promptBlurDirty) {
+        ren.invalidateSharedBackdrop();
+        m_promptBlurDirty = false;
+    }
+    float frost = 0.f;
+    if (blurAllowed) {
+        const void* texKey = static_cast<const void*>(m_tex);
+        if (texKey != m_promptBlurTex) {
+            ren.invalidateSharedBackdrop();
+            m_promptBlurTex = texKey;
+        }
+        ren.captureSharedBackdrop(band, 1.4f, 1);
+        m_startPromptFrost.setImmediate(1.f);
+        frost = 1.f;
+    } else if (m_startPromptFrost.value() > 0.001f
+               || m_startPromptFrost.target() > 0.001f) {
+        // The strip moved or the tile is animating: drop the cached capture
+        // so the next settled frame reads fresh pixels.
+        ren.invalidateSharedBackdrop();
+        m_startPromptFrost.setImmediate(0.f);
+    }
+    const float blurAlpha = 0.66f * frost * fade;
+
+    if (flowTurned) {
+        // Match the Flow trapezoid's bottom strip so the fading prompt stays
+        // inside the turned card instead of sticking out past its slanted edge.
+        const float leftDrop = m_flowTurnLeft ? flowShrink * 0.5f : 0.f;
+        const float rightDrop = m_flowTurnLeft ? 0.f : flowShrink * 0.5f;
+        const float blY = r.bottom() - leftDrop;
+        const float brY = r.bottom() - rightDrop;
+        const float tlY = blY - barH;
+        const float trY = brY - barH;
+        nxui::Vec2 quad[4] = {
+            {r.x, tlY}, {r.right(), trY}, {r.right(), brY}, {r.x, blY}};
+        ren.drawPolygon(quad, 4, dark.withAlpha(0.40f * fade));
+        ren.drawLine({r.x, tlY}, {r.right(), trY},
+                     white.withAlpha(0.46f * fade), 1.4f);
+        drawPromptText(cy);
+        return;
+    }
+
+    if (!rotated)
+        ren.pushClipRect(band);
+    // Blur strip first, then the dark tint on top of it in both modes. The
+    // tint is always visible, so the bar stays a tinted glass instead of
+    // washing out to the blurred icon when the frost finishes fading in.
+    if (blurAlpha > 0.004f)
+        ren.drawOffscreenRounded(0, r, rad, white.withAlpha(blurAlpha));
+    ren.drawRoundedRect(r, dark.withAlpha(0.40f * fade), rad);
+    // Static white sheen and rim. No per-frame sway means no shimmer.
+    ren.drawGradientRect({r.x, bandY, r.width,
+                          std::min(14.f, barH * 0.55f)},
+                         white.withAlpha(0.22f * fade), clear);
+    ren.drawRect({r.x, bandY, r.width, 1.4f},
+                 white.withAlpha(0.46f * fade));
+    ren.drawRoundedRectOutline(r.shrunk(0.6f),
+                               white.withAlpha(0.22f * fade),
+                               std::max(0.f, rad - 0.6f), 1.2f);
+    drawPromptText(cy);
+    if (!rotated)
+        ren.popClipRect();
 }
 
 void GlossyIcon::onContentRender(nxui::Renderer& ren) {
@@ -2186,8 +2689,19 @@ void GlossyIcon::onContentRender(nxui::Renderer& ren) {
             // Keep one type size across the row and clip the title instead of
             // shrinking long names by a few percent next to short ones.
             const float textScale = 0.78f * s;
-            const std::string shown =
-                switchu::ui::text::ellipsize(m_font, m_title, avail, textScale);
+            if (!m_listRowLabelValid || m_listRowLabelFont != m_font
+                || m_listRowLabelTitle != m_title
+                || std::abs(m_listRowLabelAvail - avail) > 0.25f
+                || std::abs(m_listRowLabelScale - textScale) > 0.001f) {
+                m_listRowLabelTitle = m_title;
+                m_listRowLabelFont = m_font;
+                m_listRowLabelAvail = avail;
+                m_listRowLabelScale = textScale;
+                m_listRowLabel =
+                    switchu::ui::text::ellipsize(m_font, m_title, avail, textScale);
+                m_listRowLabelValid = true;
+            }
+            const std::string& shown = m_listRowLabel;
             const nxui::Color titleColor =
                 m_themeMode == nxui::ThemeMode::Light
                 ? nxui::Color(0.06f, 0.08f, 0.12f, 0.92f * m_opacity)
@@ -2197,6 +2711,40 @@ void GlossyIcon::onContentRender(nxui::Renderer& ren) {
                 m_font, titleColor, textScale);
         }
         drawIconOverlays(ren, art, contentRadius);
+        return;
+    }
+
+    // HOME cartridge icons: a Switch game card with the game art printed on
+    // its label. Only the tile face changes; focus, prompt and shadow chrome
+    // stay on the normal path.
+    if (isCartridgeFace()) {
+        const nxui::Rect card = switchu::cart::fitRect(r);
+        const bool low = m_scrollLowDetail || m_lowDetail;
+        // One cached card image plus the game art; the bottom strip carries
+        // no printed game code, so nothing extra is drawn on the card face.
+        switchu::cart::drawFront(ren, card, m_tex, low ? nullptr : m_font,
+                                 m_titleId, m_opacity, false, 1.f);
+        // A single rim on the focused card only: the full vignette, stepped
+        // highlight and sheen rows are invisible on the printed card shell and
+        // were the largest per-tile cost in the grid.
+        if (!low && m_focused && m_opacity > 0.01f
+            && highlightColor().a > 0.001f) {
+            const float shellRadius = switchu::cart::shellRadiusFor(card);
+            const nxui::Rect rimRect = card.shrunk(0.5f);
+            const float rimRadius = std::max(0.f, shellRadius - 0.5f);
+            const float rimAlpha = highlightColor().a * 0.65f * m_opacity;
+            if (switchu::ui::highlight::gradientEnabled()) {
+                switchu::ui::highlight::drawGradientRing(
+                    ren, rimRect, rimRadius,
+                    std::clamp(rimAlpha * 1.6f, 0.f, 1.f), 1.8f,
+                    switchu::ui::highlight::style().a,
+                    switchu::ui::highlight::style().b, m_gradientTime);
+            } else {
+                ren.drawRoundedRectOutline(
+                    rimRect, highlightColor().withAlpha(rimAlpha),
+                    rimRadius, 1.f);
+            }
+        }
         return;
     }
 
@@ -2319,11 +2867,6 @@ void GlossyIcon::onContentRender(nxui::Renderer& ren) {
         }
     }
     nxui::Color iconTint = nxui::Color::white().withAlpha(m_opacity);
-    if (m_notLaunchable) {
-        iconTint.r = 0.80f;
-        iconTint.g = 0.80f;
-        iconTint.b = 0.80f;
-    }
     // The rounded edge is a fragment-shader mask on the same single quad the
     // square fallback used: one distance test per pixel, no extra geometry,
     // no extra draw. So the motion tier keeps the tile's real silhouette
@@ -2337,6 +2880,14 @@ void GlossyIcon::onContentRender(nxui::Renderer& ren) {
         ren.drawTextureSubRounded(m_tex, centeredCoverSource(*m_tex, texRect),
                                   texRect, rad, iconTint);
         drawIconOverlays(ren, texRect, rad);
+        if (m_switchTile && m_opacity > 0.01f
+            && !m_lowDetail && !m_scrollLowDetail) {
+            // Thin edge light so the icon reads as one clean Switch tile even
+            // when its art is dark.
+            ren.drawRoundedRectOutline(texRect.shrunk(0.75f),
+                nxui::Color(1.f, 1.f, 1.f, 0.14f * m_opacity),
+                std::max(0.f, rad - 0.75f), 1.2f);
+        }
     } else {
         ren.drawTextureRounded(m_tex, texRect, rad - 3.f, iconTint);
         drawIconOverlays(ren, texRect, std::max(0.f, rad - 3.f));

@@ -23,7 +23,7 @@ SettingsScreen::Tab settings::tabs::CarouselMovementTab::build(SettingsScreen& s
     auto& i18n = nxui::I18n::instance();
 
     SettingsScreen::Tab tab;
-    tab.name = i18n.tr("settings.tabs.carousel", "Carousel settings");
+    tab.name = i18n.tr("settings.tabs.carousel", "Carousel & Motion");
 
     SettingItem scrollSection;
     scrollSection.type = ItemType::Section;
@@ -151,5 +151,12 @@ SettingsScreen::Tab settings::tabs::CarouselMovementTab::build(SettingsScreen& s
     };
     tab.items.push_back(std::move(motionRow));
 
+    tab.onUpdate = [](SettingsScreen::Tab& current, TabbedOverlayScreen& base) {
+        const bool sw = base.switchSettingsStyle();
+        for (auto& item : current.items) {
+            if (item.type != SettingsScreen::ItemType::Section)
+                item.enabled = !sw;
+        }
+    };
     return tab;
 }

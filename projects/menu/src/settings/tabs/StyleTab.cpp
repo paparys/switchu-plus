@@ -11,7 +11,7 @@ SettingsScreen::Tab settings::tabs::StyleTab::build(SettingsScreen& screen) {
     auto& i18n = nxui::I18n::instance();
 
     SettingsScreen::Tab tab;
-    tab.name = i18n.tr("settings.tabs.style", "Style");
+    tab.name = i18n.tr("settings.tabs.style", "Theme & Style");
 
     // System-wide typeface. The face is swapped at runtime for every widget
     // that shares the app fonts, so the clock, grid labels, dialogs and these
@@ -104,10 +104,10 @@ SettingsScreen::Tab settings::tabs::StyleTab::build(SettingsScreen& screen) {
                    "Soft drop shadow behind dialogs and large panels. Tiles keep their own shadow."), 0);
 
     addSection(i18n.tr("settings.style.focus", "Focus"));
-    addInt(i18n.tr("settings.style.ring", "Ring thickness"),
+    addInt(i18n.tr("settings.style.ring", "Tile focus ring thickness"),
            &screen.m_focusRingPx, 1, 6, "px",
            i18n.tr("settings.style.ring_desc",
-                   "Thickness of the focus glow around the selected tile."), 3);
+                   "Thickness of the focus ring around the selected HOME tile."), 3);
     addInt(i18n.tr("settings.style.glow", "Focus glow"),
            &screen.m_focusGlowPct, 0, 100, "%",
            i18n.tr("settings.style.glow_desc",
@@ -172,32 +172,7 @@ SettingsScreen::Tab settings::tabs::StyleTab::build(SettingsScreen& screen) {
             &screen.m_showInfoCard,
             i18n.tr("settings.style.home_card_show_desc",
                     "Shows the focused game's cover, play time and version in a card at the bottom of HOME. It replaces the title capsule and the play-time badge on the tiles, and shrinks the icons so nothing overlaps. Turn it off to remove the card."));
-
-    addSection(i18n.tr("settings.style.wallpaper", "Wallpaper"));
-    addInt(i18n.tr("settings.style.wallpaper_blur", "Soften"),
-           &screen.m_wallpaperBlurPx, 0, 16, "px",
-           i18n.tr("settings.style.wallpaper_blur_desc",
-                   "Softens the wallpaper so foreground tiles read more clearly."), 0);
-    addInt(i18n.tr("settings.style.wallpaper_sat", "Saturation"),
-           &screen.m_wallpaperSaturationPct, 0, 150, "%",
-           i18n.tr("settings.style.wallpaper_sat_desc",
-                   "Below 100% drains colour; above 100% adds a light accent boost."), 100);
-    addInt(i18n.tr("settings.style.wallpaper_sharpness", "Sharpness"),
-           &screen.m_wallpaperSharpnessPct, 0, 100, "%",
-           i18n.tr("settings.style.wallpaper_sharpness_desc",
-                   "Unsharp detail on the still wallpaper. 0 leaves the art untouched."), 0);
-    addInt(i18n.tr("settings.style.wallpaper_vibrance", "Vibrance"),
-           &screen.m_wallpaperVibrancePct, 0, 100, "%",
-           i18n.tr("settings.style.wallpaper_vibrance_desc",
-                   "Lifts muted colours more than already-vivid ones. 0 is neutral."), 0);
-    addInt(i18n.tr("settings.style.wallpaper_noise", "Noise"),
-           &screen.m_wallpaperNoisePct, 0, 100, "%",
-           i18n.tr("settings.style.wallpaper_noise_desc",
-                   "Adds fine film grain to the still wallpaper. 0 is clean."), 0);
-    addInt(i18n.tr("settings.style.wallpaper_tint", "Backdrop tint"),
-           &screen.m_backdropTintPct, 0, 100, "%",
-           i18n.tr("settings.style.wallpaper_tint_desc",
-                   "Lays the theme's accent colour over the wallpaper."), 0);
+    tab.items.back().tag = "home_card_show";
 
     addSection(i18n.tr("settings.style.motion", "Motion"));
     addInt(i18n.tr("settings.style.slide_ms", "Page slide"),
@@ -239,6 +214,16 @@ SettingsScreen::Tab settings::tabs::StyleTab::build(SettingsScreen& screen) {
         tab.items.push_back(std::move(rename));
     }
 
+    // Switch HOME hides the bottom card, so its toggle has no effect there.
+    tab.onUpdate = [](SettingsScreen::Tab& current, TabbedOverlayScreen& base) {
+        const bool sw = base.switchSettingsStyle();
+        for (auto& item : current.items) {
+            if (item.type == ItemType::Section)
+                continue;
+            if (item.tag == "home_card_show")
+                item.enabled = !sw;
+        }
+    };
 
     return tab;
 }

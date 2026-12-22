@@ -23,7 +23,7 @@ SettingsScreen::Tab settings::tabs::AppearanceTab::build(SettingsScreen& screen)
     auto& i18n = nxui::I18n::instance();
 
     SettingsScreen::Tab tab;
-    tab.name = i18n.tr("settings.tabs.appearance", "Icons & Wallpaper");
+    tab.name = i18n.tr("settings.tabs.appearance", "Home Screen");
 
     SettingItem librarySection;
     librarySection.type = ItemType::Section;
@@ -32,9 +32,10 @@ SettingsScreen::Tab settings::tabs::AppearanceTab::build(SettingsScreen& screen)
 
     SettingItem order;
     order.type = ItemType::Selector;
+    order.tag = "game_order";
     order.label = i18n.tr("settings.appearance.game_order", "Game order");
     order.description = i18n.tr("settings.appearance.game_order_desc",
-        "My order keeps the hand-made layout. A-Z sorts by name, Recent by the "
+        "My order keeps your layout. A-Z sorts by name. Recent sorts by the "
         "last time you opened each game.");
     order.options = {
         i18n.tr("settings.appearance.order_custom", "My order"),
@@ -49,8 +50,25 @@ SettingsScreen::Tab settings::tabs::AppearanceTab::build(SettingsScreen& screen)
     };
     tab.items.push_back(std::move(order));
 
+    SettingItem folderOrder;
+    folderOrder.type = ItemType::Toggle;
+    folderOrder.tag = "folder_order";
+    folderOrder.label = i18n.tr("settings.appearance.folder_order",
+        "Sort folder games A-Z");
+    folderOrder.description = i18n.tr("settings.appearance.folder_order_desc",
+        "Sorts the games inside every folder by name. HOME game order is set "
+        "above.");
+    folderOrder.boolVal = screen.alphaOrder();
+    folderOrder.anim01 = folderOrder.boolVal ? 1.f : 0.f;
+    folderOrder.onChange = [&screen](SettingItem& self) {
+        screen.setAlphaOrder(self.boolVal);
+        screen.notifyAlphaOrder(self.boolVal);
+    };
+    tab.items.push_back(std::move(folderOrder));
+
     SettingItem recentFirst;
     recentFirst.type = ItemType::Toggle;
+    recentFirst.tag = "recent_first";
     recentFirst.label = i18n.tr("settings.appearance.recent_first",
         "Recent games first");
     recentFirst.description = i18n.tr("settings.appearance.recent_first_desc",
@@ -71,15 +89,11 @@ SettingsScreen::Tab settings::tabs::AppearanceTab::build(SettingsScreen& screen)
 
     SettingItem homeLayout;
     homeLayout.type = ItemType::Selector;
+    homeLayout.tag = "home_layout";
     homeLayout.label = i18n.tr("settings.appearance.home_layout", "Home layout");
     homeLayout.description = i18n.tr("settings.appearance.home_layout_desc",
-        "Carousel is the single row. Shelf is a 5x2 grid, Showcase a 3x2 grid of "
-        "large square tiles, Poster Wall a 6x2 grid of portrait posters, Deck a "
-        "3x2 grid of wide cards, Cover a 2x2 grid of large covers, Metro a 4x3 "
-        "grid of wide live tiles, Grid a classic 5x3 page, Flow a poster "
-        "coverflow, Fan a center-stage row of angled cards, and List full-width "
-        "rows. Fan follows the SteamGridDB poster setting for its 2:3 cards; "
-        "turn the poster options off for square cards.");
+        "How HOME arranges your games: Carousel, Shelf, Showcase, Poster Wall, "
+        "Deck, Cover, Metro, Grid, Flow, Fan, List or Switch.");
     homeLayout.options = {
         i18n.tr("settings.appearance.home_layout_carousel", "Carousel"),
         i18n.tr("settings.appearance.home_layout_shelf", "Shelf (5x2)"),
@@ -92,6 +106,7 @@ SettingsScreen::Tab settings::tabs::AppearanceTab::build(SettingsScreen& screen)
         i18n.tr("settings.appearance.home_layout_flow", "Flow (coverflow)"),
         i18n.tr("settings.appearance.home_layout_fan", "Fan (center stage)"),
         i18n.tr("settings.appearance.home_layout_list", "List (rows)"),
+        i18n.tr("settings.appearance.home_layout_switch", "Switch"),
     };
     homeLayout.intVal = std::clamp(static_cast<int>(screen.m_homeLayout), 0,
                                    kHomeLayoutPresetCount - 1);
@@ -106,9 +121,33 @@ SettingsScreen::Tab settings::tabs::AppearanceTab::build(SettingsScreen& screen)
     };
     tab.items.push_back(std::move(homeLayout));
 
+    SettingItem cartridge;
+    cartridge.type = ItemType::Toggle;
+    cartridge.tag = "cartridge_icons";
+    cartridge.label = i18n.tr("settings.appearance.cartridge_icons",
+                              "Cartridge icons");
+    cartridge.description = i18n.tr("settings.appearance.cartridge_icons_desc",
+        "Draws each game like a Nintendo Switch game card, with a red label "
+        "band and the game art on the label. Only works while SteamGridDB "
+        "poster artwork is off.");
+    cartridge.boolVal = screen.m_cartridgeIcons;
+    cartridge.anim01 = cartridge.boolVal ? 1.f : 0.f;
+    cartridge.enabled = !screen.posterIconsEnabled();
+    cartridge.onChange = [&screen](SettingItem& self) {
+        if (screen.posterIconsEnabled()) {
+            self.boolVal = false;
+            self.anim01 = 0.f;
+            return;
+        }
+        screen.m_cartridgeIcons = self.boolVal;
+        if (screen.m_cartridgeIconsCb)
+            screen.m_cartridgeIconsCb(screen.m_cartridgeIcons);
+    };
+    tab.items.push_back(std::move(cartridge));
+
     SettingItem corners;
     corners.type = ItemType::Selector;
-    corners.label = i18n.tr("settings.appearance.corners", "Icon corners");
+    corners.label = i18n.tr("settings.appearance.corners", "Tile corners");
     corners.description = i18n.tr("settings.appearance.corners_desc",
         "Rounded keeps the Wii U glass look; Square draws perfectly square tiles.");
     corners.options = {
@@ -125,7 +164,7 @@ SettingsScreen::Tab settings::tabs::AppearanceTab::build(SettingsScreen& screen)
 
     SettingItem cornerPct;
     cornerPct.type = ItemType::Slider;
-    cornerPct.label = i18n.tr("settings.appearance.corner_radius", "Corner roundness");
+    cornerPct.label = i18n.tr("settings.appearance.corner_radius", "Tile corner roundness");
     cornerPct.description = i18n.tr("settings.appearance.corner_radius_desc",
         "How round the tile corners are. 100% is the theme's own radius, 0% is square. "
         "Does nothing while Icon corners is set to Square.");
@@ -148,7 +187,7 @@ SettingsScreen::Tab settings::tabs::AppearanceTab::build(SettingsScreen& screen)
     size.type = ItemType::Slider;
     size.label = i18n.tr("settings.appearance.icon_scale", "Icon size");
     size.description = i18n.tr("settings.appearance.icon_scale_desc",
-        "Scales every HOME tile in the carousel. 100% is the stock size.");
+        "Scales every HOME tile. 100% is the stock size.");
     size.sliderSteps = 60;
     size.valueBase = 70;
     size.valueSpan = 60;
@@ -167,7 +206,7 @@ SettingsScreen::Tab settings::tabs::AppearanceTab::build(SettingsScreen& screen)
 
     SettingItem vignette;
     vignette.type = ItemType::Slider;
-    vignette.label = i18n.tr("settings.appearance.icon_vignette", "Icon vignette");
+    vignette.label = i18n.tr("settings.appearance.icon_vignette", "Tile rim shade");
     vignette.description = i18n.tr("settings.appearance.icon_vignette_desc",
         "Darkens the rim of every tile so the artwork sits inside the glass. "
         "0% is off.");
@@ -187,7 +226,7 @@ SettingsScreen::Tab settings::tabs::AppearanceTab::build(SettingsScreen& screen)
 
     SettingItem highlight;
     highlight.type = ItemType::Slider;
-    highlight.label = i18n.tr("settings.appearance.icon_highlight", "Icon highlight");
+    highlight.label = i18n.tr("settings.appearance.icon_highlight", "Tile glass sheen");
     highlight.description = i18n.tr("settings.appearance.icon_highlight_desc",
         "Adds a glass sheen across the top of each tile, plus a thin rim light. "
         "0% is off.");
@@ -229,7 +268,7 @@ SettingsScreen::Tab settings::tabs::AppearanceTab::build(SettingsScreen& screen)
 
     SettingItem gridNudge;
     gridNudge.type = ItemType::Slider;
-    gridNudge.label = i18n.tr("settings.appearance.grid_nudge", "Move icons left / right");
+    gridNudge.label = i18n.tr("settings.appearance.grid_nudge", "Move all icons left / right");
     gridNudge.description = i18n.tr("settings.appearance.grid_nudge_desc",
         "Slides every HOME tile sideways. 0 keeps the stock position.");
     gridNudge.sliderSteps = 50;
@@ -281,6 +320,45 @@ SettingsScreen::Tab settings::tabs::AppearanceTab::build(SettingsScreen& screen)
     SettingsScreen::Tab allApps = AllAppsTab::build(screen);
     for (auto& item : allApps.items)
         tab.items.push_back(std::move(item));
+
+    // Cartridge icons are greyed out (and forced off) while SteamGridDB
+    // poster artwork is enabled, so the two looks cannot fight.
+    tab.onUpdate = [](SettingsScreen::Tab& current, TabbedOverlayScreen& base) {
+        auto& owner = static_cast<SettingsScreen&>(base);
+        auto& i18n = nxui::I18n::instance();
+        const bool posterIcons = owner.posterIconsEnabled();
+        const bool sw = owner.switchSettingsStyle();
+        for (auto& item : current.items) {
+            if (item.tag != "cartridge_icons") {
+                if (item.type == ItemType::Section)
+                    continue;
+                // Switch HOME: ordering and layout choice stay live; moving,
+                // sizing, spacing, presets and All Apps are greyed out.
+                const bool organize = item.tag == "game_order"
+                    || item.tag == "folder_order"
+                    || item.tag == "recent_first"
+                    || item.tag == "home_layout";
+                item.enabled = !sw || organize;
+                continue;
+            }
+            item.enabled = !posterIcons;
+            const bool on = !posterIcons && owner.cartridgeIcons();
+            if (item.boolVal != on) {
+                item.boolVal = on;
+                item.anim01 = on ? 1.f : 0.f;
+            }
+            const std::string desc = posterIcons
+                ? i18n.tr("settings.appearance.cartridge_icons_blocked_desc",
+                    "Turn off Show Poster artwork in single-row view under "
+                    "Game Artwork to use cartridge icons.")
+                : i18n.tr("settings.appearance.cartridge_icons_desc",
+                    "Draws each game like a Nintendo Switch game card, with a "
+                    "red label band and the game art on the label. Only works "
+                    "while SteamGridDB poster artwork is off.");
+            if (item.description != desc)
+                item.description = desc;
+        }
+    };
 
     return tab;
 }

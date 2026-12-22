@@ -11,7 +11,7 @@ SettingsScreen::Tab settings::tabs::LaunchTab::build(SettingsScreen& screen) {
     auto& i18n = nxui::I18n::instance();
 
     SettingsScreen::Tab tab;
-    tab.name = i18n.tr("settings.tabs.launch", "Launch Animations");
+    tab.name = i18n.tr("settings.tabs.launch", "Launch Animation");
 
     SettingItem styleSection;
     styleSection.type = ItemType::Section;
@@ -20,20 +20,26 @@ SettingsScreen::Tab settings::tabs::LaunchTab::build(SettingsScreen& screen) {
 
     SettingItem style;
     style.type = ItemType::Selector;
+    style.tag = "launch_style";
     style.label = i18n.tr("settings.launch.style", "Launch animation");
     style.description = i18n.tr("settings.launch.style_desc",
         "How a game tile hands off to the title. Zoom pushes the tile toward "
-        "you, Fade dissolves it in place, Slide brings it to the centre, and "
-        "Pulse breathes with soft rings before the screen goes black.");
+        "you, Fade dissolves it in place, Slide brings it to the centre, "
+        "Pulse breathes with soft rings before the screen goes black, "
+        "Cartridge Flip turns a Switch game card over to show its back, and "
+        "Cartridge Insert pops in a Switch console and slides the game card "
+        "into its real slot on the top-right edge until it clicks.");
     style.options = {
         i18n.tr("settings.launch.style_zoom", "Zoom"),
         i18n.tr("settings.launch.style_fade", "Fade"),
         i18n.tr("settings.launch.style_slide", "Slide"),
         i18n.tr("settings.launch.style_pulse", "Pulse"),
+        i18n.tr("settings.launch.style_cartridge_flip", "Cartridge Flip"),
+        i18n.tr("settings.launch.style_cartridge_insert", "Cartridge Insert"),
     };
-    style.intVal = std::clamp(screen.m_launchAnimationStyle, 0, 3);
+    style.intVal = std::clamp(screen.m_launchAnimationStyle, 0, 5);
     style.onChange = [&screen](SettingItem& self) {
-        screen.m_launchAnimationStyle = std::clamp(self.intVal, 0, 3);
+        screen.m_launchAnimationStyle = std::clamp(self.intVal, 0, 5);
         screen.notifyLaunchAnimationStyle(screen.m_launchAnimationStyle);
     };
     tab.items.push_back(std::move(style));
@@ -125,6 +131,25 @@ SettingsScreen::Tab settings::tabs::LaunchTab::build(SettingsScreen& screen) {
         "Resuming a suspended game keeps its short black fade; this transition "
         "plays on a cold launch.");
     tab.items.push_back(std::move(hint));
+
+    // The two cartridge transitions only fit the cartridge icon look. When
+    // cartridge icons are off (or blocked by poster artwork), grey those two
+    // choices out and do not let them be picked.
+    tab.onUpdate = [](SettingsScreen::Tab& current, TabbedOverlayScreen& base) {
+        auto& owner = static_cast<SettingsScreen&>(base);
+        const bool cartridgeOn =
+            owner.cartridgeIcons() && !owner.posterIconsEnabled();
+        for (auto& item : current.items) {
+            if (item.tag != "launch_style")
+                continue;
+            if (item.optionDisabled.size() != item.options.size())
+                item.optionDisabled.assign(item.options.size(), false);
+            if (item.options.size() > 4)
+                item.optionDisabled[4] = !cartridgeOn;
+            if (item.options.size() > 5)
+                item.optionDisabled[5] = !cartridgeOn;
+        }
+    };
 
     return tab;
 }

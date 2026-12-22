@@ -19,10 +19,8 @@ constexpr float kMaxSafeMp3ResumeSeekSeconds = 90.f;
 constexpr float kSfxSampleRate = 44100.f;
 
 // Detune ladder for clips that fire on every focus move. The navigation clip is
-// only ~14 ms long, so a couple of percent of detune is inaudible on it: each
-// play has to move nearer a whole tone (here up to ±2 semitones) before the ear
-// hears anything but the same click. Tone also wobbles per variant, which on a
-// short transient is what actually reads as "not the same sample again".
+// a short tonal blip now, so a gentle spread reads as natural variation without
+// turning repeated steps into a melody. Tone also wobbles slightly per variant.
 struct SfxPitchProfile {
     float minPitch;
     float maxPitch;
@@ -32,12 +30,13 @@ struct SfxPitchProfile {
 };
 
 const SfxPitchProfile* sfxPitchProfile(int key) {
-    // Navigation: 0.88–1.12 (13 steps) with a 1.4–3.0 kHz roll-off that moves
-    // between variants, so the blip is both duller than stock and never twice
-    // the same shade.
-    static const SfxPitchProfile kNavigate{0.88f, 1.12f, 0.02f, 2200.f, 0.35f};
+    // Navigation: 0.94–1.06 (7 steps), modelled on the Wii U cursor tick
+    // (SE_CMN_SELECT_CURSOR, ~3 kHz, ~14 ms) with a light 3.4–5.0 kHz roll-off
+    // that moves between variants, so every step stays crisp but is never
+    // twice the same shade.
+    static const SfxPitchProfile kNavigate{0.94f, 1.06f, 0.02f, 4200.f, 0.20f};
     // Launch: audible but restrained, and left bright.
-    static const SfxPitchProfile kLaunch{0.95f, 1.05f, 0.02f, 0.f, 0.f};
+    static const SfxPitchProfile kLaunch{0.96f, 1.04f, 0.02f, 0.f, 0.f};
     if (key == static_cast<int>(Sfx::Navigate))
         return &kNavigate;
     if (key == static_cast<int>(Sfx::LaunchGame))
@@ -45,8 +44,50 @@ const SfxPitchProfile* sfxPitchProfile(int key) {
     return nullptr;
 }
 
-// The mixer opens 16-bit stereo, so every chunk the loader hands us is too.
+// The mixer opens 16-bit stereo at 44.1 kHz, so every rendered variant is too.
 constexpr int kSfxFrameBytes = 2 /*channels*/ * 2 /*bytes per sample*/;
+
+// Read the PCM format of a WAV file so pitch variants resample from the clip's
+// real rate and channel count instead of assuming 44.1 kHz stereo. Custom sound
+// presets ship 32 kHz mono clips, which used to be pitched and garbled.
+bool readPcmWavFormat(const std::string& path, int& channels, float& sampleRate) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in)
+        return false;
+    char riff[12];
+    if (!in.read(riff, 12))
+        return false;
+    if (std::memcmp(riff, "RIFF", 4) != 0 || std::memcmp(riff + 8, "WAVE", 4) != 0)
+        return false;
+    while (in) {
+        char id[4];
+        unsigned char sz[4];
+        if (!in.read(id, 4) || !in.read(reinterpret_cast<char*>(sz), 4))
+            break;
+        const unsigned int size = static_cast<unsigned int>(sz[0])
+            | (static_cast<unsigned int>(sz[1]) << 8)
+            | (static_cast<unsigned int>(sz[2]) << 16)
+            | (static_cast<unsigned int>(sz[3]) << 24);
+        if (std::memcmp(id, "fmt ", 4) == 0) {
+            unsigned char fmt[16] = {};
+            if (size < 16 || !in.read(reinterpret_cast<char*>(fmt), 16))
+                return false;
+            const unsigned int ch = static_cast<unsigned int>(fmt[2])
+                | (static_cast<unsigned int>(fmt[3]) << 8);
+            const unsigned int rate = static_cast<unsigned int>(fmt[4])
+                | (static_cast<unsigned int>(fmt[5]) << 8)
+                | (static_cast<unsigned int>(fmt[6]) << 16)
+                | (static_cast<unsigned int>(fmt[7]) << 24);
+            if (ch < 1 || ch > 2 || rate < 4000 || rate > 192000)
+                return false;
+            channels = static_cast<int>(ch);
+            sampleRate = static_cast<float>(rate);
+            return true;
+        }
+        in.seekg(static_cast<std::streamoff>(size) + (size & 1u), std::ios::cur);
+    }
+    return false;
+}
 
 std::mt19937& sfxRng() {
     static std::mt19937 rng{std::random_device{}()};
@@ -255,6 +296,73 @@ void extractApicCover(const char* payload, int frameSize, std::vector<uint8_t>& 
     out.assign(payload + i, payload + frameSize);
 }
 
+// Read the ID3v2 tag body once so metadata and cover-art parsing share the same
+// header checks. Returns false when there is no usable tag; the caller then
+// falls back to an MPEG frame estimate.
+bool readId3Tag(const std::string& path, int& version, int& offset,
+                std::vector<char>& tag, int& got) {
+    version = 0;
+    offset = 0;
+    got = 0;
+    tag.clear();
+    std::ifstream f(path, std::ios::binary);
+    if (!f)
+        return false;
+    char header[10]{};
+    f.read(header, 10);
+    if (f.gcount() < 10 || std::memcmp(header, "ID3", 3) != 0)
+        return false;
+    const int v = static_cast<unsigned char>(header[3]);
+    if (v < 2 || v > 4)
+        return false;
+    const int tagSize = id3SynchSafe(reinterpret_cast<const unsigned char*>(header + 6));
+    if (tagSize <= 0 || tagSize > 4 * 1024 * 1024)
+        return false;
+    tag.resize(static_cast<size_t>(tagSize));
+    f.read(tag.data(), tagSize);
+    got = static_cast<int>(f.gcount());
+    if (got <= 0) {
+        tag.clear();
+        return false;
+    }
+    version = v;
+    if ((header[5] & 0x40) && got >= 4) {
+        int ext = 0;
+        if (version == 4)
+            ext = id3SynchSafe(reinterpret_cast<const unsigned char*>(tag.data()));
+        else
+            ext = (static_cast<unsigned char>(tag[0]) << 24) |
+                  (static_cast<unsigned char>(tag[1]) << 16) |
+                  (static_cast<unsigned char>(tag[2]) << 8) |
+                  static_cast<unsigned char>(tag[3]);
+        offset = std::clamp(ext, 0, got);
+    }
+    return true;
+}
+
+template <typename Fn>
+void forEachId3Frame(const std::vector<char>& tag, int version, int offset,
+                     int got, Fn&& fn) {
+    while (offset + 10 <= got) {
+        const char* id = tag.data() + offset;
+        if (id[0] == 0)
+            break;
+        int frameSize = 0;
+        if (version == 4)
+            frameSize = id3SynchSafe(reinterpret_cast<const unsigned char*>(id + 4));
+        else
+            frameSize = (static_cast<unsigned char>(id[4]) << 24) |
+                        (static_cast<unsigned char>(id[5]) << 16) |
+                        (static_cast<unsigned char>(id[6]) << 8) |
+                        static_cast<unsigned char>(id[7]);
+        if (frameSize <= 0 || offset + 10 + frameSize > got)
+            break;
+        if (!fn(id, id + 10, frameSize))
+            break;
+        offset += 10 + frameSize;
+    }
+}
+
 } // namespace
 
 AudioManager::~AudioManager() { shutdown(); }
@@ -380,6 +488,7 @@ void AudioManager::readMp3Metadata(const std::string& path, MusicTrackInfo& info
     info.title.clear();
     info.artist.clear();
     info.coverArt.clear();
+    info.coverArtLoaded = false;
     info.durationSeconds = 0.f;
     info.seekReliable = false;
 
@@ -389,87 +498,57 @@ void AudioManager::readMp3Metadata(const std::string& path, MusicTrackInfo& info
         info.seekReliable = est.reliable;
     };
 
-    std::ifstream f(path, std::ios::binary);
-    if (!f)
-        return;
-    char header[10]{};
-    f.read(header, 10);
-    if (f.gcount() < 10 || std::memcmp(header, "ID3", 3) != 0) {
+    int version = 0, offset = 0, got = 0;
+    std::vector<char> tag;
+    if (!readId3Tag(path, version, offset, tag, got)) {
         applyEstimate(0);
         return;
-    }
-    const int version = static_cast<unsigned char>(header[3]);
-    if (version < 2 || version > 4) {
-        applyEstimate(0);
-        return;
-    }
-    const int tagSize = id3SynchSafe(reinterpret_cast<const unsigned char*>(header + 6));
-    if (tagSize <= 0 || tagSize > 4 * 1024 * 1024) {
-        applyEstimate(0);
-        return;
-    }
-    std::vector<char> tag(static_cast<size_t>(tagSize));
-    f.read(tag.data(), tagSize);
-    const int got = static_cast<int>(f.gcount());
-    if (got <= 0) {
-        applyEstimate(0);
-        return;
-    }
-
-    int offset = 0;
-    if ((header[5] & 0x40) && got >= 4) {
-        int ext = 0;
-        if (version == 4)
-            ext = id3SynchSafe(reinterpret_cast<const unsigned char*>(tag.data()));
-        else
-            ext = (static_cast<unsigned char>(tag[0]) << 24) |
-                  (static_cast<unsigned char>(tag[1]) << 16) |
-                  (static_cast<unsigned char>(tag[2]) << 8) |
-                  static_cast<unsigned char>(tag[3]);
-        offset = std::clamp(ext, 0, got);
     }
 
     float tlenSeconds = 0.f;
-    while (offset + 10 <= got) {
-        const char* id = tag.data() + offset;
-        if (id[0] == 0)
-            break;
-        int frameSize = 0;
-        if (version == 4)
-            frameSize = id3SynchSafe(reinterpret_cast<const unsigned char*>(id + 4));
-        else
-            frameSize = (static_cast<unsigned char>(id[4]) << 24) |
-                        (static_cast<unsigned char>(id[5]) << 16) |
-                        (static_cast<unsigned char>(id[6]) << 8) |
-                        static_cast<unsigned char>(id[7]);
-        if (frameSize <= 0 || offset + 10 + frameSize > got)
-            break;
-        const char* payload = id + 10;
-        std::string frameId(id, 4);
-        if (frameId == "TIT2" && info.title.empty())
-            info.title = decodeId3Text(payload, frameSize);
-        else if (frameId == "TPE1" && info.artist.empty())
-            info.artist = decodeId3Text(payload, frameSize);
-        else if (frameId == "TLEN" && tlenSeconds <= 0.f) {
-            std::string msText = decodeId3Text(payload, frameSize);
-            try {
-                const float ms = std::stof(msText);
-                if (ms > 0.f)
-                    tlenSeconds = ms / 1000.f;
-            } catch (...) {}
-        } else if (frameId == "APIC" && info.coverArt.empty()) {
-            extractApicCover(payload, frameSize, info.coverArt);
-        }
-        offset += 10 + frameSize;
-    }
+    forEachId3Frame(tag, version, offset, got,
+        [&](const char* id, const char* payload, int frameSize) {
+            if (std::memcmp(id, "TIT2", 4) == 0 && info.title.empty())
+                info.title = decodeId3Text(payload, frameSize);
+            else if (std::memcmp(id, "TPE1", 4) == 0 && info.artist.empty())
+                info.artist = decodeId3Text(payload, frameSize);
+            else if (std::memcmp(id, "TLEN", 4) == 0 && tlenSeconds <= 0.f) {
+                std::string msText = decodeId3Text(payload, frameSize);
+                try {
+                    const float ms = std::stof(msText);
+                    if (ms > 0.f)
+                        tlenSeconds = ms / 1000.f;
+                } catch (...) {}
+            }
+            // APIC is intentionally not read here; readMp3CoverArt() loads it
+            // when the current track or playlist row first asks for the art.
+            return true;
+        });
 
-    const int id3Total = 10 + tagSize;
+    const int id3Total = 10 + static_cast<int>(tag.size());
     if (tlenSeconds > 0.f) {
         info.durationSeconds = tlenSeconds;
         info.seekReliable = true;
     } else {
         applyEstimate(id3Total);
     }
+}
+
+void AudioManager::readMp3CoverArt(const std::string& path,
+                                   std::vector<uint8_t>& out) {
+    out.clear();
+    int version = 0, offset = 0, got = 0;
+    std::vector<char> tag;
+    if (!readId3Tag(path, version, offset, tag, got))
+        return;
+    forEachId3Frame(tag, version, offset, got,
+        [&](const char* id, const char* payload, int frameSize) {
+            if (std::memcmp(id, "APIC", 4) == 0) {
+                extractApicCover(payload, frameSize, out);
+                return false;
+            }
+            return true;
+        });
 }
 
 bool AudioManager::loadTrack(const std::string& path, const std::string& albumFolder) {
@@ -507,6 +586,7 @@ bool AudioManager::loadTrack(const std::string& path, const std::string& albumFo
     std::lock_guard<std::mutex> lk(m_trackMutex);
     m_tracks.push_back(music);
     m_trackInfos.push_back(std::move(info));
+    ++m_playlistRevision;
     rebuildShuffleOrder(true);
     return true;
 }
@@ -525,6 +605,7 @@ void AudioManager::clearTracks() {
     m_trackInfos.clear();
     m_folderCovers.clear();
     m_shuffleOrder.clear();
+    ++m_playlistRevision;
     m_current = 0;
 }
 
@@ -546,6 +627,11 @@ void AudioManager::applyPlaylistOrder(const std::vector<std::string>& orderedKey
     newInfos.reserve(m_trackInfos.size());
 
     std::vector<bool> used(m_trackInfos.size(), false);
+    // Capture before moving entries out: a moved-from std::string can be empty.
+    const std::string currentPath =
+        (m_current >= 0 && m_current < static_cast<int>(m_trackInfos.size()))
+            ? m_trackInfos[static_cast<size_t>(m_current)].path
+            : std::string();
     auto take = [&](const std::string& key) {
         // Prefer relativeKey (folder-aware); fall back to bare filename for old configs.
         for (size_t i = 0; i < m_trackInfos.size(); ++i) {
@@ -553,7 +639,7 @@ void AudioManager::applyPlaylistOrder(const std::vector<std::string>& orderedKey
             if (m_trackInfos[i].relativeKey == key) {
                 used[i] = true;
                 newTracks.push_back(m_tracks[i]);
-                newInfos.push_back(m_trackInfos[i]);
+                newInfos.push_back(std::move(m_trackInfos[i]));
                 return;
             }
         }
@@ -562,7 +648,7 @@ void AudioManager::applyPlaylistOrder(const std::vector<std::string>& orderedKey
             if (m_trackInfos[i].filename == key) {
                 used[i] = true;
                 newTracks.push_back(m_tracks[i]);
-                newInfos.push_back(m_trackInfos[i]);
+                newInfos.push_back(std::move(m_trackInfos[i]));
                 return;
             }
         }
@@ -573,17 +659,13 @@ void AudioManager::applyPlaylistOrder(const std::vector<std::string>& orderedKey
     for (size_t i = 0; i < m_trackInfos.size(); ++i) {
         if (!used[i]) {
             newTracks.push_back(m_tracks[i]);
-            newInfos.push_back(m_trackInfos[i]);
+            newInfos.push_back(std::move(m_trackInfos[i]));
         }
     }
 
-    const std::string currentPath =
-        (m_current >= 0 && m_current < static_cast<int>(m_trackInfos.size()))
-            ? m_trackInfos[static_cast<size_t>(m_current)].path
-            : std::string();
-
     m_tracks = std::move(newTracks);
     m_trackInfos = std::move(newInfos);
+    ++m_playlistRevision;
     m_current = 0;
     for (size_t i = 0; i < m_trackInfos.size(); ++i) {
         if (m_trackInfos[i].path == currentPath) {
@@ -621,8 +703,13 @@ bool AudioManager::hasAlbumFolders() const {
 const std::vector<uint8_t>* AudioManager::trackCoverArt(int index) const {
     if (index < 0 || index >= static_cast<int>(m_trackInfos.size()))
         return nullptr;
-    const auto& art = m_trackInfos[static_cast<size_t>(index)].coverArt;
-    return art.empty() ? nullptr : &art;
+    auto& info = m_trackInfos[static_cast<size_t>(index)];
+    if (!info.coverArtLoaded) {
+        info.coverArtLoaded = true;
+        if (info.coverArt.empty() && pathLooksLikeMp3(info.path))
+            readMp3CoverArt(info.path, info.coverArt);
+    }
+    return info.coverArt.empty() ? nullptr : &info.coverArt;
 }
 
 const std::vector<uint8_t>* AudioManager::folderCoverArt(const std::string& albumFolder) const {
@@ -833,6 +920,7 @@ bool AudioManager::moveTrack(int from, int to) {
         --m_current;
     else if (from > m_current && to <= m_current)
         ++m_current;
+    ++m_playlistRevision;
     rebuildShuffleOrder(true);
     return true;
 }
@@ -922,7 +1010,8 @@ const std::vector<uint8_t>& AudioManager::currentCoverArt() const {
     static const std::vector<uint8_t> kEmpty;
     if (m_current < 0 || m_current >= static_cast<int>(m_trackInfos.size()))
         return kEmpty;
-    return m_trackInfos[static_cast<size_t>(m_current)].coverArt;
+    const auto* art = trackCoverArt(m_current);
+    return art ? *art : kEmpty;
 }
 
 void AudioManager::restorePlaybackState(int trackIndex,
@@ -1214,13 +1303,21 @@ bool AudioManager::sfxVariesPitch(int key) {
 }
 
 Mix_Chunk* AudioManager::renderPitchVariant(const Mix_Chunk& src, float pitch,
-                                            float lowPassHz) {
-    if (!src.abuf || src.alen < static_cast<Uint32>(kSfxFrameBytes) || pitch <= 0.f)
+                                            float lowPassHz, int srcChannels,
+                                            float srcRate) {
+    if (!src.abuf || src.alen < 4u || pitch <= 0.f)
         return nullptr;
-    const int inFrames = static_cast<int>(src.alen) / kSfxFrameBytes;
+    const int channels = std::clamp(srcChannels, 1, 2);
+    const float rate = srcRate > 0.f ? srcRate : kSfxSampleRate;
+    const int inFrames = static_cast<int>(src.alen) / (2 * channels);
     if (inFrames < 2)
         return nullptr;
-    const int outFrames = std::max(1, static_cast<int>(static_cast<float>(inFrames) / pitch));
+    // Output is always 44.1 kHz stereo, matching the mixer's raw format. Step
+    // combines the pitch shift with the source-rate conversion so a 32 kHz
+    // mono clip keeps its own pitch and length.
+    const float step = pitch * rate / kSfxSampleRate;
+    const int outFrames = std::max(1, static_cast<int>(
+        static_cast<float>(inFrames) / std::max(0.0001f, step)));
 
     auto* pcm = static_cast<Uint8*>(
         SDL_malloc(static_cast<size_t>(outFrames) * kSfxFrameBytes));
@@ -1236,13 +1333,14 @@ Mix_Chunk* AudioManager::renderPitchVariant(const Mix_Chunk& src, float pitch,
     const float alpha = dull ? dt / (rc + dt) : 0.f;
     float lp[2] = {0.f, 0.f};
     for (int i = 0; i < outFrames; ++i) {
-        const float srcPos = static_cast<float>(i) * pitch;
+        const float srcPos = static_cast<float>(i) * step;
         const int i0 = std::min(static_cast<int>(srcPos), inFrames - 1);
         const int i1 = std::min(i0 + 1, inFrames - 1);
         const float frac = srcPos - static_cast<float>(i0);
         for (int c = 0; c < 2; ++c) {
-            const float a = static_cast<float>(in[i0 * 2 + c]);
-            const float b = static_cast<float>(in[i1 * 2 + c]);
+            const int sc = channels == 1 ? 0 : c;
+            const float a = static_cast<float>(in[i0 * channels + sc]);
+            const float b = static_cast<float>(in[i1 * channels + sc]);
             const float resampled = a + (b - a) * frac;
             if (dull) {
                 lp[c] += alpha * (resampled - lp[c]);
@@ -1272,7 +1370,7 @@ void AudioManager::freeSfxVariantsUnlocked() {
     m_sfxLastVariant.clear();
 }
 
-Mix_Chunk* AudioManager::selectPitchVariantUnlocked(int key) {
+Mix_Chunk* AudioManager::selectPitchVariantUnlocked(int key, float pitchBias) {
     auto baseIt = m_sfx.find(key);
     if (baseIt == m_sfx.end() || !baseIt->second)
         return nullptr;
@@ -1283,6 +1381,11 @@ Mix_Chunk* AudioManager::selectPitchVariantUnlocked(int key) {
 
     auto& variants = m_sfxVariants[key];
     if (variants.empty()) {
+        int srcChannels = 2;
+        float srcRate = kSfxSampleRate;
+        auto pathIt = m_sfxPaths.find(key);
+        if (pathIt != m_sfxPaths.end())
+            readPcmWavFormat(pathIt->second, srcChannels, srcRate);
         const int steps = std::max(
             2, static_cast<int>(std::lround(
                    (profile->maxPitch - profile->minPitch) / profile->step)) + 1);
@@ -1297,7 +1400,8 @@ Mix_Chunk* AudioManager::selectPitchVariantUnlocked(int key) {
                 cutoff = profile->lowPassHz *
                          (1.f + profile->lowPassSpread * (2.f * wobble - 1.f));
             }
-            Mix_Chunk* variant = renderPitchVariant(*base, pitch, cutoff);
+            Mix_Chunk* variant = renderPitchVariant(*base, pitch, cutoff,
+                                                    srcChannels, srcRate);
             // A step that cannot be resampled is skipped; the rest still vary.
             if (!variant)
                 continue;
@@ -1311,6 +1415,17 @@ Mix_Chunk* AudioManager::selectPitchVariantUnlocked(int key) {
     const int count = static_cast<int>(variants.size());
     std::uniform_int_distribution<int> dist(0, count - 1);
     int next = dist(sfxRng());
+    if (pitchBias > 0.f && count > 1 && profile->step > 0.f) {
+        // Steer the pick towards the requested shade (left/down lower, right/up
+        // higher) with one step of scatter so repeated steps still vary.
+        const float target = std::clamp(pitchBias, profile->minPitch, profile->maxPitch);
+        const int center = std::clamp(static_cast<int>(std::lround(
+            (target - profile->minPitch) / profile->step)), 0, count - 1);
+        const int lo = std::max(0, center - 1);
+        const int hi = std::min(count - 1, center + 1);
+        std::uniform_int_distribution<int> biasedDist(lo, hi);
+        next = biasedDist(sfxRng());
+    }
     auto lastIt = m_sfxLastVariant.find(key);
     if (lastIt != m_sfxLastVariant.end() && count > 1 && next == lastIt->second)
         next = (next + 1) % count;
@@ -1365,7 +1480,7 @@ void AudioManager::clearSfx() {
     m_namedSfxLastUse.clear();
 }
 
-void AudioManager::playSfx(Sfx id) {
+void AudioManager::playSfx(Sfx id, float pitchBias) {
     const int key = static_cast<int>(id);
     std::lock_guard<std::mutex> lk(m_sfxMutex);
 
@@ -1388,7 +1503,7 @@ void AudioManager::playSfx(Sfx id) {
     m_sfxLastUse[key] = m_sfxClock;
     Mix_Chunk* chunk = it->second;
     if (sfxVariesPitch(key)) {
-        if (Mix_Chunk* varied = selectPitchVariantUnlocked(key))
+        if (Mix_Chunk* varied = selectPitchVariantUnlocked(key, pitchBias))
             chunk = varied;
     }
     Mix_PlayChannel(-1, chunk, 0);

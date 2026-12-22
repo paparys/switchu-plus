@@ -178,6 +178,11 @@ public:
     void setImmediate(T v) { if (m_anim) std::static_pointer_cast<Tween<T>>(m_anim)->invalidate(); m_val = m_target = v; }
 
     void update(float dt) { if (m_anim && m_anim->isRunning()) m_anim->update(dt); }
+    // True while a tween is still moving m_val towards m_target. A tween that
+    // was invalidated or dropped from the manager counts as stopped.
+    bool animating() const {
+        return m_anim && m_anim->isRunning() && !m_anim->isFinished();
+    }
     T value()  const { return m_val; }
     T target() const { return m_target; }
     operator T() const { return m_val; }

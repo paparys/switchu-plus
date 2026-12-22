@@ -378,6 +378,9 @@ public:
     // tab simply has no glyph to show.
     void setLabelFallback(bool on) { m_labelFallback = on; }
     void setGlyph(TabbedOverlayScreen::TabGlyph glyph) { m_glyph = glyph; }
+    // The app recolours Theme objects in place, so a new theme can carry the
+    // same pointer. Drop the cached style so the label takes the new ink.
+    void invalidateThemeCache() { m_cachedStyleTheme = nullptr; }
 
     void sync(const std::string& text,
               nxui::Font* font,
@@ -386,16 +389,37 @@ public:
               bool focused,
               float uiTime,
               float accentWidth,
-              bool consoleStyle) {
-        (void)uiTime;
+              bool consoleStyle,
+              bool disabled = false) {
         m_selected = selected;
         m_focused = focused;
         m_accentWidth = accentWidth;
         m_consoleStyle = consoleStyle;
         m_accentColor = theme ? theme->cursorNormal : nxui::Color::white();
-        m_iconColor = theme
-            ? (selected ? theme->textPrimary : theme->textSecondary)
-            : nxui::Color::white();
+
+        // Selection fades in and out instead of snapping, so moving through
+        // the rail reads as one continuous surface.
+        const float selTarget = selected ? 1.f : 0.f;
+        if (m_lastUiTime < 0.f || uiTime < m_lastUiTime) {
+            m_selT = selTarget;
+        } else {
+            const float dt = std::clamp(uiTime - m_lastUiTime, 0.f, 0.05f);
+            if (dt > 0.f) {
+                m_selT += (selTarget - m_selT) * (1.f - std::exp(-dt * 17.f));
+                if (std::abs(selTarget - m_selT) < 0.002f)
+                    m_selT = selTarget;
+            }
+        }
+        m_selT = std::clamp(m_selT, 0.f, 1.f);
+        m_lastUiTime = uiTime;
+        const float selEase = m_selT * m_selT * (3.f - 2.f * m_selT);
+        const nxui::Color secondary =
+            theme ? theme->textSecondary : nxui::Color::white();
+        const nxui::Color primary =
+            theme ? theme->textPrimary : nxui::Color::white();
+        m_iconColor = nxui::Color::lerp(secondary, primary, selEase);
+        m_disabled = disabled;
+        if (disabled) m_iconColor = m_iconColor.withAlpha(m_iconColor.a * 0.38f);
 
         if (font != m_cachedFont) {
             m_cachedFont = font;
@@ -454,22 +478,25 @@ public:
         // properties when the selection, focus or theme really changed.
         if (theme && (theme != m_cachedStyleTheme
                       || selected != m_cachedSelectedStyle
-                      || focused != m_cachedFocusedStyle)) {
+                      || focused != m_cachedFocusedStyle
+                      || disabled != m_cachedDisabledStyle
+                      || std::abs(selEase - m_cachedSelBlend) > 0.001f)) {
             m_cachedStyleTheme = theme;
             m_cachedSelectedStyle = selected;
             m_cachedFocusedStyle = focused;
-            nxui::Color textColor = selected ? theme->textPrimary : theme->textSecondary;
+            m_cachedDisabledStyle = disabled;
+            m_cachedSelBlend = selEase;
+            nxui::Color textColor = nxui::Color::lerp(secondary, primary, selEase);
+            if (disabled) textColor = textColor.withAlpha(textColor.a * 0.38f);
             // Console rail: a quiet neutral plate on the selected row, a thin
             // accent edge, and one solid focus outline. No stacked cards.
-            nxui::Color baseColor = selected
-                ? (consoleStyle
-                       ? theme->textPrimary.withAlpha(focused ? 0.16f : 0.10f)
-                       : theme->panelBase.withAlpha(focused ? 0.74f : 0.66f))
-                : nxui::Color(0.f, 0.f, 0.f, 0.f);
+            nxui::Color selectedBase = consoleStyle
+                ? theme->textPrimary.withAlpha(focused ? 0.16f : 0.10f)
+                : theme->panelBase.withAlpha(focused ? 0.74f : 0.66f);
+            nxui::Color baseColor = selectedBase.withAlpha(selectedBase.a * selEase);
             nxui::Color borderColor = nxui::Color(0.f, 0.f, 0.f, 0.f);
-            nxui::Color hiColor = selected
-                ? theme->panelHighlight.withAlpha(chrome::kSelectionWash * 0.6f)
-                : nxui::Color(0.f, 0.f, 0.f, 0.f);
+            nxui::Color hiColor = theme->panelHighlight.withAlpha(
+                chrome::kSelectionWash * 0.6f * selEase);
 
             setBaseColor(baseColor);
             setBorderColor(borderColor);
@@ -496,15 +523,18 @@ protected:
                          iconScale);
         }
 
-        if (!m_selected || opacity() <= 0.01f)
+        const float accentK = std::clamp(m_selT, 0.f, 1.f);
+        if ((!m_selected && accentK <= 0.01f) || opacity() <= 0.01f)
             return;
 
-        float accentH = std::max(14.f, r.height * 0.34f);
+        float accentH = std::max(8.f,
+            r.height * 0.34f * (0.40f + 0.60f * accentK));
         float accentY = r.y + (r.height - accentH) * 0.5f;
         float accentW = std::clamp(m_accentWidth, 2.f, std::max(2.f, r.width * 0.12f));
         nxui::Rect accent = {r.x + 8.f, accentY, accentW, accentH};
         ren.drawRoundedRect(accent,
-                            m_accentColor.withAlpha(chrome::kSelectionBar * opacity()), 2.f);
+                            m_accentColor.withAlpha(chrome::kSelectionBar * opacity() * accentK),
+                            2.f);
     }
 
 private:
@@ -528,6 +558,11 @@ private:
     const nxui::Theme* m_cachedStyleTheme = nullptr;
     bool m_cachedSelectedStyle = false;
     bool m_cachedFocusedStyle = false;
+    bool m_cachedDisabledStyle = false;
+    bool m_disabled = false;
+    float m_selT = 0.f;
+    float m_lastUiTime = -1.f;
+    float m_cachedSelBlend = -1.f;
 };
 
 class SettingsItemCard final : public nxui::GlassBox {
@@ -545,10 +580,28 @@ public:
         addChild(m_content);
     }
 
-    void sync(const nxui::Theme* theme, bool selected, float alpha) {
+    void sync(const nxui::Theme* theme, bool selected, float alpha, float uiTime) {
         const bool isSection = (m_item.type == TabbedOverlayScreen::ItemType::Section);
         m_theme = theme;
         m_selected = selected && !isSection;
+
+        // Focus blend: ease the row wash, border and lift in and out instead of
+        // snapping. Rows sync every visible frame, so the shared clock is free.
+        const float focusTarget = m_selected ? 1.f : 0.f;
+        if (m_lastUiTime < 0.f || uiTime < m_lastUiTime) {
+            m_focusBlend = focusTarget;
+        } else {
+            const float dt = std::clamp(uiTime - m_lastUiTime, 0.f, 0.05f);
+            if (dt > 0.f) {
+                m_focusBlend += (focusTarget - m_focusBlend)
+                              * (1.f - std::exp(-dt * 18.f));
+                if (std::abs(focusTarget - m_focusBlend) < 0.002f)
+                    m_focusBlend = focusTarget;
+            }
+        }
+        m_focusBlend = std::clamp(m_focusBlend, 0.f, 1.f);
+        m_lastUiTime = uiTime;
+        const float sel = m_focusBlend * m_focusBlend * (3.f - 2.f * m_focusBlend);
 
         // Rows are re-synced every frame while scrolling. The visual state only
         // changes on focus, theme or reveal-animation steps, so skip the colour
@@ -556,11 +609,13 @@ public:
         // update below because the row itself moves.
         const bool styleChanged = theme != m_cachedStyleTheme
             || m_selected != m_cachedStyleSelected
+            || std::abs(sel - m_cachedFocusBlend) > 0.001f
             || std::abs(alpha - m_cachedStyleAlpha) > 0.001f;
         if (styleChanged) {
             m_cachedStyleTheme = theme;
             m_cachedStyleSelected = m_selected;
             m_cachedStyleAlpha = alpha;
+            m_cachedFocusBlend = sel;
 
             if (m_flat) {
                 // Flat list: rows are separated by a hairline instead of each being
@@ -568,8 +623,8 @@ public:
                 setCornerRadius(isSection ? chrome::kRadiusControl : chrome::kRadiusRow);
                 setBorderWidth(0.f);
                 setScale(1.f);
-                setBaseColor(m_selected && theme
-                    ? theme->textPrimary.withAlpha(0.085f * alpha)
+                setBaseColor(theme && !isSection
+                    ? theme->textPrimary.withAlpha(0.085f * sel * alpha)
                     : nxui::Color(0.f, 0.f, 0.f, 0.f));
                 setBorderColor(nxui::Color(0.f, 0.f, 0.f, 0.f));
                 setHighlightColor(nxui::Color(0.f, 0.f, 0.f, 0.f));
@@ -579,20 +634,23 @@ public:
 
                 setCornerRadius(isSection ? chrome::kRadiusRow : chrome::kRadiusCard);
                 setBorderWidth(isSection ? 0.f : 1.f);
-                setScale(selected ? 1.008f : 1.f);
+                setScale(1.f + 0.008f * sel);
 
                 if (theme) {
-                    float baseAlpha = isSection ? 0.0f
-                        : selected ? 0.95f
+                    const float restAlpha = isSection ? 0.0f
                         : isActionLike ? 0.91f
                         : m_item.focusable() ? 0.89f : 0.86f;
-                    float borderAlpha = isSection ? 0.0f
-                        : selected ? 0.58f
+                    const float baseAlpha = restAlpha + (0.95f - restAlpha) * sel;
+                    const float restBorder = isSection ? 0.0f
                         : isActionLike ? 0.30f : 0.24f;
-                    float hiAlpha = selected ? 0.12f : (isSection ? 0.0f : 0.06f);
+                    const float borderAlpha = restBorder + (0.58f - restBorder) * sel;
+                    const float restHi = isSection ? 0.0f : 0.06f;
+                    const float hiAlpha = restHi + (0.12f - restHi) * sel;
 
                     setBaseColor(theme->panelBase.withAlpha(baseAlpha));
-                    setBorderColor((selected ? theme->cursorNormal : theme->panelBorder).withAlpha(borderAlpha));
+                    const nxui::Color borderTint = nxui::Color::lerp(
+                        theme->panelBorder, theme->cursorNormal, sel);
+                    setBorderColor(borderTint.withAlpha(borderAlpha));
                     setHighlightColor(theme->panelHighlight.withAlpha(hiAlpha));
                 }
             }
@@ -612,12 +670,15 @@ public:
 protected:
     void onRender(nxui::Renderer& ren) override {
         nxui::GlassBox::onRender(ren);
-        if (!m_flat || !m_selected || !m_theme || opacity() <= 0.01f)
+        if (!m_flat || !m_theme || opacity() <= 0.01f || m_focusBlend <= 0.01f)
             return;
 
         nxui::Rect r = rect();
-        ren.drawRoundedRect({r.x + 5.f, r.y + 10.f, 3.f, std::max(0.f, r.height - 20.f)},
-                            m_theme->cursorNormal.withAlpha(chrome::kSelectionBar * opacity()),
+        const float k = m_focusBlend;
+        const float barH = std::max(0.f, r.height - 20.f) * (0.55f + 0.45f * k);
+        ren.drawRoundedRect({r.x + 5.f, r.y + (r.height - barH) * 0.5f, 3.f, barH},
+                            m_theme->cursorNormal.withAlpha(
+                                chrome::kSelectionBar * k * opacity()),
                             1.5f);
     }
 
@@ -630,6 +691,9 @@ private:
     const nxui::Theme* m_cachedStyleTheme = nullptr;
     bool m_cachedStyleSelected = false;
     float m_cachedStyleAlpha = -1.f;
+    float m_focusBlend = 0.f;
+    float m_lastUiTime = -1.f;
+    float m_cachedFocusBlend = -1.f;
 };
 
 } // namespace
@@ -721,6 +785,45 @@ float TabbedOverlayScreen::itemHeight(const SettingItem& item, float contentWidt
     return height + std::max(0.f, item.extraHeight);
 }
 
+bool TabbedOverlayScreen::tabDisabledAt(int tabIndex) const {
+    if (tabIndex < 0 || tabIndex >= static_cast<int>(m_tabs.size()))
+        return true;
+    const auto& tab = m_tabs[static_cast<std::size_t>(tabIndex)];
+    if (tab.disabled)
+        return true;
+    if (m_switchSettingsStyle && tab.key == "icons")
+        return true;
+    return false;
+}
+
+void TabbedOverlayScreen::setSwitchSettingsStyle(bool enabled) {
+    if (m_switchSettingsStyle == enabled)
+        return;
+    m_switchSettingsStyle = enabled;
+    for (auto& tab : m_tabs)
+        tab.disabled = enabled && tab.key == "icons";
+    if (enabled && tabDisabledAt(m_tabIndex)) {
+        for (int i = 0; i < static_cast<int>(m_tabs.size()); ++i) {
+            if (tabDisabledAt(i))
+                continue;
+            m_tabIndex = i;
+            m_contentIdx = 0;
+            m_scrollY = 0.f;
+            m_scrollTarget = 0.f;
+            m_scrollVel = 0.f;
+            m_scrollMomentum = 0.f;
+            m_tabReveal.setImmediate(0.f);
+            m_tabReveal.set(1.f, 0.24f, nxui::Easing::outCubic);
+            m_contentSlideAnim.setImmediate(0.f);
+            m_contentSlideAnim.set(1.f, 0.20f, nxui::Easing::outCubic);
+            m_contentStaggerT = 0.f;
+            closeDropdown(false);
+            rebuildContentItems();
+            break;
+        }
+    }
+}
+
 void TabbedOverlayScreen::setTheme(const nxui::Theme* t) {
     m_theme = t;
     if (!m_theme)
@@ -741,6 +844,15 @@ void TabbedOverlayScreen::setTheme(const nxui::Theme* t) {
     // settings-style tabs rebuild on next use.
     m_cachedTabContentWidgets.clear();
     m_cachedTabContentWidgets.resize(m_tabs.size());
+    // Tab rail labels cache their colour on the theme pointer. The app edits
+    // one Theme object in place (dark <-> light), so the pointer may not move
+    // even though every colour did; force the rail to re-ink its labels.
+    if (m_tabBar) {
+        for (auto& child : m_tabBar->children()) {
+            if (auto* tab = static_cast<SettingsTabWidget*>(child.get()))
+                tab->invalidateThemeCache();
+        }
+    }
 
     if (!usesCustomContentLayout() && isActive())
         rebuildContentItems();
@@ -900,7 +1012,18 @@ void TabbedOverlayScreen::openDropdown(int rawIdx) {
     m_dropdownOpen = true;
     m_dropdownClosing = false;
     m_dropdownRawIdx = rawIdx;
-    m_dropdownHover = std::clamp(item.intVal, 0, std::max(0, (int)item.options.size() - 1));
+    int hover = std::clamp(item.intVal, 0, std::max(0, (int)item.options.size() - 1));
+    if (!item.optionEnabled(hover)) {
+        const int count = (int)item.options.size();
+        int nextEnabled = -1;
+        for (int step = 1; step < count; ++step) {
+            const int cand = (hover + step) % count;
+            if (item.optionEnabled(cand)) { nextEnabled = cand; break; }
+        }
+        if (nextEnabled >= 0)
+            hover = nextEnabled;
+    }
+    m_dropdownHover = hover;
 
     DropdownGeom geom = layoutDropdown(contentRect());
     int visible = geom.valid ? geom.visible : std::min((int)item.options.size(), 6);
@@ -908,7 +1031,7 @@ void TabbedOverlayScreen::openDropdown(int rawIdx) {
     m_dropdownVisualStart = (item.options.size() > (size_t)visible)
         ? (float)std::clamp(m_dropdownHover - visible / 2, 0, (int)item.options.size() - visible)
         : 0.f;
-    m_dropdownAnim.set(1.f, chrome::kDurBase, nxui::Easing::outCubic);
+    m_dropdownAnim.set(1.f, chrome::kDurBase, nxui::Easing::outBack);
 }
 
 void TabbedOverlayScreen::closeDropdown(bool animated) {
@@ -1068,10 +1191,10 @@ void TabbedOverlayScreen::onRender(nxui::Renderer& ren) {
         ren.captureToOffscreen(false);
         // Frost the captured HOME once. A sharp grid behind the working-glass
         // sheet competed with row labels; the blur keeps the wallpaper colour
-        // and depth but lets the page read as the front layer. 2.5 px at two
-        // passes stays inside the renderer's cheap clamp, so opening Settings
-        // does not pay for a large full-screen blur.
-        ren.applyBlur(2.5f, 2);
+        // and depth but lets the page read as the front layer. One 2.5 px pass
+        // stays inside the renderer's cheap clamp, so opening Settings does not
+        // pay for a large full-screen blur.
+        ren.applyBlur(2.5f, 1);
         ren.copyOffscreen(0, 2);
         m_backdropCacheValid = true;
     }
@@ -1091,11 +1214,12 @@ void TabbedOverlayScreen::onRender(nxui::Renderer& ren) {
     const bool consoleStyle = usesConsoleSettingsStyle();
 
     if (m_theme) {
-        m_focusCursor.setColor(consoleStyle ? m_theme->textPrimary
-                                            : m_theme->cursorNormal);
+        m_focusCursor.setColor(consoleStyle && !m_switchSettingsStyle
+                                   ? m_theme->textPrimary
+                                   : m_theme->cursorNormal);
     }
     m_focusCursor.setUseSharedGradient(!consoleStyle);
-    m_focusCursor.setBorderWidth(consoleStyle ? 1.5f : chrome::kFocusRingWidth);
+    m_focusCursor.setBorderWidth(chrome::kFocusRingWidth);
     m_focusCursor.setOpacity(opacity);
 
     if (m_tabBar) m_tabBar->setRect(tabsRect(p));
@@ -1121,7 +1245,7 @@ void TabbedOverlayScreen::onRender(nxui::Renderer& ren) {
         // glass tier so the wallpaper and shortcut chrome stay faintly visible
         // behind them. Floating dialogs use the lighter modal tier.
         const float panelAlpha = m_fullscreenPanel
-            ? (consoleStyle ? 0.94f : chrome::kWorkingAlpha) * opacity
+            ? (consoleStyle ? 0.97f : chrome::kWorkingAlpha) * opacity
             : chrome::kModalAlpha * opacity;
         ren.drawRoundedRect(p, panel.withAlpha(panelAlpha), panelRadius);
         if (m_fullscreenPanel && consoleStyle) {
@@ -1291,7 +1415,7 @@ void TabbedOverlayScreen::drawTopTabRail(nxui::Renderer& ren, const nxui::Rect& 
                   i == focusSlot && m_focusArea != FocusArea::Content,
                   m_focusArea == FocusArea::Tabs && i == focusSlot,
                   m_uiTime, m_tabAccentW.value(),
-                  usesConsoleSettingsStyle());
+                  usesConsoleSettingsStyle(), tabDisabledAt(i));
     }
 
     ren.pushClipRect(tr);
@@ -1433,7 +1557,7 @@ void TabbedOverlayScreen::drawTabs(nxui::Renderer& ren, const nxui::Rect& panel,
                       m_focusArea == FocusArea::Tabs && i == m_tabIndex && !branchFocus,
                       m_uiTime,
                       m_tabAccentW.value(),
-                      usesConsoleSettingsStyle());
+                      usesConsoleSettingsStyle(), tabDisabledAt(i));
         }
         tabY += tabH + kTabCardGap;
         const float extra = tabBranchExtraHeight(i);
@@ -1612,7 +1736,7 @@ void TabbedOverlayScreen::drawContent(nxui::Renderer& ren, const nxui::Rect& pan
         const bool multiButton = selected
             && items[i].type == ItemType::Action
             && items[i].hasSecondaryAction();
-        card->sync(m_theme, multiButton ? false : selected, rowOpacity);
+        card->sync(m_theme, multiButton ? false : selected, rowOpacity, m_uiTime);
         // Hairline between rows keeps the flat list legible without boxing
         // every entry; section headers stay open above their group.
         if (items[i].type != ItemType::Section) {
@@ -1670,8 +1794,9 @@ void TabbedOverlayScreen::drawContent(nxui::Renderer& ren, const nxui::Rect& pan
 void TabbedOverlayScreen::drawDropdown(nxui::Renderer& ren, const nxui::Rect& panel, float opacity) {
     if (!m_theme || !m_smallFont || m_tabIndex < 0 || m_tabIndex >= (int)m_tabs.size()) return;
 
-    float open = m_dropdownAnim.value();
-    if (open <= 0.01f) return;
+    const float openRaw = m_dropdownAnim.value();
+    if (openRaw <= 0.01f) return;
+    const float open = std::min(openRaw, 1.15f);
 
     auto& items = m_tabs[m_tabIndex].items;
     if (m_dropdownRawIdx < 0 || m_dropdownRawIdx >= (int)items.size()) return;
@@ -1712,7 +1837,7 @@ void TabbedOverlayScreen::drawDropdown(nxui::Renderer& ren, const nxui::Rect& pa
 
     nxui::Rect pop = { dx, fy, w, h };
 
-    float a = opacity * open;
+    float a = opacity * std::clamp(open, 0.f, 1.f);
     nxui::Color bg = m_theme->mode == nxui::ThemeMode::Dark
         ? nxui::Color::lerp(m_theme->panelBase, nxui::Color(0.055f, 0.060f, 0.075f, 1.f), 0.36f).withAlpha(chrome::kModalAlpha * a)
         : nxui::Color::lerp(m_theme->panelBase, nxui::Color(0.98f, 0.985f, 1.f, 1.f), 0.30f).withAlpha(chrome::kModalAlpha * a);
@@ -1743,9 +1868,11 @@ void TabbedOverlayScreen::drawDropdown(nxui::Renderer& ren, const nxui::Rect& pa
         if (rr.bottom() < listClip.y || rr.y > listClip.bottom())
             continue;
 
-        bool hovered = idx == m_dropdownHover;
-        bool active = idx == item.intVal;
-        float rowAlpha = a * rowReveal;
+        const bool optEnabled = item.optionEnabled(idx);
+        const bool hovered = optEnabled && idx == m_dropdownHover;
+        const bool active = optEnabled && idx == item.intVal;
+        const float rowAlpha = a * rowReveal;
+        const float contentAlpha = rowAlpha * (optEnabled ? 1.f : 0.38f);
         if (active) {
             ren.drawRoundedRect(rr,
                                 m_theme->panelHighlight.withAlpha(0.065f * rowAlpha),
@@ -1768,9 +1895,11 @@ void TabbedOverlayScreen::drawDropdown(nxui::Renderer& ren, const nxui::Rect& pa
                                      chrome::kDurFast);
         }
 
-        nxui::Color tc = active ? m_theme->textPrimary : m_theme->textSecondary;
+        nxui::Color tc = optEnabled
+            ? (active ? m_theme->textPrimary : m_theme->textSecondary)
+            : m_theme->textSecondary;
         std::string displayText = item.options[idx];
-        float maxWidth = std::max(0.f, rr.width - 16.f);
+        float maxWidth = std::max(0.f, rr.width - 34.f);
         if (!displayText.empty()) {
             nxui::Vec2 tsz = m_smallFont->measure(displayText);
             if (tsz.x > maxWidth) {
@@ -1780,7 +1909,15 @@ void TabbedOverlayScreen::drawDropdown(nxui::Renderer& ren, const nxui::Rect& pa
         }
         float tx = rr.x + 14.f;
         float ty = chrome::capCenteredY(*m_smallFont, rr, displayText, chrome::kTypeRow);
-        ren.drawText(displayText, {tx, ty}, m_smallFont, tc.withAlpha(rowAlpha), chrome::kTypeRow);
+        ren.drawText(displayText, {tx, ty}, m_smallFont,
+                     tc.withAlpha(contentAlpha), chrome::kTypeRow);
+        if (active) {
+            const nxui::Vec2 ck{rr.right() - 17.f, rr.center().y};
+            const nxui::Color ink =
+                m_theme->cursorNormal.withAlpha(0.90f * contentAlpha);
+            ren.drawLine({ck.x - 5.f, ck.y}, {ck.x - 1.f, ck.y + 4.f}, ink, 1.8f);
+            ren.drawLine({ck.x - 1.f, ck.y + 4.f}, {ck.x + 5.f, ck.y - 4.f}, ink, 1.8f);
+        }
     }
 
     ren.popClipRect();

@@ -2,6 +2,7 @@
 
 #include <nxui/core/Renderer.hpp>
 #include <nxui/core/Texture.hpp>
+#include "ui/ChromeTokens.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -77,9 +78,14 @@ void HomeInfoCard::setInfo(nxui::Texture* cover, const std::string& title,
     m_state = state;
     m_version = version;
     m_playLabel = playLabel;
+    m_textCacheDirty = true;
 }
 
 void HomeInfoCard::ensureTextCache() {
+    if (!m_textCacheDirty && m_textCacheWidth == m_rect.width)
+        return;
+    m_textCacheDirty = false;
+    m_textCacheWidth = m_rect.width;
     constexpr float kVersionScale = 0.76f;
     const float textX = m_rect.x + 14.f + 80.f + 16.f;
 
@@ -196,7 +202,8 @@ void HomeInfoCard::onContentRender(nxui::Renderer& ren) {
         const float seatAlpha = std::min(0.30f, m_iconShadowAlpha * 1.1f);
         ren.drawRoundedRect({art.x - 1.f, art.y + seatY,
                              art.width + 2.f, art.height + 2.f},
-                            nxui::Color(0.f, 0.f, 0.f, seatAlpha * op), 16.f);
+                            nxui::Color(0.f, 0.f, 0.f, seatAlpha * op),
+                            switchu::ui::chrome::kRadiusRow + 1.f);
     }
     if (m_cover && m_cover->valid()) {
         // Centre-crop a non-square custom icon instead of stretching it. The
@@ -206,11 +213,14 @@ void HomeInfoCard::onContentRender(nxui::Renderer& ren) {
         const float side = std::min(texW, texH);
         const nxui::Rect src{(texW - side) * 0.5f, (texH - side) * 0.5f,
                              side, side};
-        ren.drawTextureSubRounded(m_cover, src, art, 15.f,
+        ren.drawTextureSubRounded(m_cover, src, art,
+                                  switchu::ui::chrome::kRadiusRow,
                                   nxui::Color::white().withAlpha(op));
     } else {
-        ren.drawRoundedRect(art, m_accentColor.withAlpha(0.16f * op), 15.f);
-        ren.drawRoundedRect(art, nxui::Color(1.f, 1.f, 1.f, 0.05f * op), 15.f);
+        ren.drawRoundedRect(art, m_accentColor.withAlpha(0.16f * op),
+                            switchu::ui::chrome::kRadiusRow);
+        ren.drawRoundedRect(art, nxui::Color(1.f, 1.f, 1.f, 0.05f * op),
+                            switchu::ui::chrome::kRadiusRow);
         const nxui::Vec2 c{art.x + art.width * 0.5f,
                            art.y + art.height * 0.5f};
         ren.drawTriangle({c.x - 6.f, c.y - 9.f},
@@ -219,11 +229,15 @@ void HomeInfoCard::onContentRender(nxui::Renderer& ren) {
                          nxui::Color::white().withAlpha(0.42f * op));
     }
     ren.drawRoundedRectOutline(art, nxui::Color(1.f, 1.f, 1.f, 0.13f * op),
-                               15.f, 1.f);
+                               switchu::ui::chrome::kRadiusRow, 1.f);
 
     const float textX = art.right() + 16.f;
     const float padRight = 16.f;
     ensureTextCache();
+
+    // Draw every shape before the text strings. Text strings are separate
+    // cached textures, and each bind flushes the renderer's vertex batch.
+    // Mixing shapes between strings forced an extra draw call per switch.
 
     // Version as a small chip on the top-right keeps the left column to title
     // and play time instead of stacking three text sizes over each other.
@@ -232,11 +246,62 @@ void HomeInfoCard::onContentRender(nxui::Renderer& ren) {
         chip = {m_rect.right() - padRight - m_chipW, m_rect.y + 12.f,
                 m_chipW, 24.f};
         ren.drawRoundedRect(chip, nxui::Color(1.f, 1.f, 1.f, 0.055f * op),
-                            12.f);
+                            switchu::ui::chrome::kRadiusControl);
         ren.drawRoundedRectOutline(chip, m_secondaryColor.withAlpha(0.14f * op),
-                                   12.f, 1.f);
+                                   switchu::ui::chrome::kRadiusControl, 1.f);
         ren.drawCircle({chip.x + 11.f, chip.y + chip.height * 0.5f},
                        2.2f, m_accentColor.withAlpha(0.90f * op), 12);
+    }
+
+    const nxui::Rect pill{m_rect.x + pad, m_rect.y + 100.f, 218.f, 38.f};
+    ren.drawRoundedRect(pill, m_accentColor.withAlpha(0.94f * op),
+                        switchu::ui::chrome::kRadiusPill);
+    // Thin inner rim reads as a bevel without needing a second fill colour.
+    ren.drawRoundedRectOutline(pill.shrunk(1.f),
+                               nxui::Color(1.f, 1.f, 1.f, 0.10f * op),
+                               switchu::ui::chrome::kRadiusPill, 1.f);
+    const float cy = pill.y + pill.height * 0.5f;
+    ren.drawTriangle({pill.x + 24.f, cy - 7.f},
+                     {pill.x + 24.f, cy + 7.f},
+                     {pill.x + 37.f, cy},
+                     nxui::Color::white().withAlpha(op));
+
+    const nxui::Rect more{pill.right() + 10.f, pill.y, 38.f, 38.f};
+    ren.drawRoundedRect(more, nxui::Color(1.f, 1.f, 1.f, 0.07f * op),
+                        switchu::ui::chrome::kRadiusPill);
+    ren.drawRoundedRectOutline(more, m_secondaryColor.withAlpha(0.20f * op),
+                               switchu::ui::chrome::kRadiusPill, 1.f);
+    for (int i = -1; i <= 1; ++i) {
+        ren.drawCircle({more.x + 19.f + static_cast<float>(i) * 5.5f,
+                        more.y + 19.f},
+                       1.8f, m_textColor.withAlpha(0.80f * op), 10);
+    }
+    // Meta separator dot: drawn with the shapes so the play-time and state
+    // labels stay back-to-back in the text batch.
+    if (m_smallFont && !m_playtime.empty() && !m_state.empty()) {
+        const float dotX = textX + m_playtimeW * kMetaScale;
+        ren.drawCircle({dotX + 9.f, m_rect.y + kMetaY + 7.f}, 1.7f,
+                       m_secondaryColor.withAlpha(0.55f * op), 10);
+    }
+
+    // The app hides the selection cursor while the card owns focus; these
+    // outlines are the focus cues instead: the panel, plus the selected action.
+    // They draw before the labels: the outlines sit on the card and pill edges
+    // and never cover the text inside.
+    if (m_focused) {
+        ren.drawRoundedRectOutline(m_rect.shrunk(1.5f),
+                                   m_accentColor.withAlpha(
+                                       switchu::ui::chrome::kFocusRingAlpha * op),
+                                   cornerRadius(),
+                                   switchu::ui::chrome::kFocusRingWidth);
+        const nxui::Rect& selected = m_moreSelected ? more : pill;
+        ren.drawRoundedRectOutline(selected.expanded(2.f),
+                                   m_textColor.withAlpha(0.95f * op),
+                                   switchu::ui::chrome::kRadiusPill,
+                                   switchu::ui::chrome::kFocusRingWidth);
+    }
+
+    if (m_smallFont && !m_versionShown.empty()) {
         ren.drawText(m_versionShown,
                      {chip.x + 19.f,
                       chip.y + (chip.height - m_versionShownH) * 0.5f},
@@ -262,8 +327,6 @@ void HomeInfoCard::onContentRender(nxui::Renderer& ren) {
                          m_textColor.withAlpha(0.95f * op), metaScale);
             metaX += m_playtimeW * metaScale;
             if (!m_state.empty()) {
-                ren.drawCircle({metaX + 9.f, metaY + 7.f}, 1.7f,
-                               m_secondaryColor.withAlpha(0.55f * op), 10);
                 ren.drawText(m_state, {metaX + 17.f, metaY}, m_smallFont,
                              m_secondaryColor.withAlpha(0.86f * op), metaScale);
             }
@@ -273,17 +336,6 @@ void HomeInfoCard::onContentRender(nxui::Renderer& ren) {
         }
     }
 
-    const nxui::Rect pill{m_rect.x + pad, m_rect.y + 100.f, 218.f, 38.f};
-    ren.drawRoundedRect(pill, m_accentColor.withAlpha(0.94f * op), 19.f);
-    // Thin inner rim reads as a bevel without needing a second fill colour.
-    ren.drawRoundedRectOutline(pill.shrunk(1.f),
-                               nxui::Color(1.f, 1.f, 1.f, 0.10f * op),
-                               18.f, 1.f);
-    const float cy = pill.y + pill.height * 0.5f;
-    ren.drawTriangle({pill.x + 24.f, cy - 7.f},
-                     {pill.x + 24.f, cy + 7.f},
-                     {pill.x + 37.f, cy},
-                     nxui::Color::white().withAlpha(op));
     if (m_smallFont && !m_playLabel.empty()) {
         const float playScale = 0.92f;
         const nxui::Color onAccent = luma(m_accentColor) > 0.66f
@@ -293,27 +345,5 @@ void HomeInfoCard::onContentRender(nxui::Renderer& ren) {
                      {pill.x + 48.f,
                       pill.y + (pill.height - m_playLabelSize.y * playScale) * 0.5f},
                      m_smallFont, onAccent, playScale);
-    }
-
-    const nxui::Rect more{pill.right() + 10.f, pill.y, 38.f, 38.f};
-    ren.drawRoundedRect(more, nxui::Color(1.f, 1.f, 1.f, 0.07f * op), 19.f);
-    ren.drawRoundedRectOutline(more, m_secondaryColor.withAlpha(0.20f * op),
-                               19.f, 1.f);
-    for (int i = -1; i <= 1; ++i) {
-        ren.drawCircle({more.x + 19.f + static_cast<float>(i) * 5.5f,
-                        more.y + 19.f},
-                       1.8f, m_textColor.withAlpha(0.80f * op), 10);
-    }
-
-    // The app hides the selection cursor while the card owns focus; these
-    // outlines are the focus cues instead: the panel, plus the selected action.
-    if (m_focused) {
-        ren.drawRoundedRectOutline(m_rect.shrunk(1.5f),
-                                   m_accentColor.withAlpha(0.85f * op),
-                                   cornerRadius(), 2.f);
-        const nxui::Rect& selected = m_moreSelected ? more : pill;
-        ren.drawRoundedRectOutline(selected.expanded(2.f),
-                                   m_textColor.withAlpha(0.95f * op),
-                                   22.f, 2.f);
     }
 }

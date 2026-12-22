@@ -31,13 +31,17 @@ void GlassBox::onRender(Renderer& ren) {
                         std::max(0.f, radius - 1.f));
 
     if (m_highlight.a > 0.01f) {
-        // Rim light lives on the lit top edge only; wrapping it around the
-        // whole plate reads as an outline rather than as glass.
-        ren.pushClipRect({r.x, r.y, r.width, 2.f});
-        ren.drawRoundedRectOutline(r.shrunk(1.f),
-                                   m_highlight.withAlpha(m_highlight.a * 0.65f * op),
-                                   std::max(0.f, radius - 1.f), 1.f);
-        ren.popClipRect();
+        // Rim light lives on the lit top edge only. Draw it as one short bar
+        // instead of a clipped outline: a clip push/pop flushes the whole
+        // batch twice per box, which is costly when a list has many rows.
+        const float inset = std::min(radius, r.width * 0.25f);
+        const float barW = r.width - inset * 2.f;
+        const float barH = std::min(2.f, std::max(0.f, r.height - 2.f));
+        if (barW > 0.5f && barH > 0.1f) {
+            ren.drawRoundedRect({r.x + inset, r.y + 1.f, barW, barH},
+                                m_highlight.withAlpha(m_highlight.a * 0.65f * op),
+                                std::min(1.f, barH * 0.5f));
+        }
     }
 
     // Glossy rim.

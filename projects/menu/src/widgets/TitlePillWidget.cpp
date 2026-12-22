@@ -48,6 +48,13 @@ void TitlePillWidget::onRender(nxui::Renderer& ren) {
     ren.drawRoundedRect({m_rect.x, m_rect.y + 1.5f, m_rect.width, m_rect.height},
                         nxui::Color(0.f, 0.f, 0.f, 0.10f * m_opacity), radius);
     nxui::GlassWidget::onRender(ren);
+    // Thin top sheen along the capsule rim, matching the highlight on tiles.
+    if (m_rect.width > 48.f && m_rect.height > 16.f) {
+        const float inset = std::min(22.f, m_rect.width * 0.16f);
+        ren.drawRoundedRect({m_rect.x + inset, m_rect.y + 1.2f,
+                             m_rect.width - inset * 2.f, 1.4f},
+                            nxui::Color(1.f, 1.f, 1.f, 0.12f * m_opacity), 0.7f);
+    }
 }
 
 void TitlePillWidget::relayoutForCanvas() {
@@ -169,6 +176,11 @@ void TitlePillWidget::onContentRender(nxui::Renderer& ren) {
     // centred, so it never changes the text fit.
     if (m_rect.width > 80.f && m_rect.height > 16.f) {
         const float barH = std::min(18.f, m_rect.height - 16.f);
+        // Soft halo behind the accent bar so it reads as a lit marker.
+        ren.drawRoundedRect({m_rect.x + 10.5f,
+                             m_rect.y + (m_rect.height - (barH + 8.f)) * 0.5f,
+                             8.f, barH + 8.f},
+                            m_accentColor.withAlpha(m_opacity * 0.16f), 4.f);
         ren.drawRoundedRect({m_rect.x + 13.f,
                              m_rect.y + (m_rect.height - barH) * 0.5f,
                              3.f, barH},

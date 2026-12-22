@@ -85,6 +85,9 @@ public:
     void onSelectArtwork(std::function<void(ArtworkKind)> cb) {
         m_selectArtworkCb = std::move(cb);
     }
+    void onSelectLocalImage(VoidCb cb) {
+        m_selectLocalImageCb = std::move(cb);
+    }
     void onHeroOffsetChange(std::function<void(int, int)> cb) {
         m_heroOffsetCb = std::move(cb);
     }
@@ -151,6 +154,7 @@ private:
     std::string m_footerHintsText;
     int m_footerHintsKey = -1;
     std::function<void(ArtworkKind)> m_selectArtworkCb;
+    VoidCb m_selectLocalImageCb;
     std::function<void(ArtworkKind)> m_clearArtworkCb;
     std::function<void(int, int)> m_heroOffsetCb;
     VoidCb m_customizeHeroCb;

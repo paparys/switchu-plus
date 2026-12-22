@@ -1,6 +1,7 @@
 #include "IconGrid.hpp"
 #include "GlossyIcon.hpp"
 #include "GridNavigation.hpp"
+#include "CartridgeDraw.hpp"
 #include "core/FrameProfiler.hpp"
 #include <nxui/core/Renderer.hpp>
 #include <nxui/core/Animation.hpp>
@@ -166,6 +167,13 @@ void IconGrid::setFanPreset(bool fan) {
     if (m_fanPreset == fan)
         return;
     m_fanPreset = fan;
+    invalidateLineLayout();
+}
+
+void IconGrid::setSwitchPreset(bool on) {
+    if (m_switchPreset == on)
+        return;
+    m_switchPreset = on;
     invalidateLineLayout();
 }
 
@@ -1070,10 +1078,29 @@ float IconGrid::lineWidthAt(int index) const {
     }
 
     const bool poster = linePosterAt(index);
-    const float base = (poster ? kPosterBaseW : kLineIconBase) * m_iconScale;
+    const float boost = poster ? 1.f : cartridgeBoostAt(index);
+    const float base =
+        (poster ? kPosterBaseW : kLineIconBase) * m_iconScale * boost;
     const float absDist = std::abs(static_cast<float>(index) - offset);
-    const float width = base * lineScaleAt(absDist, poster)
-        * lineSquashAt(absDist);
+    const float scale = lineScaleAt(absDist, poster);
+    float width = base * scale * lineSquashAt(absDist);
+    // Cartridges draw narrower than their square tile, so spacing uses the
+    // visible card width. Gaps between cartridges stay the same as between
+    // normal icons instead of the empty tile margins making them huge.
+    if (index >= 0 && index < count) {
+        const auto& icon = m_allIcons[static_cast<std::size_t>(index)];
+        if (icon && icon->isCartridgeFace()) {
+            const float tileH = poster
+                ? kPosterBaseW * 1.5f * m_iconScale * scale
+                : (kLineIconBase * m_iconScale / iconAspectAt(index))
+                    * boost * scale;
+            const float cardH = tileH * 0.94f;
+            float cardW = cardH * switchu::cart::kAspect;
+            if (cardW > width * 0.94f)
+                cardW = width * 0.94f;
+            width = cardW;
+        }
+    }
     if (cachedIndex) {
         const std::size_t slot = static_cast<std::size_t>(index);
         m_lineWidthCache[slot] = width;
@@ -1082,11 +1109,62 @@ float IconGrid::lineWidthAt(int index) const {
     return width;
 }
 
+float IconGrid::cartridgeBoostAt(int index) const {
+    if (m_fanPreset || index < 0
+        || index >= static_cast<int>(m_allIcons.size()))
+        return 1.f;
+    const auto& icon = m_allIcons[static_cast<std::size_t>(index)];
+    if (!icon || !icon->usesCartridgeStyle() || icon->usesPosterFrame())
+        return 1.f;
+    const float boost = switchu::cart::sizeBoost(m_cartridgeScalePct);
+    if (boost <= 1.0001f)
+        return 1.f;
+    // Keep the enlarged cartridge inside the HOME tile band instead of running
+    // under the clock capsule or off the screen at 720p / portrait.
+    const float baseH = kLineIconBase * m_iconScale / iconAspectAt(index);
+    const float topGuard = m_rect.y + m_insetTop;
+    const float bottomGuard = m_flowCardBottom > 0.f
+        ? m_flowCardBottom
+        : m_rect.y + m_rect.height - m_insetBottom;
+    const float availableH = std::max(120.f, bottomGuard - topGuard);
+    const float focusMax = lineScaleAt(0.f, false);
+    const float maxTileH = availableH * 0.96f;
+    const float fitted = maxTileH / std::max(1.f, baseH * focusMax);
+    return std::max(1.f, std::min(boost, fitted));
+}
+
 nxui::Rect IconGrid::dynamicIconRect(int index, float* outScale,
                                      float* outOpacity,
                                      float* outDistance) const {
     if (m_fanPreset)
         return fanIconRect(index, outScale, outOpacity, outDistance);
+    if (m_switchPreset) {
+        const int count = static_cast<int>(m_allIcons.size());
+        const bool poster = linePosterAt(index);
+        const float margin = std::max(28.f, m_rect.width * 0.075f);
+        const float gap = std::clamp(m_rect.width * 0.011f, 8.f, 14.f);
+        const float baseTile = std::clamp(m_rect.width * 0.184f, 140.f, 236.f);
+        const float tileH = std::min(poster ? baseTile * 1.20f : baseTile,
+                                     std::max(110.f, m_rect.height * 0.72f));
+        const float tileW = poster ? tileH * (2.f / 3.f) : tileH;
+        const float pitch = std::max(tileW, tileH) + gap;
+        const float usable = std::max(1.f, m_rect.width - margin * 2.f);
+        const int vis = std::max(1, static_cast<int>(
+            std::floor((usable + gap) / pitch)));
+        const float offset = m_lineScrollOffset.value();
+        const float rawStart = offset - static_cast<float>(std::max(0, vis - 1));
+        const float maxStart = std::max(0.f, static_cast<float>(count - vis));
+        const float start = std::clamp(rawStart, 0.f, maxStart);
+        const float x = m_rect.x + margin
+            + (static_cast<float>(index) - start) * pitch
+            + (pitch - tileW) * 0.5f;
+        const float availH = std::max(0.f, m_rect.height - m_insetTop - m_insetBottom);
+        const float y = m_rect.y + m_insetTop + (availH - tileH) * 0.5f;
+        if (outScale) *outScale = 1.f;
+        if (outOpacity) *outOpacity = 1.f;
+        if (outDistance) *outDistance = std::min(std::abs(static_cast<float>(index) - offset), 99.f);
+        return {x, y, tileW, tileH};
+    }
     const float centerX = m_rect.x + m_rect.width * 0.5f + m_lineNudgeX;
     // Unfocused row sits in the lower half; a focused Poster rises to true
     // vertical centre so the title pill has equal air above/below.
@@ -1101,10 +1179,12 @@ nxui::Rect IconGrid::dynamicIconRect(int index, float* outScale,
     const bool poster = linePosterAt(index);
     // Icon size applies to the carousel too; spacing scales with it so larger
     // tiles keep a steady gap instead of overlapping.
-    const float baseCellW = (poster ? kPosterBaseW : kLineIconBase) * m_iconScale;
+    const float boost = cartridgeBoostAt(index);
+    const float baseCellW =
+        (poster ? kPosterBaseW : kLineIconBase) * m_iconScale * boost;
     const float baseCellH = poster
         ? (kPosterBaseW * 1.5f * m_iconScale)
-        : (kLineIconBase * m_iconScale / iconAspectAt(index));
+        : (kLineIconBase * m_iconScale / iconAspectAt(index)) * boost;
     float d = static_cast<float>(index) - offset;
     const float absD = std::abs(d);
     // Distance shrink: the focused tile stays large while every step away from
@@ -1194,6 +1274,8 @@ nxui::Rect IconGrid::dynamicIconRect(int index, float* outScale,
     // focus, which is also what carries a focused poster up into the middle
     // band while its neighbours follow to the same line.
     const bool anchorPoster = linePosterAt(baselineAnchor);
+    // Shelf height stays independent of the cartridge boost, so moving focus
+    // between a cartridge and another tile never jumps the whole baseline.
     const float anchorBaseH = anchorPoster
         ? kPosterBaseW * 1.5f * m_iconScale
         : kLineIconBase * m_iconScale / iconAspectAt(baselineAnchor);
@@ -1222,10 +1304,13 @@ nxui::Rect IconGrid::dynamicIconRect(int index, float* outScale,
     // centreline, so the shorter neighbours do not sit above or below it.
     // The trapezoid keeps its symmetric turn; only the row's level changes.
     float y = m_flowPreset ? anchorCenterY - h * 0.5f : baseline - h;
-    if (!m_flowPreset && m_flowCardBottom > 0.f) {
-        // Shelf-aligned presets share a bottom baseline; move it above the
-        // card and leave room for the tile shadow.
-        y = std::min(y, m_flowCardBottom - h);
+    if (!m_flowPreset) {
+        // Shelf-aligned presets share a bottom baseline; keep the tile inside
+        // the HOME band (above the info card when present).
+        const float lowerGuard = m_flowCardBottom > 0.f
+            ? m_flowCardBottom
+            : m_rect.y + m_rect.height - m_insetBottom;
+        y = std::min(y, lowerGuard - h);
         y = std::max(y, topGuard);
     }
 
@@ -1483,7 +1568,14 @@ int IconGrid::hitTest(float screenX, float screenY) const {
     if (m_layoutMode == AppLayoutMode::DynamicLine) {
         ensureLineFrame(m_lineScrollOffset.value(), focusedGlobalIndex());
         for (const auto& tile : m_lineFrameScratch) {
-            if (tile.rect.contains(screenX, screenY))
+            nxui::Rect hit = tile.rect;
+            if (tile.index >= 0
+                && tile.index < static_cast<int>(m_allIcons.size())) {
+                const auto& icon = m_allIcons[static_cast<std::size_t>(tile.index)];
+                if (icon && icon->isCartridgeFace())
+                    hit = icon->cartridgeFaceRect(tile.rect);
+            }
+            if (hit.contains(screenX, screenY))
                 return tile.index;
         }
         return -1;
@@ -1494,6 +1586,8 @@ int IconGrid::hitTest(float screenX, float screenY) const {
         if (!m_allIcons[i] || !m_allIcons[i]->isVisible())
             continue; // Skip WidgetContinuation placeholders under multi-cell folders.
         nxui::Rect r = m_allIcons[i]->focusRect();
+        if (m_allIcons[i]->isCartridgeFace())
+            r = m_allIcons[i]->cartridgeFaceRect(r);
         if (r.contains(screenX, screenY))
             return i - start;
     }
@@ -1927,6 +2021,15 @@ void IconGrid::onUpdate(float dt) {
 void IconGrid::renderPageAt(nxui::Renderer& ren, int page, float dx) {
     const int start = page * iconsPerPage();
     const int end   = std::min(start + iconsPerPage(), (int)m_allIcons.size());
+    const int focusedIndex = focusedGlobalIndex();
+    const float viewW = ren.layoutWidth();
+    const float viewH = ren.layoutHeight();
+    // Outgoing page eases back slightly while it slides away, so the incoming
+    // page reads as the foreground layer instead of two flat slabs crossing.
+    const float slideT = (m_sliding && slideDuration() > 0.f)
+        ? std::clamp(m_slideT / motion::scaled(slideDuration(), m_motionStyle), 0.f, 1.f)
+        : 1.f;
+    const float outgoingDim = 1.f - 0.38f * nxui::Easing::outCubic(slideT);
     for (int i = start; i < end; ++i) {
         auto& icon = m_allIcons[i];
         const nxui::Rect saved = icon->rect();
@@ -1943,8 +2046,6 @@ void IconGrid::renderPageAt(nxui::Renderer& ren, int page, float dx) {
         // Skip the whole tile when it is outside the screen: no rect swap and
         // no widget render for a page that is sliding in from far away.
         constexpr float kCullMargin = 32.f;
-        const float viewW = ren.layoutWidth();
-        const float viewH = ren.layoutHeight();
         if (r.right() < -kCullMargin || r.x > viewW + kCullMargin
             || r.bottom() < -kCullMargin || r.y > viewH + kCullMargin)
             continue;
@@ -1960,7 +2061,15 @@ void IconGrid::renderPageAt(nxui::Renderer& ren, int page, float dx) {
         // the draw, so a settled grid is always back to full detail.
         if (m_sliding)
             icon->setSlideFlatFace(true);
+        // The grid itself is the authority for which cell is focused; pass it
+        // to the tile so the Start prompt cannot miss because the two focus
+        // managers disagreed.
+        const float savedOpacity = icon->opacity();
+        icon->setRenderFocusHint(focusedIndex == i);
+        icon->setOpacity(savedOpacity * outgoingDim);
         icon->render(ren);
+        icon->setOpacity(savedOpacity);
+        icon->setRenderFocusHint(false);
         if (m_sliding)
             icon->setSlideFlatFace(false);
         if (m_sliding || m_bumping)
@@ -1979,6 +2088,39 @@ void IconGrid::renderDynamicLine(nxui::Renderer& ren) {
     // framebuffer) keeps the clip over the whole tall row.
     clip.height = std::max(m_rect.bottom(), ren.layoutHeight());
     ren.pushClipRect(clip);
+
+    if (m_switchPreset) {
+        // Switch HOME pads the row with empty tile slots so a short library
+        // keeps the same five-slot shelf as a full one.
+        const int count = static_cast<int>(m_allIcons.size());
+        const float margin = std::max(28.f, m_rect.width * 0.075f);
+        const float gap = std::clamp(m_rect.width * 0.011f, 8.f, 14.f);
+        const float baseTile = std::clamp(m_rect.width * 0.184f, 140.f, 236.f);
+        const float tile = std::min(baseTile,
+                                    std::max(110.f, m_rect.height * 0.72f));
+        const float pitch = tile + gap;
+        const float usable = std::max(1.f, m_rect.width - margin * 2.f);
+        const int vis = std::max(1, static_cast<int>(
+            std::floor((usable + gap) / pitch)));
+        const float offset = m_lineScrollOffset.value();
+        const float rawStart = offset - static_cast<float>(std::max(0, vis - 1));
+        const float maxStart = std::max(0.f, static_cast<float>(count - vis));
+        const float start = std::clamp(rawStart, 0.f, maxStart);
+        const float availH = std::max(0.f, m_rect.height - m_insetTop - m_insetBottom);
+        const float y = m_rect.y + m_insetTop + (availH - tile) * 0.5f;
+        const int firstSlot = static_cast<int>(std::floor(start));
+        for (int slot = std::max(0, firstSlot); slot <= firstSlot + vis + 1; ++slot) {
+            if (slot < count)
+                continue;
+            const float x = m_rect.x + margin
+                + (static_cast<float>(slot) - start) * pitch;
+            if (x > m_rect.right() - margin + 2.f)
+                break;
+            const nxui::Rect slotRect{x, y, tile, tile};
+            ren.drawRoundedRect(slotRect, m_switchSlotFill, 6.f);
+            ren.drawRoundedRectOutline(slotRect, m_switchSlotOutline, 6.f, 1.f);
+        }
+    }
 
     // The focused index is a linear scan over every icon. Reading it inside the
     // loop made the whole pass quadratic in the installed title count for a
@@ -2087,11 +2229,11 @@ void IconGrid::renderDynamicLine(nxui::Renderer& ren) {
         // captions, glass face and stepped overlays are unreadable anyway, and
         // keeping them on the focused tile cost the most fill rate of any single
         // tile on screen.
-        // Flow neighbours must not change face while they travel: dropping to
-        // the flat scroll face and restoring it at rest made every glide end
-        // with a visible pop of the turned card. Keep their glass/turn detail
-        // for the whole sweep; the Flow row is short enough to afford it.
-        const bool scrollLowDetail = fastScroll && !m_flowPreset && !m_fanPreset;
+        // Flow and Fan keep their rounded, turned silhouette during ordinary
+        // glides; only a fast fling drops to the cheap quad. Normal carousels
+        // use the cheap face for the whole sweep.
+        const bool scrollLowDetail = (m_flowPreset || m_fanPreset)
+            ? m_lineLowDetailAll : fastScroll;
         // First resting frame: the neighbours keep the cheap face while the
         // focused tile gets its captions, glass and shadows back.
         const bool settleStaged = !m_flowPreset && !m_fanPreset
@@ -2101,6 +2243,17 @@ void IconGrid::renderDynamicLine(nxui::Renderer& ren) {
             icon->setScrollLowDetail(true);
             icon->setSlideFlatFace(true);
         }
+        // Flow/Fan keep their full detail on ordinary glides, but the Start
+        // prompt still waits for the row to settle so it does not flicker on
+        // every crossed tile.
+        if (fastScroll)
+            icon->setPromptSuppressed(true);
+        else
+            icon->setPromptSuppressed(false);
+        // The grid itself is the authority for which tile is focused; pass it
+        // to the tile so the Start prompt cannot miss because the two focus
+        // managers disagreed.
+        icon->setRenderFocusHint(c.index == focusedIndex);
         // onUpdate/ensureLineFrame already wrote these exact rects. Avoid two
         // redundant widget writes per visible tile on every scroll frame; only
         // move the rect if a caller left this tile on a different layout.
@@ -2134,11 +2287,14 @@ void IconGrid::renderDynamicLine(nxui::Renderer& ren) {
             icon->setFlowTurn(std::min(1.f, c.absD), outerLeft);
         }
         icon->render(ren);
+        icon->setRenderFocusHint(false);
         if (flowTile)
             icon->setFlowTurn(0.f, false);
         if (fanTile)
             icon->setFanTilt(0.f);
 
+        if (fastScroll)
+            icon->setPromptSuppressed(false);
         if (lowTile) {
             icon->setSlideFlatFace(false);
             icon->setScrollLowDetail(false);

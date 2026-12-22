@@ -23,9 +23,10 @@ enum class HomeLayoutPreset : std::uint8_t {
     Flow,
     Fan,
     List,
+    Switch,
 };
 
-inline constexpr int kHomeLayoutPresetCount = 11;
+inline constexpr int kHomeLayoutPresetCount = 12;
 
 struct HomeLayoutGeometry {
     int columns;
@@ -44,6 +45,7 @@ inline HomeLayoutGeometry homeLayoutGeometry(HomeLayoutPreset preset) {
         case HomeLayoutPreset::Flow:       return {5, 3};
         case HomeLayoutPreset::Fan:        return {5, 3};
         case HomeLayoutPreset::List:       return {1, 5};
+        case HomeLayoutPreset::Switch:     return {5, 3};
         case HomeLayoutPreset::Carousel:
         default:                           return {5, 3};
     }
@@ -61,6 +63,7 @@ inline const char* homeLayoutKey(HomeLayoutPreset preset) {
         case HomeLayoutPreset::Flow:       return "flow";
         case HomeLayoutPreset::Fan:        return "fan";
         case HomeLayoutPreset::List:       return "list";
+        case HomeLayoutPreset::Switch:     return "switch";
         case HomeLayoutPreset::Carousel:
         default:                           return "carousel";
     }
@@ -77,6 +80,7 @@ inline HomeLayoutPreset homeLayoutFromKey(const std::string& key) {
     if (key == "flow") return HomeLayoutPreset::Flow;
     if (key == "fan" || key == "halo") return HomeLayoutPreset::Fan;
     if (key == "list") return HomeLayoutPreset::List;
+    if (key == "switch") return HomeLayoutPreset::Switch;
     return HomeLayoutPreset::Carousel;
 }
 
@@ -86,7 +90,8 @@ inline HomeLayoutPreset homeLayoutFromKey(const std::string& key) {
 inline bool homeLayoutIsDynamicLine(HomeLayoutPreset preset) {
     return preset == HomeLayoutPreset::Carousel
         || preset == HomeLayoutPreset::Flow
-        || preset == HomeLayoutPreset::Fan;
+        || preset == HomeLayoutPreset::Fan
+        || preset == HomeLayoutPreset::Switch;
 }
 
 inline bool homeLayoutIsGrid(HomeLayoutPreset preset) {

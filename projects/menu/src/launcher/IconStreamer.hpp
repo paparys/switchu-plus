@@ -246,8 +246,8 @@ private:
     // SD file and re-ran the JPEG/PNG decode even though the pixels never
     // changed. Capped so this never becomes a library-sized allocation.
     struct DecodedIconCache {
-        static constexpr std::size_t kMaxBytes = 4u * 1024u * 1024u;
-        static constexpr std::size_t kMaxEntries = 48;
+        static constexpr std::size_t kMaxBytes = 2u * 1024u * 1024u;
+        static constexpr std::size_t kMaxEntries = 32;
 
         struct Entry {
             std::uint64_t titleId = 0;
@@ -387,15 +387,17 @@ private:
     // completed/pending decodes than that keeps both workers busy and makes the
     // upload slots always find art ready instead of waiting on a decode.
     static constexpr int kMaxPendingDecodes = 16;
-    static constexpr int kBurstUploadsPerFrame = 4;
-    static constexpr int kBurstMaxPendingDecodes = 20;
+    // Two uploads per frame keep the return fill-in low cost; four could push
+    // a frame past its budget while sidebar and hero work settles.
+    static constexpr int kBurstUploadsPerFrame = 2;
+    static constexpr int kBurstMaxPendingDecodes = 16;
     static constexpr int kFastMaxPendingDecodes = 24;
     // CPU RGBA budget for decodes that have not been uploaded yet. Posters are
     // ~0.6 MB each, so the entry cap alone could pin several megabytes of
-    // decoded pixels; this keeps the queue under ~8 MB normally and ~10 MB
+    // decoded pixels; this keeps the queue under ~6 MB normally and ~8 MB
     // during a very fast carousel drag.
-    static constexpr std::size_t kDecodeAheadBytes = 8u * 1024u * 1024u;
-    static constexpr std::size_t kFastDecodeAheadBytes = 10u * 1024u * 1024u;
+    static constexpr std::size_t kDecodeAheadBytes = 4u * 1024u * 1024u;
+    static constexpr std::size_t kFastDecodeAheadBytes = 6u * 1024u * 1024u;
     std::chrono::steady_clock::time_point m_burstUntil{};
     bool inBurst() const {
         return m_fastCarouselDrag ||

@@ -9,15 +9,15 @@
 // Shared chrome drawing so dialogs, panels and rows cannot drift apart again.
 namespace switchu::ui::chrome {
 
-// Soft drop shadow under a panel: three barely-there halos plus a contact
-// shadow. Cheaper than a blur pass and reads as one soft edge at 720p.
+// Tight console drop shadow: two halos plus a contact shadow. Cheaper than a
+// blur pass and reads as one crisp edge at 720p.
 inline void drawPanelShadow(nxui::Renderer& ren, const nxui::Rect& rect,
                             float radius, float opacity) {
     if (opacity <= 0.01f)
         return;
 
-    for (int i = 3; i >= 1; --i) {
-        const float t = static_cast<float>(i) / 3.f;
+    for (int i = 2; i >= 1; --i) {
+        const float t = static_cast<float>(i) / 2.f;
         nxui::Rect s = rect;
         const float grow = kShadowSpread * t * 0.35f;
         s.x -= grow;
@@ -25,14 +25,14 @@ inline void drawPanelShadow(nxui::Renderer& ren, const nxui::Rect& rect,
         s.width += grow * 2.f;
         s.height += grow * 2.f;
         ren.drawRoundedRect(s,
-                            nxui::Color(0.f, 0.f, 0.f, kShadowAlpha * 0.28f * opacity * (1.05f - t)),
+                            nxui::Color(0.f, 0.f, 0.f, kShadowAlpha * 0.30f * opacity * (1.05f - t)),
                             radius + kShadowSpread * t * 0.22f);
     }
 
     nxui::Rect contact = rect;
     contact.y += 2.f;
     ren.drawRoundedRect(contact,
-                        nxui::Color(0.f, 0.f, 0.f, kShadowAlpha * 0.55f * opacity),
+                        nxui::Color(0.f, 0.f, 0.f, kShadowAlpha * 0.60f * opacity),
                         radius);
 }
 

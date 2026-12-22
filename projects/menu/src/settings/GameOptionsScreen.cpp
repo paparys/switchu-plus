@@ -539,6 +539,19 @@ void GameOptionsScreen::buildTabs() {
                       "Applies to 1x1 and 2x2.",
                       ArtworkKind::Icon, m_game.hasIconArt);
     {
+        SettingItem localIcon;
+        localIcon.label = i18n.tr("game.local_icon", "Choose image file");
+        localIcon.buttonLabel = i18n.tr("button.select", "Select");
+        localIcon.description = i18n.tr("game.local_icon_desc",
+            "Uses an image file from SD for this game's icon. Opens sdmc:/config/SwitchU/game_icons.");
+        localIcon.type = ItemType::Action;
+        localIcon.onChange = [this](SettingItem&) {
+            if (m_selectLocalImageCb)
+                m_selectLocalImageCb();
+        };
+        artwork.items.push_back(std::move(localIcon));
+    }
+    {
         SettingItem section;
         section.label = i18n.tr("game.section_hero_position", "Hero position");
         section.type = ItemType::Section;

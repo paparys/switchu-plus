@@ -5,6 +5,7 @@
 #include <string>
 #include <functional>
 #include <unordered_map>
+#include <array>
 
 namespace nxui {
 
@@ -200,7 +201,9 @@ private:
 
 protected:
     // Custom navigation overrides (direction → target widget)
-    std::unordered_map<int, Widget*> m_customNav;
+    // Fixed four-direction table: no hash lookup and no heap node per binding.
+    // Every focus move reads these, and every tile registers all four.
+    std::array<Widget*, 4> m_customNav{};
 
     // Action bindings (button → callback)
     std::unordered_map<uint64_t, std::function<void()>> m_actions;

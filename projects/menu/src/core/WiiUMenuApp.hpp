@@ -31,6 +31,7 @@
 #include "widgets/AllAppsScreen.hpp"
 #include "widgets/ProfileCarouselScreen.hpp"
 #include "widgets/ProfileLockButton.hpp"
+#include "widgets/SwitchHomeChrome.hpp"
 #include "widgets/FolderBackdrop.hpp"
 #include "widgets/SteamGridDbBackdrop.hpp"
 #include "widgets/FolderZoom.hpp"
@@ -40,6 +41,7 @@
 #include "settings/GameOptionsScreen.hpp"
 #include "settings/SteamGridDbPickerScreen.hpp"
 #include "settings/WallpaperPickerScreen.hpp"
+#include "settings/LocalImagePickerScreen.hpp"
 #include "settings/HeroCustomizeScreen.hpp"
 #include "settings/FolderOptionsScreen.hpp"
 #include "settings/AutoThemeScreen.hpp"
@@ -47,6 +49,7 @@
 #include "settings/TextEntryScreen.hpp"
 #include "widgets/DiscordPanel.hpp"
 #include "widgets/YouTubeMusicScreen.hpp"
+#include "widgets/SongToast.hpp"
 #include "social/DiscordService.hpp"
 #include "themeshop/ThemeShopScreen.hpp"
 #include "core/Config.hpp"
@@ -139,6 +142,8 @@ private:
 
     void loadResources();
     void loadStaticTextures();
+    void pumpDeferredReturnAssets(float dt, bool scrollMotion);
+    void beginDeferredSidebarReload();
     GridLayoutMetrics computeGridLayoutMetrics() const;
     GridLayoutMetrics computeGridLayoutMetrics(int columns, int rows) const;
     std::pair<int, int> folderGridDimensions(std::uint32_t folderId) const;
@@ -340,6 +345,9 @@ private:
                                        const std::string& title,
                                        GameOptionsScreen::ArtworkKind kind,
                                        const std::string& query = std::string());
+    void openLocalImagePickerForTitle(std::uint64_t titleId,
+                                      const std::string& title);
+    void applyLocalIconFile(std::uint64_t titleId, const std::string& path);
     void openHeroCustomize(std::uint64_t titleId = 0,
                            const std::string& titleName = {});
     void clearSteamGridDbArtwork(std::uint64_t titleId,
@@ -378,6 +386,8 @@ private:
     void startSoftwareDeletion(uint64_t titleId, const std::string& title,
                                bool closeGameOptionsOnSuccess);
     void syncSoftwareDeletion();
+    void startUnnamedSoftwareDeletion();
+    void syncUnnamedSoftwareDeletion();
     void updateCursor();
     struct ActionHint {
         std::string icon;
@@ -492,6 +502,10 @@ private:
     bool preferHomePosters() const;
     /// Single-row streamer posters. Grid 2x3 uses dedicated game-artwork instead.
     bool preferPosterIconData(std::uint64_t titleId) const;
+    // SteamGridDB single-row poster artwork is the active HOME look. Cartridge
+    // icons are forced off (and greyed in Settings) while this is true.
+    bool posterIconsEnabled() const;
+    bool cartridgeIconsActive() const;
     // centerIndex < 0 or radius < 0 → all folders; otherwise only nearby slots
     // (used by slim layout morph so commit stays cheap).
     // allowColdLoad == false keeps SD-card reads and GPU uploads off the frame:
@@ -566,6 +580,12 @@ private:
                                  const std::string& artist);
     void tickYouTubeMusicResume(float dt);
     void finishYouTubeMusicResume();
+    // A small card at the top left reports each new YouTube Music song. The
+    // watch starts when music first plays and stays on for the session.
+    void armSongToastWatch(const std::string& baseline = std::string());
+    void tickSongToast(float dt);
+    // One card per song, drawn above whatever panel is on screen.
+    void showSongToast(const std::string& title, const std::string& artist);
     void createQuickSettings();
     void openQuickSettings();
     void persistMusicPlaybackState(bool updateEnabledFlag = false);
@@ -676,6 +696,12 @@ private:
     void beginHomeLayoutHold();
     void endHomeLayoutHold();
     bool quiesceWritersForPowerAction();
+    // Coalesce config writes off the UI thread. Settings sliders call this on
+    // every step; the write starts after the drag settles or the future frees.
+    void requestConfigSave(float delaySec = 0.12f);
+    void tickConfigSave(float dt);
+    void reapConfigSaveFuture();
+    void startConfigSaveTask();
     void applyMenuLayoutToPending(std::vector<PendingApp>& apps);
     void startEditGhost(GlossyIcon* sourceIcon);
     nxui::Texture* adoptEditGhostTexture(GlossyIcon* sourceIcon);
@@ -709,6 +735,10 @@ private:
     // Deck, Cover and Metro.
     void setHomeLayoutPreset(HomeLayoutPreset preset);
     HomeLayoutPreset homeLayoutPreset() const { return m_homeLayout; }
+    // Switch HOME look: true when the Switch preset owns the root HOME screen.
+    bool switchHomeLayoutActive() const;
+    // Applies/removes the Switch background, sidebar, HUD and overlay theme.
+    void syncSwitchPresentation();
     void applyHomeLayoutTilePresentation();
     // Flip-Grip portrait: swap the logical canvas, projection and grid packing.
     void applyHomeOrientation(HomeOrientation orientation, bool persist = false);
@@ -776,9 +806,15 @@ private:
 
     GridModel    m_model;
     nxui::Theme  m_theme;
+    // Dark Switch System Settings palette handed to overlays while the Switch
+    // HOME preset is active. Kept apart so leaving the preset restores m_theme.
+    nxui::Theme  m_switchSettingsTheme;
     // HUD / sidebar / hint colors — usually mirrors m_theme, but may swap to
     // Theme::dark()/light() while a full-opacity hero needs contrast.
     nxui::Theme  m_homeChrome;
+    const nxui::Theme* uiChromeTheme() const {
+        return switchHomeLayoutActive() ? &m_switchSettingsTheme : &m_theme;
+    }
     enum class HeroChromeAdapt : std::uint8_t { Off, ForceDark, ForceLight };
     HeroChromeAdapt m_heroChromeAdapt = HeroChromeAdapt::Off;
     switchu::services::ClockService m_clockService;
@@ -857,6 +893,7 @@ private:
     std::shared_ptr<BatteryWidget>     m_battery;
     std::shared_ptr<TitlePillWidget>   m_titlePill;
     std::shared_ptr<HomeInfoCard>      m_infoCard;
+    std::shared_ptr<SwitchHomeChrome>  m_switchHomeChrome;
     std::shared_ptr<LaunchAnimation>   m_launchAnim;
     std::shared_ptr<OverlayDialog>     m_userSelect;
     std::shared_ptr<OverlayDialog>     m_dialog;
@@ -870,6 +907,8 @@ private:
     bool          m_ytResumeArmed = false;
     bool          m_ytResumeDone = false;
     bool          m_ytResumeBrowseSent = false;
+    bool          m_ytResumeBusy = false;
+    bool          m_ytResumePlaySent = false;
     float         m_ytResumeDelay = 0.f;
     float         m_ytResumeElapsed = 0.f;
     float         m_ytResumeTimer = 0.f;
@@ -891,6 +930,7 @@ private:
     void refreshAllAppsMovement();
     std::shared_ptr<SteamGridDbPickerScreen> m_steamGridDbPicker;
     std::shared_ptr<WallpaperPickerScreen> m_wallpaperPicker;
+    std::shared_ptr<LocalImagePickerScreen> m_localImagePicker;
     std::shared_ptr<HeroCustomizeScreen> m_heroCustomize;
     std::shared_ptr<FolderOptionsScreen> m_folderOptions;
     std::shared_ptr<AutoThemeScreen>   m_autoThemeScreen;
@@ -995,6 +1035,8 @@ private:
     std::future<void>    m_audioFuture;
     std::future<void>    m_configSaveFuture;
     bool                 m_configSaveDeferred = false;
+    bool                 m_configSaveScheduled = false;
+    float                m_configSaveDelaySec = 0.f;
     std::future<void>    m_themeDeleteFuture;
     bool                 m_audioStarted = false;
     bool  m_audioPlaybackRestorePending = false;
@@ -1028,6 +1070,13 @@ private:
         std::atomic<bool> cancelRequested{false};
         std::string message;
         float progress01 = 0.f;
+        std::uint64_t revision = 0;
+    };
+
+    struct UnnamedSoftwareDeleteProgress {
+        std::mutex mutex;
+        std::string message;
+        float progress01 = -1.f;
         std::uint64_t revision = 0;
     };
 
@@ -1359,13 +1408,23 @@ private:
     };
     struct PendingInfoCardIcon {
         std::uint64_t titleId = 0;
-        std::future<InfoCardIconLoad> future;
+        bool wantIcon = true;
+        // ThreadPool::submit returns future<void>; the worker writes its result
+        // into this shared slot before the future becomes ready.
+        std::shared_ptr<InfoCardIconLoad> result;
+        // Invalidating an icon cancels and drops the pending entry, so a late
+        // worker result cannot put the old artwork back in the cache.
+        std::shared_ptr<std::atomic<bool>> cancelled;
+        std::future<void> future;
     };
     struct InfoCardIconEntry {
         std::unique_ptr<nxui::Texture> texture;
         std::string version;
     };
     nxui::Texture* homeInfoCardSquareIcon(std::uint64_t titleId);
+    void ensureHomeInfoCardVersion(std::uint64_t titleId);
+    void pollHomeInfoCardLoads();
+    void startHomeInfoCardLoad(std::uint64_t titleId, bool wantIcon);
     void invalidateHomeInfoCardIcon(std::uint64_t titleId);
     std::unordered_map<std::uint64_t, InfoCardIconEntry> m_infoCardIconCache;
     std::vector<std::uint64_t> m_infoCardIconOrder;
@@ -1434,6 +1493,10 @@ private:
     DiscordService m_discord;
     std::shared_ptr<DiscordPanel> m_discordPanel;
     std::shared_ptr<YouTubeMusicScreen> m_youtubeMusic;
+    std::shared_ptr<SongToast> m_songToast;
+    bool m_songToastWatch = false;
+    float m_songToastPoll = 0.f;
+    std::string m_songToastTrack;
     bool m_discordTokenEntryPending = false;
     bool m_dialogWasActive            = false;
     bool m_suppressNextNavigateSfx    = false;
@@ -1443,6 +1506,12 @@ private:
     int  m_webClockBootSyncDelayFrames = 0;
     int  m_webClockBootSyncFailures = 0;
     bool m_deferredStaticTextures = false;
+    int  m_deferredReturnStaticStep = 0;
+    bool m_sidebarDeferredLoad = false;
+    int  m_sidebarChromeReloadStep = 0;
+    float m_launchAssetWarmDelaySec = 0.f;
+    bool m_launchAssetWarmPending = false;
+    bool m_launchAssetsWarmed = false;
     int  m_deferredProfileFrames = 0;
     struct DeferredProfileList {
         std::vector<AccountUid> uids;
@@ -1492,6 +1561,16 @@ private:
     std::uint64_t m_softwareDeleteTitleId = 0;
     std::string m_softwareDeleteTitle;
     bool m_softwareDeleteClosesGameOptions = false;
+    std::future<void> m_unnamedSoftwareDeleteFuture;
+    std::shared_ptr<UnnamedSoftwareDeleteProgress> m_unnamedSoftwareDeleteProgress;
+    std::uint64_t m_unnamedSoftwareDeleteUiRevision = 0;
+    bool m_unnamedSoftwareDeleteScanFailed = false;
+    Result m_unnamedSoftwareDeleteScanRc = 0;
+    int m_unnamedSoftwareDeleteFound = 0;
+    int m_unnamedSoftwareDeleteRemoved = 0;
+    int m_unnamedSoftwareDeleteFailed = 0;
+    int m_unnamedSoftwareDeleteUnreadable = 0;
+    std::vector<std::uint64_t> m_unnamedSoftwareDeletedIds;
     std::shared_ptr<ThemePackageTransferShared> m_themePackageTransfer;
     std::uint64_t m_themePackageTransferUiRevision = 0;
     std::uint64_t m_themePackageTransferHandledRevision = 0;

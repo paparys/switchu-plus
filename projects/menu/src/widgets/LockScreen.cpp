@@ -298,7 +298,8 @@ void LockScreen::loadPendingHero() {
     }
     // Full 1280x720 straight from the SteamGridDB hero. ArtworkCache already
     // did the bilinear scaling; halving it here only threw away half the rows
-    // before the GPU stretched it back to 720p.
+    // before the GPU stretched it back to 720p. The old hero was already
+    // retired at the top of this function, so this load is into an empty slot.
     m_hasHero = m_heroTex.loadFromPixels(*m_gpu, *m_ren, m_pendingHero.data(), 1280, 720);
 }
 

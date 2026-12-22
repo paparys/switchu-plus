@@ -8,7 +8,7 @@
     <img src="https://img.shields.io/static/v1?label=license&message=GPLV3&labelColor=111111&color=0057da&style=for-the-badge" alt="License">
   </a>
   <a rel="VERSION" href="https://github.com/paparys/switchu-plus/releases">
-    <img src="https://img.shields.io/static/v1?label=version&message=1.4.2--plus.4&labelColor=111111&color=06f&style=for-the-badge" alt="Version">
+    <img src="https://img.shields.io/static/v1?label=version&message=1.4.2--plus.5&labelColor=111111&color=06f&style=for-the-badge" alt="Version">
   </a>
   <a rel="BUILD" href="https://github.com/paparys/switchu-plus/actions">
       <img src="https://img.shields.io/github/actions/workflow/status/paparys/switchu-plus/switch.yml?branch=master&labelColor=111111&color=06f&style=for-the-badge" alt="Build">
@@ -26,7 +26,7 @@ included manager.
 > [SwitchU by PoloNX](https://github.com/PoloNX/SwitchU), published as
 > **SwitchU Plus** in [`paparys/switchu-plus`](https://github.com/paparys/switchu-plus)
 > and based on upstream v1.4.2. Fork work lives on the `master` branch and is
-> released as `1.4.2-plus.4`. The original project, design and code remain
+> released as `1.4.2-plus.5`. The original project, design and code remain
 > credited to PoloNX and the upstream contributors. Fork-specific changes are
 > maintained by [@paparys](https://github.com/paparys) under the same GPLv3
 > license. This is not an official upstream release.
@@ -152,8 +152,8 @@ card.
 - **Minus** or **Change View** cycles **Carousel**, **Shelf (5x2)**,
   **Showcase (3x2)**, **Poster Wall (6x2)**, **Deck (3x2 wide)**, **Cover
   (2x2)**, **Metro (4x3)**, **Grid (5x3)**, **Flow (poster coverflow)**, **Fan
-  (center stage)** and **List (rows)**. Inside a folder it toggles the folder's
-  grid and single-row views.
+  (center stage)**, **List (rows)** and **Switch**. Inside a folder it toggles
+  the folder's grid and single-row views.
 - **Quick Settings** opens from the battery widget and provides brightness,
   volume, network, music and power controls.
 - **Theme Shop** in the sidebar opens the installed and community theme store.
@@ -166,7 +166,45 @@ card.
 This fork is now **SwitchU Plus** and is based on upstream SwitchU v1.4.2.
 Full release notes for every build live in [CHANGELOG.md](CHANGELOG.md).
 
-**Latest release (`1.4.2-plus.4`, 2026-12-14)**
+**Latest release (`1.4.2-plus.5`, 2026-12-22)**
+
+- **Switch HOME layout.** A single row of square tiles with empty placeholders,
+  Switch-style top and bottom chrome, round shortcut buttons without labels, a
+  white focus ring and the game name over the focused tile. Wallpapers,
+  gradients and hero backdrops still work. Tile movement, sizing, spacing,
+  presets, All Apps, the Game Card setting and shortcut-bar options grey out in
+  this layout, and Settings switches to Switch-style System Settings chrome.
+- **Cartridge icons.** **Settings > Home Screen > Cartridge icons** draws games
+  as official-style Switch game cards with fitted art, the Nintendo Switch
+  label and no title text. It is greyed out while SteamGridDB poster artwork is
+  on, scales up to four times larger, and works in Flow, Fan and Switch layouts.
+- **Cartridge launch animations.** **Cartridge Flip** turns the game card over
+  to its back, and **Cartridge Insert** pops a Switch console in from the bottom,
+  slides the card into the top-right slot, reveals the icon on insert, and plays
+  a Switch-style click. Both are greyed out unless cartridge icons are on.
+- **Wii U-style sounds and song toast.** Navigation, confirm, tab, toggle,
+  volume and launch sounds are replaced with Wii U-style clips with variation,
+  and a white Wii U-style song toast slides in at the top left when a new song
+  plays, with a turning disc cover and a three-second hold.
+- **YouTube Music and Discord switches.** Both clients can be turned off from
+  Settings; this hides their shortcuts and stops their services and network
+  work. A warning appears while both are on. YouTube Music also has a cleaner
+  player layout, fixed online Discover and downloads, correct song order and
+  lower memory use.
+- **Storage, artwork and icons.** **Settings > Storage** can delete games
+  without names (corrupted forwarders). **Game Options > Artwork** can pick a
+  custom icon image from the SD card. The SteamGridDB scan now covers all
+  artwork kinds, and poster search mixes every portrait resolution that fits
+  the 2:3 tile.
+- **Settings, start prompt and performance.** Settings is regrouped under
+  Console, Connections, Appearance and Personal with clearer tab names. The
+  focused tile gets a white frosted start prompt that follows the icon while
+  scrolling, and the time-played pill is text-only at the top right. RAM use is
+  lower, scrolling is smoother, dark-theme text is white, and the daemon now
+  force-closes a stuck game when HOME cannot take over, so the console does not
+  freeze on game exit.
+
+**Previous update (`1.4.2-plus.4`, 2026-12-14)**
 
 - **The YouTube Music screen is rebuilt.** A header band with the source and the
   player state, a search strip, a two column body (song list and player card),
@@ -202,7 +240,7 @@ Full release notes for every build live in [CHANGELOG.md](CHANGELOG.md).
   clear saved playlists, see how many songs each one holds, choose whether the
   R3 playlist tools appear in the player, and resume the last song at start.
 
-**Previous update (`1.4.2-plus.3`, 2026-12-07)**
+**Older update (`1.4.2-plus.3`, 2026-12-07)**
 
 - **Fan HOME layout.** A center-stage row with the focused game large and
   upright, two angled neighbours either side stepping down into a shallow arc,

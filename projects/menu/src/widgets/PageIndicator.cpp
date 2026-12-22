@@ -21,12 +21,13 @@ void PageIndicator::setPageCount(int total) {
 void PageIndicator::setCurrentPage(int page) {
     int clamped = std::clamp(page, 0, std::max(0, m_total - 1));
     if (clamped == m_current) return;
+    m_prevPage = m_current;
     m_current = clamped;
     m_popT = 0.f;
     if (!m_geometryReady)
         m_slide.setImmediate(static_cast<float>(clamped));
     else
-        m_slide.set(static_cast<float>(clamped), 0.22f, nxui::Easing::outCubic);
+        m_slide.set(static_cast<float>(clamped), 0.24f, nxui::Easing::outBack);
 }
 
 void PageIndicator::placeOnCanvas(float canvasWidth, float y) {
@@ -86,8 +87,34 @@ void PageIndicator::onContentRender(nxui::Renderer& ren) {
     const float slot = kSegW + kGap;
     const float pos = std::clamp(m_slide.value(), 0.f, static_cast<float>(m_total - 1));
     const float px = x0 + pos * slot;
-    ren.drawRoundedRect({px, top, kSegW, kH},
+    // Newly active pill swells and throws one soft ring, echoing the page slide.
+    float popProgress = 1.f;
+    if (m_popT < kDotPopDuration)
+        popProgress = std::clamp(m_popT / kDotPopDuration, 0.f, 1.f);
+    // Trailing comet: the previous slot follows the active pill and fades as
+    // the pop settles, so a page change still reads as travel after the slide.
+    if (m_prevPage != m_current && popProgress < 1.f) {
+        const float progress = 1.f - popProgress;
+        const float ease = 1.f - (1.f - progress) * (1.f - progress);
+        const float ghostPos = static_cast<float>(m_prevPage)
+            + (pos - static_cast<float>(m_prevPage)) * ease;
+        const float remain = (1.f - progress) * (1.f - progress);
+        ren.drawRoundedRect({x0 + ghostPos * slot, top, kSegW, kH},
+                            active.withAlpha(std::min(active.a, 0.30f) * remain * op),
+                            kH * 0.5f);
+    }
+    const float swell = std::sin(popProgress * 3.14159265f) * 0.55f;
+    const float activeW = kSegW * (1.f + swell);
+    ren.drawRoundedRect({px + (kSegW - activeW) * 0.5f, top, activeW, kH},
                         active.withAlpha(active.a * op), kH * 0.5f);
+    if (popProgress < 1.f) {
+        const float glow = std::sin(popProgress * 3.14159265f);
+        const float pad = 2.f + 3.f * popProgress;
+        ren.drawRoundedRectOutline(
+            {px - pad, top - pad, kSegW + pad * 2.f, kH + pad * 2.f},
+            active.withAlpha(active.a * 0.32f * glow * op),
+            (kH + pad * 2.f) * 0.5f, 1.4f);
+    }
 }
 
 nxui::Vec2 PageIndicator::computeContentSize() const {

@@ -16,8 +16,10 @@ void ThemeShopScreen::buildTabs() {
     m_footerHintsKey = -1;
     DebugLog::log("[themeshop]   ThemesTab...");
     m_tabs.push_back(themeshop::tabs::InstalledTab::build(*this));
+    if (m_tabs.back().key.empty()) m_tabs.back().key = "themes";
     DebugLog::log("[themeshop]   IconsTab...");
     m_tabs.push_back(themeshop::tabs::IconsTab::build(*this));
+    if (m_tabs.back().key.empty()) m_tabs.back().key = "icons";
     DebugLog::log("[themeshop]   SoundsTab...");
     m_tabs.push_back(themeshop::tabs::SoundsTab::build(*this));
     DebugLog::log("[themeshop]   InterfaceTab...");

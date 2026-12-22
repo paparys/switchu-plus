@@ -18,8 +18,10 @@ bool StopFor(int timeoutMs);
 void Run(Pool pool, std::function<void()> work);
 // Queues fn to run on the main thread during Pump().
 void Post(std::function<void()> fn);
-// Runs queued main-thread callbacks. Returns how many ran.
-int Pump();
+// Runs queued main-thread callbacks. Returns how many ran. With maxCallbacks > 0
+// at most that many run this call, so a burst of image uploads cannot stall a
+// frame; the rest wait for the next Pump().
+int Pump(int maxCallbacks = 0);
 // Drops queued (not yet started) work, e.g. image loads for a channel we left.
 void ClearPending(Pool pool);
 int PendingCount(Pool pool);

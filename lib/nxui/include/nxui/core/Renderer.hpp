@@ -45,6 +45,7 @@ enum class ShaderProgram {
     BlurV,
     Wave,
     Gradient,
+    Crossfade,
     Count
 };
 
@@ -81,6 +82,11 @@ public:
     // Horizontal counterpart: left colour at r.x, right colour at r.right().
     void drawGradientRectH(const Rect& r, const Color& left, const Color& right);
     void drawTexture(const Texture* tex, const Rect& dest, const Color& tint = Color::white());
+    /// Single-pass dissolve between two full-screen textures sharing one dest
+    /// rect. Used for the hero background crossfade.
+    void drawTextureCrossfade(const Texture* from, const Texture* to,
+                              const Rect& dest, float t,
+                              const Color& tint = Color::white());
     /// Four-point quad, corners in TL, TR, BR, BL order. Used by the Flow
     /// carousel to foreshorten a turned cover's outer edge.
     void drawQuad(const Vec2* corners, const Color& c);
@@ -123,6 +129,8 @@ public:
     // the blur kernel's spread is captured and blurred; the same region and
     // settings reuse the result within a frame.
     void captureSharedBackdrop(const Rect& region, float radius, int passes);
+    // Drops the cached frosted strip; the next captureSharedBackdrop recaptures.
+    void invalidateSharedBackdrop();
 
     // Per-frame submission stats, reset in beginFrame(). The frame-time readout
     // uses them to tell draw-call pressure apart from fill-rate cost.
@@ -273,6 +281,7 @@ private:
 
 #ifdef NXUI_BACKEND_DEKO3D
     bool loadShaders();
+    bool m_crossfadeShaderReady = false;
     void setupSampler();
     void updateProjection();
     void bindBlendFactors(DkBlendFactor srcColor, DkBlendFactor dstColor,
@@ -296,10 +305,14 @@ private:
     uint32_t   m_vtxCount  = 0;
     uint32_t   m_vtxBatchStart = 0;
     int        m_curTexSlot = -1;
+    int        m_curTexSlotB = -1;
     bool       m_texturing  = false;
 
     // Clip stack
     std::vector<Rect> m_clipStack;
+    // One flag per push/pop call: 1 means the push matched the active clip and
+    // changed no state, so the matching pop must not pop m_clipStack.
+    std::vector<std::uint8_t> m_clipNoop;
     struct Rotation2D {
         float cos = 1.f;
         float sin = 0.f;
@@ -353,6 +366,19 @@ private:
     DkGpuAddr     m_basicFsUboAddr = 0;
     bool          m_basicFsUboValid = false;
     bool          m_basicFsTexturing = false;
+    // Fragment uniform block currently bound in the command stream. Flushes
+    // that reuse the same block skip the redundant bindUniformBuffer call.
+    DkGpuAddr     m_boundFsUboAddr = 0;
+    bool          m_boundFsUboValid = false;
+    // Scissor and texture handle currently bound in the command stream.
+    // Skipping unchanged values removes redundant state writes per flush.
+    DkScissor     m_scissor{};
+    bool          m_scissorValid = false;
+    int           m_boundTexSlot = -1;
+    int           m_boundTexSlotB = -1;
+    bool          m_boundTexValid = false;
+    bool          m_boundTexValidB = false;
+    void setScissorTracked(const DkScissor& scissor);
 #endif
 
 #ifdef NXUI_BACKEND_SDL2
@@ -375,7 +401,6 @@ private:
                                          float scale, float uvExtent);
     std::uint64_t m_patternEpoch = 0;
     std::uint64_t m_resourceEpoch = 0;
-    std::uint64_t m_sharedBackdropFrame = 0;
     float         m_sharedBackdropRadius = 0.f;
     int           m_sharedBackdropPasses = 0;
     // Offscreen-texel bounds of the cached frosted region.

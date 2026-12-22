@@ -1103,6 +1103,36 @@ static bool readLastGfxFailMarker(char* stepOut, size_t stepCap, Result* rcOut) 
     return true;
 }
 
+static constexpr uint64_t kHomeForceCloseGraceNs = 800'000'000ULL;
+
+static bool isHomeLaunchSource(const char* source) {
+    if (!source)
+        return false;
+    return std::strcmp(source, "ae") == 0 || std::strcmp(source, "sams") == 0;
+}
+
+// Last-resort HOME recovery: a title that never hands back the foreground (or
+// leaves no room for SwitchU to start) can freeze the whole console. Close it
+// so HOME can open. This only runs after the normal HOME path stalled.
+static bool forceCloseRunningTitleForHome(const char* source) {
+    if (!daemon::app::isRunning())
+        return false;
+    const uint64_t titleId = daemon::app::suspendedTitleId();
+    switchu::FileLog::logCommit(
+        "[%s] HOME recovery: force closing title 0x%016lX so the console does not freeze",
+        source ? source : "home", titleId);
+    // Drop the foreground request first; a stuck title must not keep the screen.
+    if (daemon::app::hasForeground())
+        appletRequestToGetForeground();
+    const Result rc = daemon::app::terminate(kHomeForceCloseGraceNs);
+    switchu::FileLog::logCommit(
+        "[%s] HOME recovery: force close title 0x%016lX rc=0x%X stillRunning=%d",
+        source ? source : "home", titleId, rc,
+        daemon::app::isRunning() ? 1 : 0);
+    restoreNormalPerformance("home-force-close");
+    return !daemon::app::isRunning();
+}
+
 static bool takeForegroundFromRunningApp(const char* source) {
     if (!daemon::app::isRunning() || !daemon::app::hasForeground())
         return true;
@@ -1113,8 +1143,16 @@ static bool takeForegroundFromRunningApp(const char* source) {
                           source, fgRc,
                           static_cast<unsigned long>(
                               armTicksToNs(armGetSystemTick() - startedAt) / 1'000'000ULL));
-    if (R_FAILED(fgRc))
-        return false;
+    if (R_FAILED(fgRc)) {
+        // The title did not give up the screen. Close it instead of leaving the
+        // console stuck on a frozen game, then ask for HOME again.
+        switchu::FileLog::log(
+            "[%s] RequestToGetForeground failed; closing the game so HOME can open",
+            source);
+        forceCloseRunningTitleForHome(source);
+        appletRequestToGetForeground();
+        return true;
+    }
 
     daemon::app::onHomeSuspend();
     const Result stopRc = switchu::pctl_honor::stopPlayTimer();
@@ -1194,11 +1232,15 @@ static Result launchPendingHomeMenu() {
     g_pendingHomeMenuMode = smi::MenuStartMode::MainMenu;
     g_pendingHomeMenuLockWake = 0;
 
-    // Restore pre-#161 HOME behaviour: suspended homebrew/forwarders stay
-    // suspended and can be resumed instead of being force-closed on HOME.
     if (mode == smi::MenuStartMode::LockScreen)
         g_nextStatusLockWake.store(lockWakeKind != 0 ? lockWakeKind : 1);
+    // Returning from a game or homebrew to HOME keeps the title suspended so
+    // the user can pick it up again; it only closes when they close it.
     const auto status = buildSystemStatus();
+    // A suspended title can leave a FastLoad CPU boost behind, which
+    // throttles the GPU; clear it before the menu paints its first frame.
+    if (mode == smi::MenuStartMode::MainMenu || status.suspended_app_id != 0)
+        restoreNormalPerformance("home-return");
     switchu::FileLog::log(
         "[%s] HOME foreground acquired; launching mode=%u lock_wake=%u status.running=%d suspended=0x%016lX",
         source, static_cast<unsigned>(mode), static_cast<unsigned>(status.lock_wake),
@@ -1251,6 +1293,16 @@ static void expirePendingHomeHandoff(const char* source) {
         g_pendingHomeMenuMode = smi::MenuStartMode::MainMenu;
         g_pendingHomeMenuLockWake = 0;
         return;
+    }
+    // The title never gave back the foreground. Close it now so launching HOME
+    // cannot freeze the console with a stuck game still holding memory.
+    if (daemon::app::isRunning()) {
+        switchu::FileLog::logCommit(
+            "[%s] HOME: no handoff after %lums; freeze guard closing running title 0x%016lX",
+            source, static_cast<unsigned long>(waitedMs),
+            daemon::app::suspendedTitleId());
+        forceCloseRunningTitleForHome(source);
+        appletRequestToGetForeground();
     }
     switchu::FileLog::log("[%s] HOME: no ChangeIntoForeground after %lums; launching mode=%u",
                           source, static_cast<unsigned long>(waitedMs),
@@ -2444,6 +2496,11 @@ static bool consumeOneAction() {
 static void mainLoop() {
     handleGeneralChannel();
     handleAppletMessages();
+    if (g_pendingHomeMenuLaunch &&
+        armTicksToNs(armGetSystemTick() - g_pendingHomeMenuStartedAt)
+            >= kHomeForegroundHandoffDeadlineNs) {
+        expirePendingHomeHandoff("main");
+    }
     handleMenuCommand();
 
     // SPSM terminates the process asynchronously. Do not schedule catalogue,
@@ -2566,6 +2623,11 @@ static void mainLoop() {
         switchu::FileLog::logCommit("[main] gfx ready watchdog terminate rc=0x%X", termRc);
         g_menuReadyThisSession = false;
         g_menuGfxRelaunchPending = false;
+        // HOME hung while a title was suspended. Close that title so the
+        // console is not left with a stuck game holding its memory.
+        if (isHomeLaunchSource(g_lastMenuLaunchSource) && daemon::app::isRunning()) {
+            forceCloseRunningTitleForHome("menu-hang");
+        }
         if (g_menuGfxRelaunchTries < kMenuGfxRelaunchMaxTries)
             g_menuGfxRelaunchTries = kMenuGfxRelaunchMaxTries;
         if (g_menuRelaunchCooldown < 500)
@@ -2627,6 +2689,14 @@ static void mainLoop() {
             && !g_foregroundAppletActive
             && !g_menuGfxRelaunchPending
             && g_menuGfxRelaunchTries < kMenuGfxRelaunchMaxTries) {
+            // HOME died before it could show. A suspended title can starve the
+            // relaunch, so close it first instead of risking a stuck console.
+            if (isHomeLaunchSource(g_lastMenuLaunchSource) && daemon::app::isRunning()) {
+                switchu::FileLog::logCommit(
+                    "[main] menu died before ready on HOME return; force closing title 0x%016lX before relaunch",
+                    daemon::app::suspendedTitleId());
+                forceCloseRunningTitleForHome("menu-retry");
+            }
             ++g_menuGfxRelaunchTries;
             g_menuGfxRelaunchDelay = kMenuGfxRelaunchDelayTicksTry1;
             g_menuGfxRelaunchPending = true;
@@ -2717,12 +2787,33 @@ static void mainLoop() {
         if (daemon::menu_la::isActive()) {
             pushNotification(smi::MenuMessage::ApplicationExited);
         } else {
-            daemon::menu_la::launch(smi::MenuStartMode::MainMenu, buildSystemStatus());
+            // A self-exit leaves no foreground application, but Album still has
+            // to start through the same foreground handoff, settle delay and
+            // launch tracking as a HOME press. AE confirms with
+            // ChangeIntoForeground (msg 1); the pending deadline launches the
+            // menu if that message does not arrive.
+            const uint64_t startedAt = armGetSystemTick();
+            const Result fgRc = appletRequestToGetForeground();
+            switchu::FileLog::log(
+                "[app-exit] RequestToGetForeground rc=0x%X elapsed=%lums",
+                fgRc,
+                static_cast<unsigned long>(
+                    armTicksToNs(armGetSystemTick() - startedAt) / 1'000'000ULL));
+            g_pendingHomeMenuLaunch = true;
+            g_pendingHomeMenuSource = "app-exit";
+            g_pendingHomeMenuStartedAt = armGetSystemTick();
+            g_pendingHomeMenuMode = smi::MenuStartMode::MainMenu;
+            g_pendingHomeMenuLockWake = 0;
+            switchu::FileLog::log(
+                "[app-exit] waiting for ChangeIntoForeground (deadline=%lums)",
+                static_cast<unsigned long>(
+                    kHomeForegroundHandoffDeadlineNs / 1'000'000ULL));
         }
         didWork = true;
     }
 
     if (!didWork && g_menuRelaunchCooldown <= 0 && g_actionQueue.empty() &&
+        !g_pendingHomeMenuLaunch &&
         !daemon::app::isRunning() && !daemon::menu_la::hasHolder() &&
         !g_foregroundAppletActive
         && !g_menuGfxRelaunchPending
@@ -2737,11 +2828,13 @@ static bool mainLoopNeedsFastTick() {
     if (g_powerSequenceStarted.load())
         return false;
     if (shouldDeferViewPolling()) {
-        return g_menuRelaunchCooldown > 0 || g_menuGfxRelaunchDelay > 0
+        return g_pendingHomeMenuLaunch
+            || g_menuRelaunchCooldown > 0 || g_menuGfxRelaunchDelay > 0
             || g_menuGfxRelaunchPending || g_menuGfxAwaitingReady
             || !g_actionQueue.empty();
     }
-    return g_eventPollsRemaining > 0
+    return g_pendingHomeMenuLaunch
+        || g_eventPollsRemaining > 0
         || g_appCatalogRefreshPending.load()
         || g_controlCacheRefreshPending.load()
         || g_menuRelaunchCooldown > 0

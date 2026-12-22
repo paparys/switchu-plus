@@ -3,6 +3,7 @@
 #include "core/GridModel.hpp"
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <future>
 #include <functional>
@@ -14,8 +15,12 @@ class SteamGridDbManager {
 public:
     using ProgressCallback = std::function<void(const std::string&, float)>;
     enum class ArtworkKind { None, Hero, Logo, Icon, Poster, GridWide, GridSquare };
+    // Shared with the picker: one owner for the browse result limit and the
+    // preview slot count so every returned candidate can be shown.
+    static constexpr std::size_t kMaxBrowseCandidates = 36;
     // Landscape artwork aspect requested from SteamGridDB. Any keeps the
-    // historical dimension filter; the others match 16:9 / 4:3 uploads.
+    // kind's default filters; the others fetch all sizes and filter 16:9 /
+    // 4:3 uploads client-side.
     enum class ArtworkAspect { Any, Wide16x9, Classic4x3, WideAndClassic };
 
     struct Candidate {
@@ -74,13 +79,6 @@ public:
         std::uint64_t revision = 0;
     };
 
-    struct ScrapeKinds {
-        bool heroes = true;
-        bool logos = true;
-        bool posters = true;
-        bool gridWide = true;
-    };
-
     /// Per-title hero crop for one orientation (HOME landscape vs Flip-Grip).
     struct HeroPresentation {
         bool fill = true; // true = cover, false = contain / letterbox
@@ -102,8 +100,8 @@ public:
     SteamGridDbManager() = default;
     ~SteamGridDbManager();
 
-    bool start(const std::string& apiKey, const std::vector<AppEntry>& apps,
-               ScrapeKinds kinds);
+    /// Scan every application and download every missing artwork kind.
+    bool start(const std::string& apiKey, const std::vector<AppEntry>& apps);
     bool startSelectNext(const std::string& apiKey, std::uint64_t titleId,
                          const std::string& title, ArtworkKind kind, int direction);
     void wait();
@@ -130,6 +128,9 @@ public:
                                       const Candidate& candidate,
                                       const ProgressCallback& onProgress = {},
                                       const AbortCheck& shouldAbort = {});
+    /// Copy a local image file into this title's Replacement icon slot.
+    static bool applyLocalIcon(std::uint64_t titleId, const std::string& sourcePath,
+                               std::string* error = nullptr);
     /// Clear cached art. Pass ArtworkKind::None to clear all kinds.
     static bool clearArtwork(std::uint64_t titleId, ArtworkKind kind);
     /// Delete *.rgba-cache / *.fit*.rgba-cache under kCacheRoot (art files kept).
@@ -165,7 +166,10 @@ public:
     static constexpr const char* kCacheRoot = "sdmc:/config/SwitchU/steamgriddb";
     static std::string heroPath(std::uint64_t titleId);
     static std::string logoPath(std::uint64_t titleId);
+    // Active custom icon: the imported local image when present, otherwise the
+    // SteamGridDB replacement icon.
     static std::string iconPath(std::uint64_t titleId);
+    static std::string localIconPath(std::uint64_t titleId);
     static std::string posterPath(std::uint64_t titleId);
     static std::string gridWidePath(std::uint64_t titleId);
     static std::string gridSquarePath(std::uint64_t titleId);
@@ -173,7 +177,7 @@ public:
     static bool hasArtwork(std::uint64_t titleId);
 
 private:
-    void scrape(std::string apiKey, std::vector<AppEntry> apps, ScrapeKinds kinds);
+    void scrape(std::string apiKey, std::vector<AppEntry> apps);
     void selectNext(std::string apiKey, std::uint64_t titleId,
                     std::string title, ArtworkKind kind, int direction);
     void updateStatus(const std::function<void(Status&)>& change);

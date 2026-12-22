@@ -5,7 +5,9 @@
 #include <nxui/core/Texture.hpp>
 #include <nxui/core/I18n.hpp>
 #include <nxui/core/Types.hpp>
+#include <cstdint>
 #include <string>
+#include <vector>
 
 
 
@@ -59,9 +61,12 @@ public:
 
     // Shortcut layouts after CardsNX: Cards puts the glyph on a card with a
     // name plate under it; Halo also lifts and rings the focused card.
-    void setCardStyle(bool enabled)        { m_cardStyle = enabled; }
+    void setCardStyle(bool enabled)        { m_cardStyle = enabled; invalidateLabelCache(); }
     void setHaloStyle(bool enabled)        { m_haloStyle = enabled; }
-    void setLabelFont(nxui::Font* font)    { m_labelFont = font; }
+    // Switch HOME bottom row: round white shortcut plate with a coloured glyph
+    // and a label under the focused button.
+    void setSwitchStyle(bool enabled)      { m_switchStyle = enabled; invalidateLabelCache(); }
+    void setLabelFont(nxui::Font* font)    { m_labelFont = font; invalidateLabelCache(); }
     void setLabelColor(const nxui::Color& c)     { m_labelColor = c; }
     void setLabelPlateColor(const nxui::Color& c) { m_labelPlateColor = c; }
     void setHaloColor(const nxui::Color& c)      { m_haloColor = c; }
@@ -93,6 +98,7 @@ private:
     bool           m_iconCircular = false;
     bool           m_cardStyle = false;
     bool           m_haloStyle = false;
+    bool           m_switchStyle = false;
     nxui::Font*    m_labelFont = nullptr;
     nxui::Color    m_labelColor {1.f, 1.f, 1.f, 1.f};
     nxui::Color    m_labelPlateColor {1.f, 1.f, 1.f, 0.10f};
@@ -105,4 +111,18 @@ private:
     std::string    m_labelFallback;
     bool           m_useLabelKey = false;
     int            m_i18nListenerId = -1;
+
+    // Card-style shortcut label layout. Splitting and fitting the name is a
+    // few measurements plus substrings, so keep the result per label/size.
+    std::vector<std::string> m_labelLinesCache;
+    std::string    m_labelCacheSource;
+    nxui::Font*    m_labelCacheFont = nullptr;
+    std::uint64_t  m_labelCacheRevision = 0;
+    float          m_labelCacheMaxW = -1.f;
+    float          m_labelCacheCrH = -1.f;
+    float          m_labelCacheGlyphH = 0.f;
+    float          m_labelCacheScale = 0.f;
+    float          m_labelCacheH = 0.f;
+    bool           m_labelCacheValid = false;
+    void invalidateLabelCache() { m_labelCacheValid = false; }
 };

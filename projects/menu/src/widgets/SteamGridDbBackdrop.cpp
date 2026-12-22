@@ -1,5 +1,7 @@
 #include "SteamGridDbBackdrop.hpp"
 
+#include <utility>
+
 #include "steamgriddb/ArtworkCache.hpp"
 #include "steamgriddb/SteamGridDbManager.hpp"
 #include "core/DebugLog.hpp"
@@ -211,7 +213,6 @@ void SteamGridDbBackdrop::setShowHero(bool show) {
     // showTitle() replaces them.
     cancelPendingDecode();
     m_readyArtwork.reset();
-    m_uploadStage = 0;
     m_showPreviousDuringCrossfade = false;
     m_pendingNoArtworkClear = false;
     m_holdDisplayedHero = false;
@@ -225,8 +226,12 @@ void SteamGridDbBackdrop::setShowHero(bool show) {
 }
 
 void SteamGridDbBackdrop::setHeroCanvas(int width, int height) {
-    const int w = std::clamp(width, 320, 1280);
-    const int h = std::clamp(height, 180, 720);
+    // Portrait canvases are the landscape size with the axes swapped, so the
+    // tall side must be allowed above 720 and the short side below 320.
+    const int shortSide = std::clamp(std::min(width, height), 180, 720);
+    const int longSide = std::clamp(std::max(width, height), 320, 1280);
+    const int w = (width >= height) ? longSide : shortSide;
+    const int h = (width >= height) ? shortSide : longSide;
     if (w == m_heroCanvasW && h == m_heroCanvasH)
         return;
     m_heroCanvasW = w;
@@ -263,8 +268,8 @@ void SteamGridDbBackdrop::invalidateArtworkCaches() {
     // Forget which title each uploaded set belongs to. No texture is released
     // here: a settings change can land mid-frame while the GPU still reads these
     // images, and clearing the title id is enough to miss the gpu-cache test so
-    // the next decode overwrites the slot through the upload path that already
-    // waits on the fence. The decoded and "missing artwork" lists go too: a
+    // the next decode swaps in a fresh texture and retires the old one later.
+    // The decoded and "missing artwork" lists go too: a
     // SteamGridDB download is exactly what turns one of the latter into art.
     for (auto& set : m_sets) {
         set.titleId = 0;
@@ -289,8 +294,6 @@ void SteamGridDbBackdrop::releaseGpuArtwork() {
         set.hasLogo = false;
         set.heroLuminance = -1.f;
     }
-    m_uploadStage = 0;
-    m_waitForGpuBeforeUpload = false;
     m_holdDisplayedHero = false;
     m_showPreviousDuringCrossfade = false;
     m_pendingNoArtworkClear = false;
@@ -356,8 +359,6 @@ bool SteamGridDbBackdrop::tryApplyOrientationCaches(std::uint64_t titleId) {
     m_holdDisplayedHero = false;
     m_readyArtwork = std::move(*decoded);
     m_decodedCache.erase(decoded);
-    m_uploadStage = 0;
-    m_waitForGpuBeforeUpload = false;
     DebugLog::log("[steamgriddb-ui] orientation decoded hit title=%016llX portrait=%d",
                   static_cast<unsigned long long>(titleId),
                   m_portraitBackdrop ? 1 : 0);
@@ -401,8 +402,7 @@ std::size_t SteamGridDbBackdrop::gpuArtworkBytes() const {
 
 bool SteamGridDbBackdrop::isArtworkBusy() const {
     return m_pendingDecode.has_value()
-        || m_readyArtwork.has_value()
-        || m_uploadStage > 0;
+        || m_readyArtwork.has_value();
 }
 
 void SteamGridDbBackdrop::showTitle(std::uint64_t titleId, bool forceReload) {
@@ -438,25 +438,28 @@ void SteamGridDbBackdrop::showArtwork(std::uint64_t heroTitleId,
     // must never be exposed again while the next image is decoded/uploaded.
     // Orientation hold: title ids were cleared but textures are still valid —
     // keep drawing them until the new-aspect upload crossfades in.
-    m_showPreviousDuringCrossfade = heroTitleId != 0
-        && (m_sets[m_current].hasHero || m_sets[m_current].hasLogo)
-        && m_artworkOpacity.value() > 0.002f
-        && (m_holdDisplayedHero
-            || m_sets[m_current].titleId == m_requestedTitleId);
+    if (heroTitleId != 0) {
+        // Keep an already running crossfade alive; a missing-art step must not
+        // cut its outgoing half away on the frame it arrives.
+        m_showPreviousDuringCrossfade = m_showPreviousDuringCrossfade
+            || ((m_sets[m_current].hasHero || m_sets[m_current].hasLogo)
+                && m_artworkOpacity.value() > 0.002f
+                && (m_holdDisplayedHero
+                    || m_sets[m_current].titleId == m_requestedTitleId));
+    }
 
     if (heroTitleId == 0) {
         cancelPendingDecode();
         m_readyArtwork.reset();
-        m_uploadStage = 0;
-        m_requestedTitleId = 0;
+            m_requestedTitleId = 0;
         m_requestedLogoTitleId = 0;
         ++m_requestGeneration;
         m_appliedGeneration = m_requestGeneration;
-        m_showPreviousDuringCrossfade = false;
         m_pendingNoArtworkClear = false;
         m_holdDisplayedHero = false;
         if (forceReload) {
             // Instant wipe (folder close) — no fade of the previous hero.
+            m_showPreviousDuringCrossfade = false;
             for (auto& set : m_sets) {
                 set.titleId = 0;
                 set.logoTitleId = 0;
@@ -467,6 +470,8 @@ void SteamGridDbBackdrop::showArtwork(std::uint64_t heroTitleId,
             m_artworkOpacity.setImmediate(0.f);
             snapFade(1.f);
         } else {
+            // Fade the whole current blend out. Keeping an active crossfade
+            // here avoids dropping its outgoing half on the first frame.
             m_artworkOpacity.set(0.f, 0.22f, nxui::Easing::outCubic);
         }
         DebugLog::log("[steamgriddb-ui] artwork cleared: selection has no title");
@@ -477,7 +482,6 @@ void SteamGridDbBackdrop::showArtwork(std::uint64_t heroTitleId,
     m_pendingNoArtworkClear = false;
 
     if (forceReload) {
-        m_waitForGpuBeforeUpload = true;
         // Evict only transient UI state. The disk cache fingerprints its source,
         // so a replaced asset invalidates itself while a freshly prepared cache
         // remains available for this reload.
@@ -500,12 +504,10 @@ void SteamGridDbBackdrop::showArtwork(std::uint64_t heroTitleId,
     if (!forceReload && missingArtwork != m_missingArtworkTitleIds.end()) {
         cancelPendingDecode();
         m_readyArtwork.reset();
-        m_uploadStage = 0;
-        m_requestedTitleId = heroTitleId;
+            m_requestedTitleId = heroTitleId;
         m_requestedLogoTitleId = logoTitleId;
         ++m_requestGeneration;
         m_appliedGeneration = m_requestGeneration;
-        m_showPreviousDuringCrossfade = false;
         // Sweeping past titles without art used to fade the backdrop out and
         // back in on every step, which read as a flicker. Hold the last hero
         // while scrolling; fade it out only after the selection settles.
@@ -514,6 +516,8 @@ void SteamGridDbBackdrop::showArtwork(std::uint64_t heroTitleId,
             m_holdDisplayedHero = true;
             m_pendingNoArtworkClear = true;
         } else {
+            // Let any running crossfade finish under the fade-out instead of
+            // cutting its outgoing half away on this frame.
             m_artworkOpacity.set(0.f, 0.22f, nxui::Easing::outCubic);
         }
         if (!scrolling)
@@ -533,16 +537,15 @@ void SteamGridDbBackdrop::showArtwork(std::uint64_t heroTitleId,
 
             cancelPendingDecode();
             m_readyArtwork.reset();
-            m_uploadStage = 0;
-            m_requestedTitleId = heroTitleId;
+                    m_requestedTitleId = heroTitleId;
             m_requestedLogoTitleId = logoTitleId;
             ++m_requestGeneration;
             m_appliedGeneration = m_requestGeneration;
             // Always go through the crossfade path. When the previous title had
             // no artwork, this slot can still be the active set from before the
             // fade-out; the old branch snapped m_fade back to 1 and skipped the
-            // configured fade-in. While scrolling, cut instead of restarting a
-            // long fade on every step.
+            // configured fade-in. While scrolling, use a short crossfade instead
+            // of restarting a long fade on every step.
             beginCrossfade(i, heroTitleId, scrolling);
             if (!scrolling)
                 DebugLog::log("[steamgriddb-ui] gpu cache hit title=%016llX",
@@ -565,8 +568,7 @@ void SteamGridDbBackdrop::showArtwork(std::uint64_t heroTitleId,
             decoded->generation = m_requestGeneration;
             m_readyArtwork = std::move(*decoded);
             m_decodedCache.erase(decoded);
-            m_uploadStage = 0;
-            m_holdDisplayedHero = false;
+                    m_holdDisplayedHero = false;
             DebugLog::log("[steamgriddb-ui] decoded cache hit title=%016llX logo=%016llX portrait=%d",
                           static_cast<unsigned long long>(heroTitleId),
                           static_cast<unsigned long long>(logoTitleId),
@@ -581,13 +583,13 @@ void SteamGridDbBackdrop::showArtwork(std::uint64_t heroTitleId,
     // Coalesce very rapid focus changes. GPU/decoded cache hits above remain
     // immediate, while disk decoding waits until the selection has been stable
     // briefly instead of repeatedly decoding artwork the user has passed.
-    // A hero that is already cached only needs the SD read, so start it at
-    // once; a cold one keeps a short coalescing window so fast scrolling does
-    // not queue decodes the user has already scrolled past.
+    int previewW = m_heroCanvasW;
+    int previewH = m_heroCanvasH;
+    previewCanvas(m_heroCanvasW, m_heroCanvasH, previewW, previewH);
     const bool preview = scrolling
-        && (m_heroCanvasW > kPreviewCanvasW || m_heroCanvasH > kPreviewCanvasH);
-    m_nextCanvasW = preview ? std::min(m_heroCanvasW, kPreviewCanvasW) : m_heroCanvasW;
-    m_nextCanvasH = preview ? std::min(m_heroCanvasH, kPreviewCanvasH) : m_heroCanvasH;
+        && (previewW != m_heroCanvasW || previewH != m_heroCanvasH);
+    m_nextCanvasW = preview ? previewW : m_heroCanvasW;
+    m_nextCanvasH = preview ? previewH : m_heroCanvasH;
     m_nextUseCache = !preview;
     // A preview decodes from the source instead of the cache, but that is still
     // an SD read plus a PNG decode on the same workers the focused tile needs.
@@ -601,7 +603,6 @@ void SteamGridDbBackdrop::showArtwork(std::uint64_t heroTitleId,
     // path is meant to avoid.
     m_decodeDebounce = forceReload ? 0.f : (preview ? 0.12f : 0.06f);
     m_readyArtwork.reset();
-    m_uploadStage = 0;
     cancelPendingDecode();
     // Per-step logs wake the file writer on every D-pad repeat; the SD
     // writes contend with the very decodes the row is waiting for.
@@ -612,9 +613,11 @@ void SteamGridDbBackdrop::showArtwork(std::uint64_t heroTitleId,
 
 SteamGridDbBackdrop::DecodedImage SteamGridDbBackdrop::decodeImage(
     const std::string& path, int outputWidth, int outputHeight, bool fill,
-    const std::atomic<bool>* cancel, bool useCache) {
+    const std::atomic<bool>* cancel, bool useCache, float focusX,
+    float focusY, float zoom) {
     auto decoded = steamgriddb::artwork::decode(path, outputWidth, outputHeight,
-                                                fill, cancel, useCache);
+                                                fill, cancel, useCache,
+                                                focusX, focusY, zoom);
     DecodedImage out;
     out.rgba = std::move(decoded.rgba);
     out.width = decoded.width;
@@ -690,10 +693,17 @@ bool SteamGridDbBackdrop::hasDisplayedHero() const {
 bool SteamGridDbBackdrop::coversWallpaper() const {
     // Grid and folder heroes are a dim wash over the wallpaper, so their
     // shapes still show through. Only the full-opacity single-row hero hides
-    // that animated layer.
+    // that animated layer. A crossfade keeps the outgoing hero opaque under
+    // the incoming one, so the wallpaper stays hidden for the whole blend.
     if (!useFullHeroOpacity() || !hasDisplayedHero())
         return false;
-    return m_fadeValue >= 0.98f && m_artworkOpacity.value() >= 0.98f;
+    if (m_artworkOpacity.value() < 0.999f)
+        return false;
+    if (m_fadeValue >= 0.999f)
+        return true;
+    return m_showPreviousDuringCrossfade
+        && m_fadeDuration > 0.f
+        && m_sets[1 - m_current].hasHero;
 }
 
 float SteamGridDbBackdrop::displayedHeroLuminance() const {
@@ -723,10 +733,15 @@ void SteamGridDbBackdrop::startPendingDecode(std::uint64_t titleId, int canvasW,
     // grid hero keeps the separate gradient it already had.
     const bool bakeScrim = useFullHeroOpacity();
     const bool showHero = m_showHero;
+    const bool portrait = m_portraitBackdrop;
     auto heroWork = [state, titleId, canvasW, canvasH, useCache, blur, bakeScrim,
-                     showHero]() {
+                     showHero, portrait]() {
         const auto started = std::chrono::steady_clock::now();
         if (showHero && titleId != 0 && SteamGridDbManager::hasArtwork(titleId)) {
+            // Apply the per-game Customize Hero crop/framing for this
+            // orientation. Read metadata on the worker, not the render thread.
+            const auto presentation =
+                SteamGridDbManager::heroPresentation(titleId, portrait);
             // Fixed canvases let both double-buffer slots reuse their existing
             // MemBlocks. Variable source dimensions previously triggered a
             // free + waitIdle on the render thread during focus changes.
@@ -736,8 +751,10 @@ void SteamGridDbBackdrop::startPendingDecode(std::uint64_t titleId, int canvasW,
             // and the SD cache file, at the cost of stretching the hero back
             // up on screen.
             state->artwork.hero = decodeImage(
-                SteamGridDbManager::heroPath(titleId), canvasW, canvasH, true,
-                &state->cancelled, useCache);
+                SteamGridDbManager::heroPath(titleId), canvasW, canvasH,
+                presentation.fill, &state->cancelled, useCache,
+                presentation.focusX, presentation.focusY,
+                presentation.activeZoom());
             if (!state->cancelled.load() && blur > 0.001f)
                 blurRgba(state->artwork.hero.rgba, state->artwork.hero.width,
                          state->artwork.hero.height, blur);
@@ -802,7 +819,6 @@ void SteamGridDbBackdrop::applyPendingSettingsRework() {
     // Pixels decoded at the old canvas/blur must never be reused.
     cancelPendingDecode();
     m_readyArtwork.reset();
-    m_uploadStage = 0;
     invalidateArtworkCaches();
     m_nextCanvasW = m_heroCanvasW;
     m_nextCanvasH = m_heroCanvasH;
@@ -858,14 +874,17 @@ void SteamGridDbBackdrop::snapFade(float value) {
     m_fadeDuration = 0.f;
 }
 
-void SteamGridDbBackdrop::startFade(float from) {
+void SteamGridDbBackdrop::startFade(float from, float maxDuration) {
     m_fadeFrom = std::clamp(from, 0.f, 1.f);
     m_fadeValue = m_fadeFrom;
     m_fadeElapsed = 0.f;
     // Only the remaining alpha is animated, at the configured rate, so a
     // fade resumed part-way (preview canvas -> full canvas) still ends when
-    // the setting says it should.
+    // the setting says it should. A rapid sweep can cap the blend so passing
+    // cached icons dissolves briefly instead of restarting a long fade.
     m_fadeDuration = m_heroFadeInSec * (1.f - m_fadeFrom);
+    if (maxDuration > 0.f && m_fadeDuration > maxDuration)
+        m_fadeDuration = maxDuration;
     // 0 s really is instant. The old path floored the tween at 50 ms, so the
     // bottom of the slider still animated.
     if (m_fadeDuration <= 0.0001f) {
@@ -874,8 +893,52 @@ void SteamGridDbBackdrop::startFade(float from) {
     }
 }
 
+bool SteamGridDbBackdrop::crossfadeActive() const {
+    return m_showPreviousDuringCrossfade
+        && m_fadeDuration > 0.f
+        && m_fadeValue < 0.999f;
+}
+
+void SteamGridDbBackdrop::previewCanvas(int canvasW, int canvasH,
+                                        int& outW, int& outH) const {
+    outW = canvasW;
+    outH = canvasH;
+    const bool portrait = canvasH > canvasW;
+    // Match the landscape 960x540 budget with the axes swapped for portrait.
+    const int maxW = portrait ? kPreviewCanvasH : kPreviewCanvasW;
+    const int maxH = portrait ? kPreviewCanvasW : kPreviewCanvasH;
+    if (canvasW <= maxW && canvasH <= maxH)
+        return;
+    const float scale = std::min(static_cast<float>(maxW) / canvasW,
+                                 static_cast<float>(maxH) / canvasH);
+    outW = std::max(2, static_cast<int>(std::lround(canvasW * scale)) & ~1);
+    outH = std::max(2, static_cast<int>(std::lround(canvasH * scale)) & ~1);
+}
+
 void SteamGridDbBackdrop::beginCrossfade(int nextSet, std::uint64_t titleId,
                                          bool quick) {
+    // Returning to the hero that is still fading out: reverse the blend from
+    // its current weight instead of cutting or restarting from black.
+    const bool reverse = crossfadeActive()
+        && nextSet == 1 - m_current
+        && m_sets[nextSet].titleId == titleId
+        && m_sets[nextSet].portrait == m_portraitBackdrop
+        && (m_sets[nextSet].hasHero || m_sets[nextSet].hasLogo)
+        && m_artworkOpacity.value() > 0.002f;
+    if (reverse) {
+        const float prevT = std::clamp(m_fadeValue, 0.f, 1.f);
+        m_sets[nextSet].offsetX = m_heroOffsetX;
+        m_sets[nextSet].offsetY = m_heroOffsetY;
+        m_current = nextSet;
+        m_showPreviousDuringCrossfade = true;
+        m_holdDisplayedHero = false;
+        m_pendingNoArtworkClear = false;
+        startFade(1.f - prevT, quick ? 0.16f : -1.f);
+        if (m_artworkOpacity.value() < 0.999f)
+            m_artworkOpacity.set(1.f, 0.14f, nxui::Easing::outCubic);
+        return;
+    }
+
     // A same-title change is the preview canvas being replaced by the full-size
     // decode: keep the alpha already reached instead of restarting the fade.
     // Preserve the fade only while the same title's art is actually visible.
@@ -884,8 +947,6 @@ void SteamGridDbBackdrop::beginCrossfade(int nextSet, std::uint64_t titleId,
     const bool sameTitle = (m_sets[m_current].titleId == titleId)
         && m_artworkOpacity.value() > 0.002f;
     const float from = sameTitle ? std::clamp(m_fadeValue, 0.f, 1.f) : 0.f;
-    if (sameTitle)
-        m_showPreviousDuringCrossfade = false;
 
     m_sets[nextSet].titleId = titleId;
     m_sets[nextSet].offsetX = m_heroOffsetX;
@@ -893,19 +954,39 @@ void SteamGridDbBackdrop::beginCrossfade(int nextSet, std::uint64_t titleId,
     m_current = nextSet;
     if (quick) {
         // Rapid focus steps: a 3 s dissolve restarted at every game leaves the
-        // backdrop dim and restless. Cached art cuts in instantly, then the
-        // normal fade resumes once the row settles.
-        m_showPreviousDuringCrossfade = false;
+        // backdrop dim and restless. Cached art uses a short true crossfade
+        // instead of an instant cut, so passing icons does not pop.
+        m_showPreviousDuringCrossfade = !sameTitle
+            && (m_sets[1 - m_current].hasHero || m_sets[1 - m_current].hasLogo)
+            && m_artworkOpacity.value() > 0.002f;
         m_holdDisplayedHero = false;
-        snapFade(1.f);
-        m_artworkOpacity.setImmediate(1.f);
+        m_pendingNoArtworkClear = false;
+        startFade(sameTitle ? from : 0.f, 0.16f);
+        if (m_heroFadeInSec <= 0.0001f)
+            m_artworkOpacity.setImmediate(1.f);
+        else if (m_artworkOpacity.value() < 0.999f)
+            m_artworkOpacity.set(1.f, 0.14f, nxui::Easing::outCubic);
         return;
     }
+    // Only keep the old set under the new one while it is actually on screen.
+    // An invalidated cache or a settled no-art title has faded to zero and
+    // must not leak back as a stale previous hero.
+    if (sameTitle) {
+        m_showPreviousDuringCrossfade = false;
+    } else {
+        m_showPreviousDuringCrossfade =
+            (m_sets[1 - m_current].hasHero || m_sets[1 - m_current].hasLogo)
+            && m_artworkOpacity.value() > 0.002f;
+    }
+    m_holdDisplayedHero = false;
+    m_pendingNoArtworkClear = false;
     // The backdrop is the largest surface on screen; cutting to a new hero on
     // the frame it finishes uploading reads as a pop even when the frame time
     // is fine, so it dissolves in over the configured fade.
     startFade(from);
-    if (m_artworkOpacity.value() < 0.999f)
+    if (m_heroFadeInSec <= 0.0001f)
+        m_artworkOpacity.setImmediate(1.f);
+    else if (m_artworkOpacity.value() < 0.999f)
         m_artworkOpacity.set(1.f, 0.14f, nxui::Easing::outCubic);
 }
 
@@ -930,40 +1011,57 @@ nxui::Rect SteamGridDbBackdrop::containRect(const nxui::Texture& texture,
     return {area.x + (area.width - w) * 0.5f, area.y + (area.height - h) * 0.5f, w, h};
 }
 
+nxui::Rect SteamGridDbBackdrop::heroRectFor(const ArtworkSet& set,
+                                           const nxui::Texture& texture) const {
+    const nxui::Rect screen = rect();
+    const float offsetX = static_cast<float>(set.offsetX) / 100.f
+                        * screen.width * 0.18f;
+    const float offsetY = static_cast<float>(set.offsetY) / 100.f
+                        * screen.height * 0.18f;
+    // Grow the fill area by the travel on each axis before shifting, so a
+    // moved hero never exposes a screen edge.
+    nxui::Rect cover = screen;
+    cover.x -= std::abs(offsetX);
+    cover.y -= std::abs(offsetY);
+    cover.width += std::abs(offsetX) * 2.f;
+    cover.height += std::abs(offsetY) * 2.f;
+    nxui::Rect heroRect = fillRect(texture, cover);
+    if (m_driftEnabled) {
+        // Same 8% overscan the wallpaper uses, so the pan has slack on
+        // both sides and the full-bleed hero keeps covering the screen.
+        constexpr float kDriftOverscan = 0.08f;
+        const float w = heroRect.width * (1.f + kDriftOverscan);
+        const float h = heroRect.height * (1.f + kDriftOverscan);
+        heroRect = {cover.x + (cover.width - w) * 0.5f,
+                    cover.y + (cover.height - h) * 0.5f, w, h};
+        heroRect.x += std::sin(m_driftPhase) * (w - screen.width) * 0.5f;
+    }
+    heroRect.x += offsetX;
+    heroRect.y += offsetY;
+    return heroRect;
+}
+
+void SteamGridDbBackdrop::drawSetLogo(nxui::Renderer& renderer,
+                                      const ArtworkSet& set,
+                                      float alpha) const {
+    if (m_layoutMode != AppLayoutMode::DynamicLine) return;
+    if (m_showLogo && set.hasLogo && set.logo.valid()) {
+        // containRect centres and constrains the logo inside the gutter band.
+        renderer.drawTexture(&set.logo, containRect(set.logo, m_logoArea),
+                             nxui::Color::white().withAlpha(0.96f * alpha));
+    }
+}
+
 void SteamGridDbBackdrop::drawSet(nxui::Renderer& renderer,
                                   const ArtworkSet& set,
                                   float alpha,
                                   bool drawLogo) const {
     if (alpha <= 0.002f) return;
-    const nxui::Rect screen = rect();
-
     if (m_showHero && set.hasHero && set.hero.valid()) {
         const bool fullHero = useFullHeroOpacity();
         const float heroAlpha = fullHero ? 0.94f : 0.24f;
-        const float offsetX = static_cast<float>(set.offsetX) / 100.f
-                            * screen.width * 0.18f;
-        const float offsetY = static_cast<float>(set.offsetY) / 100.f
-                            * screen.height * 0.18f;
-        // Grow the fill area by the travel on each axis before shifting, so a
-        // moved hero never exposes a screen edge.
-        nxui::Rect cover = screen;
-        cover.x -= std::abs(offsetX);
-        cover.y -= std::abs(offsetY);
-        cover.width += std::abs(offsetX) * 2.f;
-        cover.height += std::abs(offsetY) * 2.f;
-        nxui::Rect heroRect = fillRect(set.hero, cover);
-        if (m_driftEnabled) {
-            // Same 8% overscan the wallpaper uses, so the pan has slack on
-            // both sides and the full-bleed hero keeps covering the screen.
-            constexpr float kDriftOverscan = 0.08f;
-            const float w = heroRect.width * (1.f + kDriftOverscan);
-            const float h = heroRect.height * (1.f + kDriftOverscan);
-            heroRect = {cover.x + (cover.width - w) * 0.5f,
-                        cover.y + (cover.height - h) * 0.5f, w, h};
-            heroRect.x += std::sin(m_driftPhase) * (w - screen.width) * 0.5f;
-        }
-        heroRect.x += offsetX;
-        heroRect.y += offsetY;
+        const nxui::Rect screen = rect();
+        const nxui::Rect heroRect = heroRectFor(set, set.hero);
         // fillRect already covers the full-screen backdrop, including the
         // drift overscan. The old full-screen clip pair forced two renderer
         // flushes for every hero draw without changing a pixel.
@@ -979,14 +1077,8 @@ void SteamGridDbBackdrop::drawSet(nxui::Renderer& renderer,
                 nxui::Color(0.f, 0.f, 0.f, 0.46f * alpha));
         }
     }
-
-    if (m_layoutMode != AppLayoutMode::DynamicLine) return;
-
-    if (drawLogo && m_showLogo && set.hasLogo && set.logo.valid()) {
-        // containRect centres and constrains the logo inside the gutter band.
-        renderer.drawTexture(&set.logo, containRect(set.logo, m_logoArea),
-                             nxui::Color::white().withAlpha(0.96f * alpha));
-    }
+    if (drawLogo)
+        drawSetLogo(renderer, set, alpha);
 }
 
 void SteamGridDbBackdrop::onUpdate(float dt) {
@@ -1015,16 +1107,20 @@ void SteamGridDbBackdrop::onUpdate(float dt) {
         if (u >= 1.f) {
             m_fadeValue = 1.f;
             m_fadeDuration = 0.f;
+            m_showPreviousDuringCrossfade = false;
         }
     }
-    m_artworkOpacity.update(std::min(dt, 0.04f));
+    // m_artworkOpacity is an AnimatedFloat: AnimationManager already steps its
+    // tween once per frame. Stepping it here too ran every fade at double
+    // speed and made the fade-in finish early.
     // A missing-art title held the last hero for the duration of the sweep.
     // Once the selection is still, fade it out so a settled title never shows
     // another game's artwork.
     if (m_pendingNoArtworkClear && !m_navigationBusy && m_sinceFocusChange > 0.24f) {
         m_pendingNoArtworkClear = false;
         m_holdDisplayedHero = false;
-        m_showPreviousDuringCrossfade = false;
+        // Fade the current blend out as a whole; clearing the outgoing half
+        // here made a still-running crossfade dim on the first frame.
         m_artworkOpacity.set(0.f, 0.22f, nxui::Easing::outCubic);
     }
     if (m_preloadGapSec > 0.f)
@@ -1066,8 +1162,7 @@ void SteamGridDbBackdrop::onUpdate(float dt) {
                                  || !state->artwork.logo.rgba.empty();
             if (hasArtwork) {
                 m_readyArtwork = std::move(state->artwork);
-                m_uploadStage = 0;
-            } else {
+                        } else {
                 m_missingArtworkTitleIds.push_back(state->artwork.titleId);
                 if (m_missingArtworkTitleIds.size() > kMissingCacheLimit)
                     m_missingArtworkTitleIds.erase(m_missingArtworkTitleIds.begin());
@@ -1119,8 +1214,7 @@ void SteamGridDbBackdrop::onUpdate(float dt) {
 
     if (m_readyArtwork && m_readyArtwork->generation != m_requestGeneration) {
         m_readyArtwork.reset();
-        m_uploadStage = 0;
-    }
+        }
 
     // No hero decode or upload while the row is moving. The next focus step
     // would supersede the image anyway, and the upload is the largest synchro-
@@ -1129,13 +1223,28 @@ void SteamGridDbBackdrop::onUpdate(float dt) {
     if (m_navigationBusy)
         return;
 
+    // Never upload into the inactive slot while it is still on screen as the
+    // outgoing crossfade image. Replacing that texture mid-fade was the small
+    // pop: the old hero turned into the new upload for a frame or two. Finish
+    // the current fade quickly, then hand the slot over.
+    if (m_readyArtwork && !m_readyArtwork->logoOnly && crossfadeActive()) {
+        const float remaining = m_fadeDuration - m_fadeElapsed;
+        if (remaining > 0.15f) {
+            m_fadeFrom = m_fadeValue;
+            m_fadeElapsed = 0.f;
+            m_fadeDuration = 0.15f;
+        }
+        return;
+    }
+
     if (m_readyArtwork) {
-        // Starting a hero upload drains the queue (waitIdle) and copies up to a
-        // few megabytes. Hold the first stage until the selection has been still
-        // for a moment; the logo stage that follows is small and may finish.
+        // The upload copies up to a few megabytes into a staging lane and
+        // submits a GPU copy. Hold it until the selection has been still for a
+        // moment. Hero and logo share one upload batch, and upload lanes
+        // alternate, so the render thread does not wait on the upload just
+        // submitted before the crossfade starts.
         constexpr float kUploadSettleSec = 0.12f;
-        if (m_uploadStage == 0 && !m_waitForGpuBeforeUpload
-            && m_sinceFocusChange < kUploadSettleSec)
+        if (m_sinceFocusChange < kUploadSettleSec)
             return;
 
         auto& decoded = *m_readyArtwork;
@@ -1144,73 +1253,114 @@ void SteamGridDbBackdrop::onUpdate(float dt) {
             // Never touch m_fade / m_artworkOpacity — that is what made override
             // scrubbing flash the shared folder hero.
             auto& target = m_sets[m_current];
-            if (m_uploadStage == 0) {
-                if (!decoded.logo.rgba.empty()) {
-                    target.hasLogo = target.logo.loadFromPixels(
+            if (!decoded.logo.rgba.empty()) {
+                nxui::Texture freshLogo;
+                if (freshLogo.loadFromPixels(
                         m_gpu, m_renderer, decoded.logo.rgba.data(),
-                        decoded.logo.width, decoded.logo.height);
+                        decoded.logo.width, decoded.logo.height)) {
+                    target.logo = std::move(freshLogo);
+                    target.hasLogo = true;
                 } else {
                     target.hasLogo = false;
                 }
-                target.logoTitleId = decoded.logoTitleId;
-                target.titleId = decoded.titleId;
-                decoded.logo.rgba.clear();
-                m_appliedGeneration = decoded.generation;
-                m_readyArtwork.reset();
-                m_uploadStage = 0;
-                m_showPreviousDuringCrossfade = false;
-                m_holdDisplayedHero = false;
-                snapFade(1.f);
-                m_artworkOpacity.setImmediate(1.f);
+            } else {
+                target.hasLogo = false;
             }
+            target.logoTitleId = decoded.logoTitleId;
+            target.titleId = decoded.titleId;
+            decoded.logo.rgba.clear();
+            m_appliedGeneration = decoded.generation;
+            m_readyArtwork.reset();
+            m_showPreviousDuringCrossfade = false;
+            m_holdDisplayedHero = false;
+            snapFade(1.f);
+            m_artworkOpacity.setImmediate(1.f);
             return;
         }
 
         auto& target = m_sets[1 - m_current];
-        if (m_uploadStage == 0) {
-            if (m_waitForGpuBeforeUpload) {
-                // The inactive set may still be referenced by an in-flight
-                // crossfade command buffer. Replacing its image storage before
-                // the queue drains causes a GPU read page fault.
-                DebugLog::log("[steamgriddb-ui] draining GPU before forced backdrop upload title=%016lX",
-                              static_cast<unsigned long>(decoded.titleId));
-                m_gpu.waitIdle();
+        target.portrait = decoded.portrait;
+        target.logoTitleId = decoded.logoTitleId;
+        // Hero (1280x720 max) and logo (384x192) fit together in a 4 MiB
+        // staging lane. Upload both in one batch so one queued GPU copy
+        // carries the whole incoming slide and no fence wait sits between the
+        // two textures at the moment the crossfade begins.
 #ifdef NXUI_BACKEND_DEKO3D
-                m_renderer.reclaimReleasedTextureSlotsAfterIdle();
+        m_gpu.beginTextureUploadBatch();
 #endif
-                m_waitForGpuBeforeUpload = false;
+        if (!decoded.hero.rgba.empty()) {
+            // Load into a fresh texture and swap it in. Reloading a large hero
+            // in place drains the GPU queue; the old texture retires on the
+            // renderer's deferred queue instead.
+            nxui::Texture freshHero;
+            if (freshHero.loadFromPixels(m_gpu, m_renderer,
+                                         decoded.hero.rgba.data(),
+                                         decoded.hero.width,
+                                         decoded.hero.height)) {
+                target.hero = std::move(freshHero);
+                target.hasHero = true;
+            } else {
+                target.hasHero = false;
             }
-            target.portrait = decoded.portrait;
-            target.logoTitleId = decoded.logoTitleId;
-            target.hasHero = !decoded.hero.rgba.empty()
-                && target.hero.loadFromPixels(m_gpu, m_renderer, decoded.hero.rgba.data(),
-                                              decoded.hero.width, decoded.hero.height);
-            target.heroLuminance = target.hasHero ? decoded.heroLuminance : -1.f;
-            // Recorded even when the upload fails: the upgrade check treats the
-            // stored canvas as "already attempted" and must not retry forever.
-            target.canvasW = decoded.hero.width;
-            target.canvasH = decoded.hero.height;
-            target.scrimBaked = decoded.scrimBaked;
-            decoded.hero.rgba.clear();
-        } else if (m_uploadStage == 1) {
-            target.hasLogo = !decoded.logo.rgba.empty()
-                && target.logo.loadFromPixels(m_gpu, m_renderer, decoded.logo.rgba.data(),
-                                              decoded.logo.width, decoded.logo.height);
-            decoded.logo.rgba.clear();
+        } else {
+            target.hasHero = false;
         }
-        ++m_uploadStage;
-        // No logo means there is nothing to upload in the second stage; start
-        // the existing crossfade one frame earlier instead of spending a frame
-        // on an empty loadFromPixels call.
-        if (m_uploadStage >= 2
-            || (m_uploadStage == 1 && decoded.logo.rgba.empty())) {
-            const int next = 1 - m_current;
-            const std::uint64_t titleId = decoded.titleId;
-            m_appliedGeneration = decoded.generation;
-            m_readyArtwork.reset();
-            m_uploadStage = 0;
-            beginCrossfade(next, titleId);
+        if (!decoded.logo.rgba.empty()) {
+            // Swap the logo in a fresh texture too: reloading a 384x192 logo
+            // in place is above the deferred-reload limit and would drain the
+            // GPU queue before the crossfade starts.
+            nxui::Texture freshLogo;
+            if (freshLogo.loadFromPixels(m_gpu, m_renderer,
+                                         decoded.logo.rgba.data(),
+                                         decoded.logo.width,
+                                         decoded.logo.height)) {
+                target.logo = std::move(freshLogo);
+                target.hasLogo = true;
+            } else {
+                target.hasLogo = false;
+            }
+        } else {
+            target.hasLogo = false;
         }
+#ifdef NXUI_BACKEND_DEKO3D
+        m_gpu.endTextureUploadBatch();
+#endif
+        // If a batched upload failed (for example its staging lane was too
+        // small), retry it on the normal upload path instead of showing a
+        // missing hero or logo.
+        if (!decoded.hero.rgba.empty() && !target.hasHero) {
+            nxui::Texture freshHero;
+            if (freshHero.loadFromPixels(m_gpu, m_renderer,
+                                         decoded.hero.rgba.data(),
+                                         decoded.hero.width,
+                                         decoded.hero.height)) {
+                target.hero = std::move(freshHero);
+                target.hasHero = true;
+            }
+        }
+        if (!decoded.logo.rgba.empty() && !target.hasLogo) {
+            nxui::Texture freshLogo;
+            if (freshLogo.loadFromPixels(m_gpu, m_renderer,
+                                         decoded.logo.rgba.data(),
+                                         decoded.logo.width,
+                                         decoded.logo.height)) {
+                target.logo = std::move(freshLogo);
+                target.hasLogo = true;
+            }
+        }
+        target.heroLuminance = target.hasHero ? decoded.heroLuminance : -1.f;
+        // Recorded even when the upload fails: the upgrade check treats the
+        // stored canvas as "already attempted" and must not retry forever.
+        target.canvasW = decoded.hero.width;
+        target.canvasH = decoded.hero.height;
+        target.scrimBaked = decoded.scrimBaked;
+        decoded.hero.rgba.clear();
+        decoded.logo.rgba.clear();
+        const int next = 1 - m_current;
+        const std::uint64_t titleId = decoded.titleId;
+        m_appliedGeneration = decoded.generation;
+        m_readyArtwork.reset();
+        beginCrossfade(next, titleId);
         return; // Strictly cap artwork uploads to one per frame.
     }
 
@@ -1271,10 +1421,33 @@ void SteamGridDbBackdrop::onRender(nxui::Renderer& renderer) {
                           && m_fadeDuration > 0.f
                           && t < 0.999f;
     if (crossfading && artworkOpacity > 0.002f) {
+        const ArtworkSet& fromSet = m_sets[1 - m_current];
+        const ArtworkSet& toSet = m_sets[m_current];
+        // A full single-row hero crossfade can blend both textures in one
+        // fragment pass when both sets have the same screen rect and scrim.
+        // This removes the second full-screen fade write during the dissolve.
+        if (t > 0.002f && m_showHero && useFullHeroOpacity()
+            && fromSet.hasHero && toSet.hasHero
+            && fromSet.hero.valid() && toSet.hero.valid()
+            && fromSet.scrimBaked && toSet.scrimBaked) {
+            const nxui::Rect fromRect = heroRectFor(fromSet, fromSet.hero);
+            const nxui::Rect toRect = heroRectFor(toSet, toSet.hero);
+            if (std::abs(fromRect.x - toRect.x) <= 0.01f
+                && std::abs(fromRect.y - toRect.y) <= 0.01f
+                && std::abs(fromRect.width - toRect.width) <= 0.01f
+                && std::abs(fromRect.height - toRect.height) <= 0.01f) {
+                renderer.drawTextureCrossfade(
+                    &fromSet.hero, &toSet.hero, fromRect, t,
+                    nxui::Color::white().withAlpha(artworkOpacity * 0.94f));
+                // The outgoing logo stays hidden; the incoming logo fades in.
+                drawSetLogo(renderer, toSet, t * artworkOpacity);
+                return;
+            }
+        }
         // The outgoing hero may belong to another game. Never carry its
         // logo across the fade: a title without a logo would otherwise
         // briefly wear the previous title's mark.
-        drawSet(renderer, m_sets[1 - m_current], artworkOpacity, false);
+        drawSet(renderer, fromSet, artworkOpacity, false);
     }
     if (t * artworkOpacity > 0.002f)
         drawSet(renderer, m_sets[m_current], t * artworkOpacity);
@@ -1296,7 +1469,6 @@ void SteamGridDbBackdrop::setPortraitBackdrop(bool portrait) {
         m_pendingDecode->state->cancelled.store(true);
     m_pendingDecode.reset();
     m_readyArtwork.reset();
-    m_uploadStage = 0;
 
     if (titleId != 0
         && presentationEqual(SteamGridDbManager::heroPresentation(titleId, prevPortrait),
@@ -1317,5 +1489,4 @@ void SteamGridDbBackdrop::setPortraitBackdrop(bool portrait) {
     m_holdDisplayedHero = hasDisplayedHero() || m_sets[m_current].hasLogo;
     m_requestedTitleId = 0;
     m_requestedLogoTitleId = 0;
-    m_waitForGpuBeforeUpload = false;
 }

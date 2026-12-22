@@ -51,4 +51,10 @@ private:
     bool  m_motionPaused = false;
     bool  m_instantMotion = false;
     float m_teleportPulse = 0.f;
+    // Motion tracking for the travel echo and the settle pulse.
+    float m_prevCx = 0.f, m_prevCy = 0.f;
+    float m_velX = 0.f, m_velY = 0.f;
+    bool  m_hadPrev = false;
+    bool  m_wasTravelling = false;
+    float m_landingPulse = 0.f;
 };

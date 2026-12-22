@@ -124,6 +124,32 @@ float random01() {
     return (std::rand() % 1000) / 1000.f;
 }
 
+float relativeLuma(const nxui::Color& c) {
+    return 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
+}
+
+// Sparse mean luminance of a decoded RGBA image, weighted by alpha.
+float sampleRgbaLuminance(const std::uint8_t* rgba, int w, int h) {
+    if (!rgba || w <= 0 || h <= 0)
+        return -1.f;
+    const std::size_t total = static_cast<std::size_t>(w) * static_cast<std::size_t>(h);
+    const std::size_t step = std::max<std::size_t>(1, total / 4096);
+    double sum = 0.0;
+    double weight = 0.0;
+    for (std::size_t i = 0; i < total; i += step) {
+        const std::uint8_t* p = rgba + i * 4u;
+        const float a = static_cast<float>(p[3]) / 255.f;
+        if (a < 0.05f)
+            continue;
+        const float l = (0.2126f * p[0] + 0.7152f * p[1] + 0.0722f * p[2]) / 255.f;
+        sum += static_cast<double>(l) * a;
+        weight += a;
+    }
+    if (weight <= 0.0)
+        return -1.f;
+    return static_cast<float>(sum / weight);
+}
+
 float randomRange(float minValue, float maxValue) {
     return minValue + (maxValue - minValue) * random01();
 }
@@ -402,102 +428,114 @@ bool WaraWaraBackground::loadSourcePixels(const std::string& path) {
         m_sourceH = h;
     }
     stbi_image_free(raw);
+    m_wallpaperLuma = sampleRgbaLuminance(m_sourceRgba.data(), m_sourceW, m_sourceH);
     return !m_sourceRgba.empty();
 }
 
 bool WaraWaraBackground::bakeTreatment() {
     if (m_sourceRgba.empty() || m_sourceW <= 0 || m_sourceH <= 0 ||
-        !m_gpu || !m_ren || hasAnimatedWallpaper())
+        !m_gpu || !m_ren || hasAnimatedWallpaper() || m_treatInFlight)
         return false;
 
-    m_treatedRgba = m_sourceRgba;
     const int w = m_sourceW;
     const int h = m_sourceH;
-
     const int vibrance = std::clamp(m_treatmentVibrance, 0, 100);
-    if (vibrance > 0) {
-        const float amount = vibrance / 100.f * 0.65f;
-        auto toByte = [](float v) {
-            return static_cast<std::uint8_t>(std::clamp(v * 255.f + 0.5f, 0.f, 255.f));
-        };
-        for (std::size_t i = 0; i + 3 < m_treatedRgba.size(); i += 4) {
-            std::uint8_t* p = &m_treatedRgba[i];
-            const float r = p[0] / 255.f, g = p[1] / 255.f, b = p[2] / 255.f;
-            const float maxc = std::max({r, g, b});
-            const float minc = std::min({r, g, b});
-            const float sat = maxc > 0.0001f ? (maxc - minc) / maxc : 0.f;
-            // Muted colours gain the most, already-saturated ones barely move.
-            const float boost = 1.f + amount * (1.f - sat);
-            const float lum = 0.299f * r + 0.587f * g + 0.114f * b;
-            p[0] = toByte(lum + (r - lum) * boost);
-            p[1] = toByte(lum + (g - lum) * boost);
-            p[2] = toByte(lum + (b - lum) * boost);
-        }
-    }
-
     const int sharpness = std::clamp(m_treatmentSharpness, 0, 100);
-    if (sharpness > 0) {
-        m_treatScratch = m_treatedRgba;
-        const float amount = sharpness / 100.f;
-        for (int y = 0; y < h; ++y) {
-            for (int x = 0; x < w; ++x) {
-                int sumR = 0, sumG = 0, sumB = 0, taps = 0;
-                for (int oy = -1; oy <= 1; ++oy) {
-                    const int sy = std::clamp(y + oy, 0, h - 1);
-                    for (int ox = -1; ox <= 1; ++ox) {
-                        const int sx = std::clamp(x + ox, 0, w - 1);
-                        const std::uint8_t* q =
-                            &m_treatScratch[(static_cast<std::size_t>(sy) * w + sx) * 4u];
-                        sumR += q[0]; sumG += q[1]; sumB += q[2];
-                        ++taps;
+    const int noise = std::clamp(m_treatmentNoise, 0, 100);
+    const std::uint64_t generation = m_treatGeneration;
+    std::vector<std::uint8_t> source = m_sourceRgba;
+
+    // The colour passes are CPU-heavy at 1280x720. Run them on a worker so a
+    // slider drag never blocks the render thread; the finished pixels are
+    // uploaded on the next update.
+    try {
+        m_treatFuture = std::async(std::launch::async,
+            [source = std::move(source), w, h, vibrance, sharpness, noise,
+             generation]() mutable -> TreatResult {
+            TreatResult out;
+            out.rgba = std::move(source);
+            out.w = w;
+            out.h = h;
+            out.generation = generation;
+
+            if (vibrance > 0) {
+                const float amount = vibrance / 100.f * 0.65f;
+                auto toByte = [](float v) {
+                    return static_cast<std::uint8_t>(
+                        std::clamp(v * 255.f + 0.5f, 0.f, 255.f));
+                };
+                for (std::size_t i = 0; i + 3 < out.rgba.size(); i += 4) {
+                    std::uint8_t* p = &out.rgba[i];
+                    const float r = p[0] / 255.f, g = p[1] / 255.f, b = p[2] / 255.f;
+                    const float maxc = std::max({r, g, b});
+                    const float minc = std::min({r, g, b});
+                    const float sat = maxc > 0.0001f ? (maxc - minc) / maxc : 0.f;
+                    // Muted colours gain the most, already-saturated ones barely move.
+                    const float boost = 1.f + amount * (1.f - sat);
+                    const float lum = 0.299f * r + 0.587f * g + 0.114f * b;
+                    p[0] = toByte(lum + (r - lum) * boost);
+                    p[1] = toByte(lum + (g - lum) * boost);
+                    p[2] = toByte(lum + (b - lum) * boost);
+                }
+            }
+
+            if (sharpness > 0) {
+                const std::vector<std::uint8_t> scratch = out.rgba;
+                const float amount = sharpness / 100.f;
+                for (int y = 0; y < h; ++y) {
+                    for (int x = 0; x < w; ++x) {
+                        int sumR = 0, sumG = 0, sumB = 0, taps = 0;
+                        for (int oy = -1; oy <= 1; ++oy) {
+                            const int sy = std::clamp(y + oy, 0, h - 1);
+                            for (int ox = -1; ox <= 1; ++ox) {
+                                const int sx = std::clamp(x + ox, 0, w - 1);
+                                const std::uint8_t* q =
+                                    &scratch[(static_cast<std::size_t>(sy) * w + sx) * 4u];
+                                sumR += q[0]; sumG += q[1]; sumB += q[2];
+                                ++taps;
+                            }
+                        }
+                        std::uint8_t* p =
+                            &out.rgba[(static_cast<std::size_t>(y) * w + x) * 4u];
+                        auto sharpen = [amount](int src, int avg) {
+                            return static_cast<std::uint8_t>(std::clamp(
+                                static_cast<float>(src) +
+                                (static_cast<float>(src) - static_cast<float>(avg)) * amount,
+                                0.f, 255.f));
+                        };
+                        p[0] = sharpen(p[0], sumR / taps);
+                        p[1] = sharpen(p[1], sumG / taps);
+                        p[2] = sharpen(p[2], sumB / taps);
                     }
                 }
-                std::uint8_t* p =
-                    &m_treatedRgba[(static_cast<std::size_t>(y) * w + x) * 4u];
-                auto sharpen = [amount](int src, int avg) {
-                    return static_cast<std::uint8_t>(std::clamp(
-                        static_cast<float>(src) +
-                        (static_cast<float>(src) - static_cast<float>(avg)) * amount,
-                        0.f, 255.f));
-                };
-                p[0] = sharpen(p[0], sumR / taps);
-                p[1] = sharpen(p[1], sumG / taps);
-                p[2] = sharpen(p[2], sumB / taps);
             }
-        }
-    }
 
-    const int noise = std::clamp(m_treatmentNoise, 0, 100);
-    if (noise > 0) {
-        const float amplitude = noise / 100.f * 20.f;
-        for (int y = 0; y < h; ++y) {
-            for (int x = 0; x < w; ++x) {
-                std::uint32_t n = static_cast<std::uint32_t>(x) * 374761393u +
-                                  static_cast<std::uint32_t>(y) * 668265263u +
-                                  0x9E3779B9u;
-                n = (n ^ (n >> 13)) * 1274126177u;
-                const float delta =
-                    ((n & 0xFFFFu) / 65535.f - 0.5f) * 2.f * amplitude;
-                std::uint8_t* p =
-                    &m_treatedRgba[(static_cast<std::size_t>(y) * w + x) * 4u];
-                for (int c = 0; c < 3; ++c)
-                    p[c] = static_cast<std::uint8_t>(std::clamp(
-                        static_cast<float>(p[c]) + delta, 0.f, 255.f));
+            if (noise > 0) {
+                const float amplitude = noise / 100.f * 20.f;
+                for (int y = 0; y < h; ++y) {
+                    for (int x = 0; x < w; ++x) {
+                        std::uint32_t n = static_cast<std::uint32_t>(x) * 374761393u +
+                                          static_cast<std::uint32_t>(y) * 668265263u +
+                                          0x9E3779B9u;
+                        n = (n ^ (n >> 13)) * 1274126177u;
+                        const float delta =
+                            ((n & 0xFFFFu) / 65535.f - 0.5f) * 2.f * amplitude;
+                        std::uint8_t* p =
+                            &out.rgba[(static_cast<std::size_t>(y) * w + x) * 4u];
+                        for (int c = 0; c < 3; ++c)
+                            p[c] = static_cast<std::uint8_t>(std::clamp(
+                                static_cast<float>(p[c]) + delta, 0.f, 255.f));
+                    }
+                }
             }
-        }
-    }
-
-    // Fresh texture: no in-place reload, so the old image retires on the normal
-    // deferred queue instead of draining the GPU on every slider change.
-    nxui::Texture baked;
-    if (!baked.loadFromPixels(*m_gpu, *m_ren, m_treatedRgba.data(), w, h))
+            return out;
+        });
+        m_treatInFlight = true;
+        return true;
+    } catch (...) {
+        m_treatInFlight = false;
         return false;
-    m_backgroundImage = std::move(baked);
-    m_treatedRgba.clear();
-    m_treatedRgba.shrink_to_fit();
-    m_treatScratch.clear();
-    m_treatScratch.shrink_to_fit();
-    return true;
+    }
 }
 
 bool WaraWaraBackground::loadImage(nxui::GpuDevice& gpu, nxui::Renderer& ren, const std::string& path) {
@@ -510,8 +548,10 @@ bool WaraWaraBackground::loadImage(nxui::GpuDevice& gpu, nxui::Renderer& ren, co
     // image can then be re-read when the wallpaper is turned off without
     // holding a texture nobody samples (1280x720 RGBA is ~3.7 MB).
     m_imagePath = path;
+    ++m_treatGeneration;
     if (hasAnimatedWallpaper()) {
         m_backgroundImage = nxui::Texture{};
+        m_wallpaperLuma = -1.f;
         return true;
     }
 
@@ -520,7 +560,10 @@ bool WaraWaraBackground::loadImage(nxui::GpuDevice& gpu, nxui::Renderer& ren, co
     if (treatmentActive()) {
         if (!loadSourcePixels(path))
             return false;
-        return bakeTreatment();
+        m_sourceIdleSec = 0.f;
+        m_treatDirty = true;
+        bakeTreatment();
+        return true;
     }
     // Untreated wallpapers take the existing path and keep no source pixels.
     nxui::Texture texture;
@@ -532,17 +575,36 @@ bool WaraWaraBackground::loadImage(nxui::GpuDevice& gpu, nxui::Renderer& ren, co
 
     m_backgroundImage = std::move(texture);
     m_sourceRgba.clear();
+    m_sourceRgba.shrink_to_fit();
     m_sourceW = m_sourceH = 0;
+    m_sourceIdleSec = 0.f;
     m_treatDirty = false;
+    // Sample the wallpaper's brightness once per change so chrome text can use
+    // white on a dark picture. Decoded separately because the texture upload
+    // does not expose pixels.
+    {
+        int lw = 0, lh = 0, lc = 0;
+        stbi_uc* raw = stbi_load(path.c_str(), &lw, &lh, &lc, 4);
+        if (raw) {
+            m_wallpaperLuma = sampleRgbaLuminance(raw, lw, lh);
+            stbi_image_free(raw);
+        } else {
+            m_wallpaperLuma = -1.f;
+        }
+    }
     return true;
 }
 
 void WaraWaraBackground::clearImage() {
+    ++m_treatGeneration;
     m_backgroundImage = nxui::Texture{};
     m_imagePath.clear();
     m_sourceRgba.clear();
+    m_sourceRgba.shrink_to_fit();
     m_sourceW = m_sourceH = 0;
+    m_sourceIdleSec = 0.f;
     m_treatDirty = false;
+    m_wallpaperLuma = -1.f;
 }
 
 bool WaraWaraBackground::restoreImage(nxui::GpuDevice& gpu, nxui::Renderer& ren) {
@@ -581,6 +643,7 @@ bool WaraWaraBackground::loadAnimatedWallpaper(nxui::GpuDevice& gpu,
     // The wallpaper owns the background slot now: release the still image's
     // texture but keep its path so clearing the wallpaper can restore it.
     m_backgroundImage = nxui::Texture{};
+    m_wallpaperLuma = -1.f;
     return true;
 }
 
@@ -675,7 +738,9 @@ void WaraWaraBackground::setTreatment(int blurPx, int saturationPct, int tintPct
     m_treatmentSharpness = sharpness;
     m_treatmentVibrance = vibrance;
     m_treatmentNoise = noise;
+    ++m_treatGeneration;
     m_treatDirty = true;
+    m_sourceIdleSec = 0.f;
     // The first change bakes immediately; later ticks coalesce in onUpdate so
     // dragging a slider cannot re-upload the wallpaper on every frame.
     m_lastTreat = std::chrono::steady_clock::time_point{};
@@ -837,19 +902,56 @@ void WaraWaraBackground::onUpdate(float dt) {
         // Deliberately not wrapped: a shared wrap changes each mote's own
         // progress by a different fraction and makes the whole field jump.
     }
-    // Treatment bakes decode and upload a full-size texture. Never start one
-    // on a scrolling frame; the slider result lands one frame after motion
-    // settles instead of hitching the menu.
-    if (m_treatDirty && m_gpu && m_ren && !m_scrollActive) {
+    // Treatment bakes run on a worker. Upload the finished pixels on the main
+    // thread, and never start a new bake on a scrolling frame.
+    if (m_treatInFlight && m_treatFuture.valid() &&
+        m_treatFuture.wait_for(std::chrono::seconds(0)) ==
+            std::future_status::ready) {
+        TreatResult result;
+        try {
+            result = m_treatFuture.get();
+        } catch (...) {
+        }
+        m_treatInFlight = false;
+        m_sourceIdleSec = 0.f;
+        if (result.generation == m_treatGeneration && !result.rgba.empty() &&
+            m_gpu && m_ren && !hasAnimatedWallpaper()) {
+            nxui::Texture baked;
+            if (baked.loadFromPixels(*m_gpu, *m_ren, result.rgba.data(),
+                                     result.w, result.h)) {
+                m_backgroundImage = std::move(baked);
+                m_treatDirty = false;
+                if (!treatmentActive()) {
+                    m_sourceRgba.clear();
+                    m_sourceRgba.shrink_to_fit();
+                    m_sourceW = m_sourceH = 0;
+                }
+            }
+        }
+    }
+    if (m_treatDirty && !m_treatInFlight && m_gpu && m_ren && !m_scrollActive) {
         const auto now = std::chrono::steady_clock::now();
         if (m_lastTreat.time_since_epoch().count() == 0 ||
             now - m_lastTreat >= std::chrono::milliseconds(200)) {
             m_lastTreat = now;
-            m_treatDirty = false;
             if (m_sourceRgba.empty() && !m_imagePath.empty() &&
                 treatmentActive())
                 loadSourcePixels(m_imagePath);
-            bakeTreatment();
+            if (bakeTreatment())
+                m_treatDirty = false;
+        }
+    }
+    // Quiet spell after the last bake: free the full-size source pixels. A
+    // later slider change reloads them in the dirty block above.
+    if (!m_treatDirty && !m_treatInFlight && !m_scrollActive &&
+        treatmentActive() && !m_sourceRgba.empty()) {
+        constexpr float kSourceIdleReleaseSec = 12.f;
+        m_sourceIdleSec += dt;
+        if (m_sourceIdleSec >= kSourceIdleReleaseSec) {
+            m_sourceRgba.clear();
+            m_sourceRgba.shrink_to_fit();
+            m_sourceW = m_sourceH = 0;
+            m_sourceIdleSec = 0.f;
         }
     }
     // A covering hero masks these layers, so their animation (and an animated
@@ -2329,8 +2431,59 @@ bool WaraWaraBackground::wallpaperVisible() const {
     return hasAnimatedWallpaper() || m_config.imageOpacity > 0.002f;
 }
 
+float WaraWaraBackground::backdropLuminance() const {
+    // Field brightness the gradient stack paints after its depth grade.
+    const float depth = wallpaperVisible() ? 0.30f : 0.56f;
+    float gradLum = 0.f;
+    if (!m_gradientAnimated) {
+        const float base = 0.5f * (relativeLuma(m_secondary) + relativeLuma(m_accent));
+        gradLum = base * (1.f - depth) + 0.03f * depth;
+    } else {
+        const int count = std::clamp(m_gradientColorCount, 1,
+                                     switchu::ui::kGradientColorSlots);
+        const nxui::Color main =
+            m_gradientBaseEnabled ? m_gradientBaseColor : m_gradientColors[0];
+        // Bright main picks are capped at 0.40 luminance in the draw path.
+        const float mainLum = std::min(relativeLuma(main), 0.40f);
+        float palSum = 0.f;
+        for (int i = 0; i < count; ++i)
+            palSum += relativeLuma(m_gradientHarmonizedColors[static_cast<std::size_t>(i)]);
+        float fieldLum = palSum / static_cast<float>(count);
+        fieldLum = fieldLum * (1.f - depth) + 0.03f * depth;
+        const bool autoMain = !m_gradientBaseEnabled && m_gradientAnimated;
+        const float wash = (m_gradientBaseEnabled || autoMain)
+            ? static_cast<float>(std::clamp(m_gradientBaseMix, 0, 100)) / 100.f
+            : 0.f;
+        gradLum = fieldLum * (1.f - wash) + mainLum * wash;
+    }
+    if (wallpaperVisible() && m_wallpaperLuma >= 0.f) {
+        if (m_gradientAnimated)
+            return std::clamp(m_wallpaperLuma * 0.45f + gradLum * 0.55f,
+                              0.f, 1.f);
+        const float opacity = hasAnimatedWallpaper()
+            ? 1.f : std::clamp(m_config.imageOpacity, 0.f, 1.f);
+        return std::clamp(m_wallpaperLuma * opacity + gradLum * (1.f - opacity),
+                          0.f, 1.f);
+    }
+    return std::clamp(gradLum, 0.f, 1.f);
+}
+
+void WaraWaraBackground::drawHeroCoverBase(nxui::Renderer& ren) const {
+    // A full-opacity hero covers 94% of this layer. Drawing the animated
+    // gradient, wallpaper (with its blur taps and washes), specks and glass
+    // shapes under it costs full-screen fill for almost no visible pixels.
+    // One flat theme-colour fill keeps the slight show-through of the hero
+    // without the stack behind it.
+    ren.drawRect(m_rect, m_secondary.withAlpha(m_opacity));
+    ren.flush();
+}
+
 void WaraWaraBackground::onRender(nxui::Renderer& ren) {
     perf::ScopedPass profile("bg-total");
+    if (m_heroCover) {
+        drawHeroCoverBase(ren);
+        return;
+    }
     // Keep the first fullscreen draw on the basic renderer path. The animated
     // gradient shader was attractive but fragile as the very first draw after a
     // menu applet launch: if shader constants or descriptor state are rejected
@@ -2399,6 +2552,15 @@ void WaraWaraBackground::renderShifted(nxui::Renderer& ren, float dy, float opac
     m_rect.y = cy + (savedRect.y - cy) * s + dy;
     m_rect.width = savedRect.width * s;
     m_rect.height = savedRect.height * s;
+
+    // Same cover shortcut as onRender: a full hero hides the gradient,
+    // wallpaper, specks and shapes during the shifted transition too.
+    if (m_heroCover) {
+        drawHeroCoverBase(ren);
+        m_opacity = prev;
+        m_rect = savedRect;
+        return;
+    }
 
     m_savedShapePos.clear();
     m_savedShapeSize.clear();

@@ -61,7 +61,42 @@ echo "== DEVKITPRO: $DEVKITPRO"
 echo "== mode: homebrew=$HOMEBREW backend=$BACKEND"
 
 "$XMAKE" f -p cross --toolchain=devkita64 --homebrew="$HOMEBREW" --backend="$BACKEND" -y
-"$XMAKE" -y
+"$XMAKE" -y || die "build failed"
+
+# Stage the fresh release binaries into sd_out/ (SD card layout), then mirror the
+# whole sd_out folder into Downloads/SwitchU-sd so the copy on the SD card is
+# always the latest build.
+if [ "$HOMEBREW" = "n" ]; then
+    REL="build/cross/none/release"
+    if [ -f "$REL/switchu-menu.nsp" ]; then
+        cp "$REL/switchu-menu.nsp" sd_out/switchu-menu.nsp
+    fi
+    if [ -f "$REL/exefs/switchu-menu/main" ]; then
+        mkdir -p sd_out/switch/SwitchU/bin/menu
+        cp "$REL/exefs/switchu-menu/main" sd_out/switch/SwitchU/bin/menu/main
+    fi
+    if [ -f "$REL/exefs/switchu-menu/main.npdm" ]; then
+        mkdir -p sd_out/switch/SwitchU/bin/menu
+        cp "$REL/exefs/switchu-menu/main.npdm" sd_out/switch/SwitchU/bin/menu/main.npdm
+    fi
+    if [ -f "$REL/switchu-daemon.nsp" ]; then
+        mkdir -p sd_out/atmosphere/contents/0100000000001000
+        cp "$REL/switchu-daemon.nsp" sd_out/atmosphere/contents/0100000000001000/exefs.nsp
+    fi
+    # Keep the SD shader cache in step with the freshly compiled dksh files.
+    if [ -d romfs/shaders ]; then
+        mkdir -p sd_out/switch/SwitchU/shaders
+        cp romfs/shaders/*.dksh sd_out/switch/SwitchU/shaders/
+    fi
+    if [ -f "$REL/SwitchU-Manager.nro" ]; then
+        mkdir -p sd_out/switch/SwitchU-Manager
+        cp "$REL/SwitchU-Manager.nro" sd_out/switch/SwitchU-Manager/SwitchU-Manager.nro
+    fi
+    SD_DL="${SD_DOWNLOADS_DIR:-$HOME/Downloads/SwitchU-sd}"
+    mkdir -p "$SD_DL"
+    cp -r sd_out/. "$SD_DL/" || die "copy of sd_out to $SD_DL failed"
+    echo "== sd folder copied to $SD_DL"
+fi
 
 echo "== build finished; outputs under build/cross/aarch64/"
 find build/cross/aarch64 -maxdepth 3 \( -name '*.nro' -o -name '*.nsp' \) -print 2>/dev/null || true

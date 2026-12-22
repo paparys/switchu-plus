@@ -67,6 +67,9 @@ void FocusManager::setGrid(std::vector<Widget*> items, int cols) {
 
     if (m_items.empty()) {
         m_index = 0;
+        // Drop the old focused state so a widget removed by this rebuild
+        // cannot keep a focused look or Start prompt.
+        if (old) old->onFocusLost();
         return;
     }
 
@@ -78,8 +81,15 @@ void FocusManager::setGrid(std::vector<Widget*> items, int cols) {
     idx = std::min(idx, (int)m_items.size() - 1);
 
     m_index = std::max(idx, 0);
-    m_items[m_index]->onFocusGained();
     Widget* cur = current();
+    // A widget that is not part of the new grid (page change, filtered list)
+    // never receives onFocusLost from changeFocus(), so it would stay focused
+    // forever. Clear it before focusing the new current. A widget that stays
+    // in the list is restored by the caller through setFocus().
+    if (old && old != cur &&
+        std::find(m_items.begin(), m_items.end(), old) == m_items.end())
+        old->onFocusLost();
+    cur->onFocusGained();
     if (m_cb && old != cur)
         m_cb(old, cur);
 }
@@ -268,6 +278,7 @@ bool FocusManager::navigate(FocusDirection dir, Widget* root) {
 
     // 3) If no current focus, pick the first focusable
     if (!cur || !cur->isFocusable() || !cur->isVisible()) {
+        if (cur) cur->onFocusLost();
         m_items = focusables;
         m_index = 0;
         focusables[0]->onFocusGained();
@@ -286,15 +297,15 @@ bool FocusManager::navigate(FocusDirection dir, Widget* root) {
     // a coherent index and still emits focus-change callbacks correctly.
     Widget* prevCur = cur;
     m_items = focusables;
-    if (prevCur) {
-        auto it = std::find(m_items.begin(), m_items.end(), prevCur);
-        if (it != m_items.end()) {
-            m_index = (int)std::distance(m_items.begin(), it);
-        } else {
-            m_index = std::clamp(m_index, 0, std::max(0, (int)m_items.size() - 1));
-        }
+    auto it = std::find(m_items.begin(), m_items.end(), prevCur);
+    if (it != m_items.end()) {
+        m_index = (int)std::distance(m_items.begin(), it);
     } else {
-        m_index = std::clamp(m_index, 0, std::max(0, (int)m_items.size() - 1));
+        // prevCur left the focusable tree (detached page, hidden panel) and
+        // changeFocus() can never reach it. Release it and start from -1 so a
+        // clamped old index cannot match `next` and skip next->onFocusGained().
+        prevCur->onFocusLost();
+        m_index = -1;
     }
 
     changeFocusTo(next);

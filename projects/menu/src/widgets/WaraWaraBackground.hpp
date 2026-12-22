@@ -10,6 +10,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <future>
 #include <memory>
 #include <string>
 #include <utility>
@@ -140,6 +141,13 @@ public:
     // state, not a user preference.
     void setHeroCover(bool covered) { m_heroCover = covered; }
     bool heroCover() const { return m_heroCover; }
+    // Estimated relative luminance (0..1) of what the background stack paints,
+    // or -1 when no estimate exists. Chrome text goes white over a dark one.
+    float backdropLuminance() const;
+    // Switch HOME layout: flat light-grey walls with faint pinstripes, no
+    // wallpaper, gradient, shapes or specks.
+    void setSwitchHomeMode(bool enabled) { m_switchHomeMode = enabled; }
+    bool switchHomeMode() const { return m_switchHomeMode; }
     // Motion LOD for any scrolling surface: keep the shape bodies (rounded
     // squares drop to a quad after sustained motion), skip the translucent
     // highlight and edge passes, skip wallpaper blur taps after sustained
@@ -201,6 +209,8 @@ private:
     const nxui::Texture* activeWallpaperTexture() const;
     // True when a full-bleed wallpaper/cover image hides the gradient fill.
     bool backgroundCoversGradient() const;
+    // Mean brightness of the still wallpaper image, -1 when unknown.
+    float m_wallpaperLuma = -1.f;
     // True when drawWallpaper will actually put pixels on screen. A theme still
     // image can exist while imageOpacity keeps it invisible; that must not force
     // the animated gradient into its 55% wallpaper-tint mode.
@@ -217,6 +227,7 @@ private:
                             float width, float height) const;
     void drawBackgroundGradient(nxui::Renderer& ren, float alpha) const;
     void drawWallpaper(nxui::Renderer& ren, float opacityScale) const;
+    void drawHeroCoverBase(nxui::Renderer& ren) const;
     nxui::Rect backgroundImageRect() const;
     void drawShapeWithSymmetry(nxui::Renderer& ren, const Shape& s) const;
     void drawGlassShape(nxui::Renderer& ren, const Shape& s) const;
@@ -288,6 +299,7 @@ private:
     float m_driftPhase = 0.f;
     bool m_motionPaused = false;
     bool m_heroCover = false;
+    bool m_switchHomeMode = false;
     // Overlay scrolling holds the animated field; HOME carousel motion keeps
     // it live. LOD (blur/shapes) still uses scrollActive for both.
     bool fieldHoldActive() const { return m_scrollActive && !m_carouselActive; }
@@ -317,14 +329,23 @@ private:
     }
     bool loadSourcePixels(const std::string& path);
     bool bakeTreatment();
-    // Source pixels are kept only while a bake treatment is active, so the
-    // default look costs no extra heap.
+    struct TreatResult {
+        std::vector<std::uint8_t> rgba;
+        int w = 0;
+        int h = 0;
+        std::uint64_t generation = 0;
+    };
+    // Source pixels are kept while a bake treatment is active so slider drags
+    // do not re-read and re-decode the wallpaper on the render thread. They are
+    // released after a quiet spell and reloaded when a slider changes again.
     std::vector<std::uint8_t> m_sourceRgba;
-    std::vector<std::uint8_t> m_treatedRgba;
-    std::vector<std::uint8_t> m_treatScratch;
     int m_sourceW = 0;
     int m_sourceH = 0;
+    float m_sourceIdleSec = 0.f;
     bool m_treatDirty = false;
+    std::future<TreatResult> m_treatFuture;
+    bool m_treatInFlight = false;
+    std::uint64_t m_treatGeneration = 0;
     nxui::GpuDevice* m_gpu = nullptr;
     nxui::Renderer* m_ren = nullptr;
     std::chrono::steady_clock::time_point m_lastTreat{};

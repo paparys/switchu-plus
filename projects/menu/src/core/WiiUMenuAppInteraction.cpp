@@ -659,6 +659,10 @@ void WiiUMenuApp::bindEditActions(GlossyIcon* icon) {
 }
 
 void WiiUMenuApp::enterEditMode() {
+    // Switch HOME layout keeps the tile row fixed: icons cannot be moved by
+    // hand. Organizing stays available through System Settings > Home Screen.
+    if (switchHomeLayoutActive())
+        return;
     // A panel closing over HOME must not turn the first stray Y into edit mode.
     if (panelsOwnInput())
         return;
@@ -1476,7 +1480,7 @@ bool WiiUMenuApp::moveFocusedIcon(nxui::FocusDirection dir) {
 }
 
 void WiiUMenuApp::wireFocusCallback() {
-    focusManager().onFocusChanged([this](nxui::Widget*, nxui::Widget* cur) {
+    focusManager().onFocusChanged([this](nxui::Widget* prev, nxui::Widget* cur) {
         updateCursor();
         announceFocusedWidget(cur);
 
@@ -1486,13 +1490,27 @@ void WiiUMenuApp::wireFocusCallback() {
             (m_settings && m_settings->isActive()) ||
             (m_steamGridDbPicker && m_steamGridDbPicker->isActive()) ||
             (m_wallpaperPicker && m_wallpaperPicker->isActive()) ||
+            (m_localImagePicker && m_localImagePicker->isActive()) ||
             (m_userSelect && m_userSelect->isActive()))
             return;
 
         bool suppressSfx = m_suppressNextNavigateSfx;
         m_suppressNextNavigateSfx = false;
+        // Small directional pitch cue: moving right or up lands a touch
+        // brighter, left or down a touch warmer, so a run of steps has a shape.
+        float pitchBias = 0.f;
+        if (prev && cur && prev != cur) {
+            const nxui::Rect& a = prev->rect();
+            const nxui::Rect& b = cur->rect();
+            const float dx = (b.x + b.width * 0.5f) - (a.x + a.width * 0.5f);
+            const float dy = (b.y + b.height * 0.5f) - (a.y + a.height * 0.5f);
+            if (std::abs(dx) >= std::abs(dy) && std::abs(dx) > 2.f)
+                pitchBias = dx > 0.f ? 1.04f : 0.96f;
+            else if (std::abs(dy) > 2.f)
+                pitchBias = dy < 0.f ? 1.04f : 0.96f; // up is brighter
+        }
         if (!suppressSfx)
-            m_audio.playSfx(Sfx::Navigate);
+            m_audio.playSfx(Sfx::Navigate, pitchBias);
 
         if (cur && cur->tag() == "glossy_icon") {
             m_grid->focusManager().setFocus(cur);
@@ -1618,6 +1636,7 @@ bool WiiUMenuApp::isCurrentFocusableWidget(nxui::Widget* w) const {
     if (!w) return false;
     if (m_steamGridDbPicker && m_steamGridDbPicker.get() == w) return w->isFocusable();
     if (m_wallpaperPicker && m_wallpaperPicker.get() == w) return w->isFocusable();
+    if (m_localImagePicker && m_localImagePicker.get() == w) return w->isFocusable();
     if (m_textEntry && m_textEntry.get() == w) return w->isFocusable();
     if (m_quickSettings && m_quickSettings.get() == w) return w->isFocusable();
     if (m_themeShop && m_themeShop.get() == w) return w->isFocusable();
@@ -1733,6 +1752,8 @@ void WiiUMenuApp::closeActiveOverlays(bool closeFolders) {
         m_steamGridDbPicker->hide();
     if (m_wallpaperPicker && m_wallpaperPicker->isActive())
         m_wallpaperPicker->hide();
+    if (m_localImagePicker && m_localImagePicker->isActive())
+        m_localImagePicker->hide();
     // YouTube Music and Discord own the controller while open, so HOME (or any
     // other overlay sweep) must dismiss them like every other overlay. Restore
     // focus here rather than waiting for a deferred close callback: the panel
@@ -1822,6 +1843,8 @@ nxui::Widget* WiiUMenuApp::focusRoot() {
         return m_steamGridDbPicker.get();
     if (m_wallpaperPicker && m_wallpaperPicker->isActive())
         return m_wallpaperPicker.get();
+    if (m_localImagePicker && m_localImagePicker->isActive())
+        return m_localImagePicker.get();
     // Switube and Discord own the controller while they are on screen. Before
     // this they were bypassed and focus was forced back to the HOME root, so
     // B/D-pad/A moved the menu behind the panel instead of the panel itself.
@@ -2689,6 +2712,9 @@ void WiiUMenuApp::showGameContextMenu(GlossyIcon* icon) {
     m_gameOptions->onClearArtwork([this, titleId](GameOptionsScreen::ArtworkKind kind) {
         clearSteamGridDbArtwork(titleId, kind);
     });
+    m_gameOptions->onSelectLocalImage([this, titleId, title]() {
+        openLocalImagePickerForTitle(titleId, title);
+    });
     nxui::Rect anchor = icon->focusRect();
     if (anchor.width <= 0.f && m_grid)
         anchor = m_grid->focusedDisplayRect();
@@ -2901,11 +2927,7 @@ void WiiUMenuApp::showFolderContextMenu(std::uint32_t folderId) {
         if (m_config.folderStyle == clamped)
             return;
         m_config.folderStyle = clamped;
-        if (m_configSaveFuture.valid())
-            m_configSaveFuture.wait();
-        m_configSaveFuture = m_threadPool.submit([config = m_config]() {
-            config.save();
-        });
+        requestConfigSave();
         if (!m_grid)
             return;
         const auto& icons = m_grid->allIcons();
@@ -2921,21 +2943,13 @@ void WiiUMenuApp::showFolderContextMenu(std::uint32_t folderId) {
         if (m_config.folderDefaultView == clamped)
             return;
         m_config.folderDefaultView = clamped;
-        if (m_configSaveFuture.valid())
-            m_configSaveFuture.wait();
-        m_configSaveFuture = m_threadPool.submit([config = m_config]() {
-            config.save();
-        });
+        requestConfigSave();
     });
     m_folderOptions->onCoverChange([this](bool showCover) {
         if (m_config.folderShowCover == showCover)
             return;
         m_config.folderShowCover = showCover;
-        if (m_configSaveFuture.valid())
-            m_configSaveFuture.wait();
-        m_configSaveFuture = m_threadPool.submit([config = m_config]() {
-            config.save();
-        });
+        requestConfigSave();
         applyFolderCoversToIcons();
     });
     m_folderOptions->onCustomIconSelect([this, folderId, name]() {
@@ -3525,6 +3539,11 @@ void WiiUMenuApp::handleSystemAction(SysAction a) {
         }
         case SysAction::HomeButton: {
             DebugLog::log("[pump] HomeButton -> UI update");
+            // The title owned the display while it ran. Reacquire the vblank
+            // handle and re-arm the saved refresh-rate target so HOME resumes
+            // at the chosen pacing instead of stuttering at stale timing.
+            switchu::menu::refreshDisplayVsync();
+            app().setTargetRefreshRate(m_config.refreshRate);
             // The daemon keeps this menu activity alive while a title runs, so
             // an app closing or being suspended does not restart WiiUMenuApp
             // and never reaches setStartupStatus(). Queue the same forced GIF
@@ -3569,6 +3588,12 @@ void WiiUMenuApp::handleSystemAction(SysAction a) {
 void WiiUMenuApp::updateCursor() {
     if (!m_cursor)
         return;
+    // The launch animation draws directly over the live wallpaper; keep the
+    // focus ring hidden for its whole visible playback.
+    if (m_launchContentHidden) {
+        m_cursor->setVisible(false);
+        return;
+    }
     // Settled Lock must never show the ring — without a hero the Lock plane is
     // chrome-only, so a parked cursor reads as selection above the Lock.
     // Unlocking may park under the curtain only via forced teleport
@@ -3670,6 +3695,27 @@ void WiiUMenuApp::updateCursor() {
                 fr.height = h;
             }
             corner = icon->cornerRadius();
+        }
+        if (glossyFocus && !m_editMode) {
+            auto* icon = static_cast<GlossyIcon*>(cur);
+            if (icon->isCartridgeFace()) {
+                // Frame the drawn cartridge silhouette, not the square tile.
+                if (!outsideFitCursor) {
+                    const float fs = std::max(icon->focusScaleValue(),
+                                              icon->focusScaleTarget());
+                    if (fs > 1.001f) {
+                        const float w = fr.width * fs;
+                        const float h = fr.height * fs;
+                        fr.x += (fr.width - w) * 0.5f;
+                        fr.y += (fr.height - h) * 0.5f;
+                        fr.width = w;
+                        fr.height = h;
+                    }
+                }
+                fr = icon->cartridgeFaceRect(fr);
+                corner = icon->cartridgeFaceRadius(fr);
+                outsideFitCursor = true;
+            }
         }
         // The app carousel already owns the motion curve; attaching the ring
         // directly avoids a second easing curve that would visibly lag behind.

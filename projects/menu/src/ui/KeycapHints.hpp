@@ -45,15 +45,15 @@ inline float drawKeycap(nxui::Renderer& ren, nxui::Font* font,
     const float width = keycapWidth(font, key);
     if (!key.empty()) {
         ren.drawRoundedRect({x, y, width, kKeycapHeight},
-                            color.withAlpha(0.10f * alpha), kRadiusKeycap);
+                            color.withAlpha(0.16f * alpha), kRadiusKeycap);
         ren.drawRoundedRectOutline({x, y, width, kKeycapHeight},
-                                   color.withAlpha(0.28f * alpha),
+                                   color.withAlpha(0.40f * alpha),
                                    kRadiusKeycap, 1.f);
         const nxui::Vec2 keySize = font->measure(key);
         ren.drawText(key,
                      {x + (width - keySize.x * scale) * 0.5f,
                       y + (kKeycapHeight - keySize.y * scale) * 0.5f},
-                     font, color.withAlpha(0.92f * alpha), scale);
+                     font, color.withAlpha(0.96f * alpha), scale);
     }
 
     float result = key.empty() ? 0.f : width;
@@ -63,7 +63,7 @@ inline float drawKeycap(nxui::Renderer& ren, nxui::Font* font,
         ren.drawText(label,
                      {labelX,
                       y + (kKeycapHeight - labelSize.y * scale) * 0.5f},
-                     font, color.withAlpha(0.78f * alpha), scale);
+                     font, color.withAlpha(0.88f * alpha), scale);
         result = labelX + labelSize.x * scale - x;
     }
     return result;

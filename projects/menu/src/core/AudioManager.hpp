@@ -20,6 +20,7 @@ enum class Sfx {
     SliderDown,
     ConfirmPositive,
     Volume,
+    CartridgeClick,
 };
 
 enum class MusicRepeatMode {
@@ -40,7 +41,11 @@ struct MusicTrackInfo {
     // non-MP3 container. False for bitrate-guessed MP3 lengths — those are
     // unsafe inputs for Mix_SetMusicPosition on Switch.
     bool seekReliable = false;
-    std::vector<uint8_t> coverArt; // JPEG/PNG bytes from ID3 APIC when present
+    // JPEG/PNG bytes from the first ID3 APIC frame. Loaded on demand: a music
+    // library can hold hundreds of tracks, and keeping every embedded cover in
+    // RAM cost up to 2 MB per track for art nobody was looking at.
+    mutable std::vector<uint8_t> coverArt;
+    mutable bool coverArtLoaded = false;
 
     std::string displayTitle() const {
         if (!title.empty() && !artist.empty())
@@ -70,6 +75,7 @@ public:
     std::vector<std::string> playlistFilenames() const;
     std::vector<std::string> playlistOrderKeys() const;
     bool hasAlbumFolders() const;
+    std::uint64_t playlistRevision() const { return m_playlistRevision.load(); }
     const std::vector<uint8_t>* trackCoverArt(int index) const;
     const std::vector<uint8_t>* folderCoverArt(const std::string& albumFolder) const;
 
@@ -131,7 +137,9 @@ public:
 
     void loadSfx(Sfx id, const std::string& path);
     void clearSfx();
-    void playSfx(Sfx id);
+    // pitchBias (0 = random variant) steers variable-pitch cues to an
+    // absolute shade, e.g. >1 brighter for right/up focus moves.
+    void playSfx(Sfx id, float pitchBias = 0.f);
     void loadNamedSfx(const std::string& id, const std::string& path, float volumeScale = 1.f);
     void playNamedSfx(const std::string& id);
     // Unload clips that have not been played for a while. Registration is kept,
@@ -159,6 +167,7 @@ private:
     bool currentTrackIsMp3Unlocked() const;
     static std::string cleanedFilenameTitle(const std::string& filename);
     static void readMp3Metadata(const std::string& path, MusicTrackInfo& info);
+    static void readMp3CoverArt(const std::string& path, std::vector<uint8_t>& out);
     static bool pathLooksLikeMp3(const std::string& path);
     /// Reject MP4/AAC (ftyp…) and other non-decodable-on-Switch containers that
     /// are often mislabeled .mp3 — Mix_PlayMusic can soft-lock the console.
@@ -169,6 +178,7 @@ private:
     std::vector<MusicTrackInfo> m_trackInfos;
     std::unordered_map<std::string, std::vector<uint8_t>> m_folderCovers;
     std::vector<int> m_shuffleOrder;
+    std::atomic<std::uint64_t> m_playlistRevision{0};
     int   m_current = 0;
     float m_volume  = 0.5f;
     float m_musicFade = 1.f;
@@ -188,9 +198,10 @@ private:
     /// little on each play instead of sounding like one looped sample.
     static bool sfxVariesPitch(int key);
     /// Pitch variants for a registered clip, rendered on first use.
-    Mix_Chunk* selectPitchVariantUnlocked(int key);
+    Mix_Chunk* selectPitchVariantUnlocked(int key, float pitchBias = 0.f);
     static Mix_Chunk* renderPitchVariant(const Mix_Chunk& src, float pitch,
-                                         float lowPassHz);
+                                         float lowPassHz, int srcChannels,
+                                         float srcRate);
     void freeSfxVariantsUnlocked();
 
     std::mutex m_sfxMutex;

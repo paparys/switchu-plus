@@ -7,6 +7,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -273,20 +275,31 @@ Vec2 Font::measure(const std::string& text) const {
     // Measured with the base face so layout is stable no matter which raster
     // size happened to be cached for drawing; the cache keeps SDL_ttf off the
     // hot path for labels that are measured every frame.
+    ++m_measureClock;
     const auto cached = m_measureCache.find(text);
-    if (cached != m_measureCache.end())
-        return cached->second;
+    if (cached != m_measureCache.end()) {
+        cached->second.lastUse = m_measureClock;
+        return cached->second.size;
+    }
     int w = 0, h = 0;
     TTF_SizeUTF8(m_font, text.c_str(), &w, &h);
     const Vec2 size{(float)w, (float)h};
-    if (m_measureCache.size() >= 1024) {
-        // Drop a slice rather than the whole table: clearing it made every
-        // visible label re-measure through SDL_ttf on the very next frame.
-        auto it = m_measureCache.begin();
-        for (int i = 0; i < 256 && it != m_measureCache.end(); ++i)
-            it = m_measureCache.erase(it);
+    constexpr std::size_t kMeasureCacheMax = 1024;
+    if (m_measureCache.size() >= kMeasureCacheMax) {
+        // Drop only the least-recently-used slice. The old eviction erased an
+        // arbitrary 256 entries, so hot labels could vanish while short-lived
+        // ellipsize prefixes stayed. Keep the hot entries and free 64 slots.
+        constexpr std::size_t kEvict = 64;
+        std::vector<std::pair<std::uint64_t, const std::string*>> oldest;
+        oldest.reserve(m_measureCache.size());
+        for (const auto& entry : m_measureCache)
+            oldest.emplace_back(entry.second.lastUse, &entry.first);
+        std::nth_element(oldest.begin(), oldest.begin() + kEvict, oldest.end(),
+                         [](const auto& a, const auto& b) { return a.first < b.first; });
+        for (std::size_t i = 0; i < kEvict && i < oldest.size(); ++i)
+            m_measureCache.erase(*oldest[i].second);
     }
-    m_measureCache[text] = size;
+    m_measureCache[text] = MeasureEntry{size, m_measureClock};
     return size;
 }
 

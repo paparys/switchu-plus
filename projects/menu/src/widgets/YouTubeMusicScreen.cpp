@@ -5,8 +5,10 @@
 #include <nxui/core/I18n.hpp>
 #include <nxui/core/Texture.hpp>
 #include <switube/ipc_client.h>
+#include <switube/ipc_worker.hpp>
 #include <switube/status_cache.hpp>
 
+#include "core/DebugLog.hpp"
 #include "ui/ChromeTokens.hpp"
 
 #include <nlohmann/json.hpp>
@@ -484,6 +486,65 @@ void drawLoopGlyph(nxui::Renderer& ren, const nxui::Rect& r, const nxui::Color& 
                  {r.x + r.width * 0.36f, y1 + r.height * 0.20f}, c, t);
 }
 
+// Shared list geometry: drawRows and the touch handler read the same numbers.
+constexpr float kRowStep = 46.f;
+constexpr float kRowHeight = 42.f;
+
+// Shuffle mark: two crossing arrows, drawn with lines because the font has no
+// shuffle glyph.
+void drawShuffleGlyph(nxui::Renderer& ren, const nxui::Rect& r, const nxui::Color& c) {
+    const float t = std::max(1.6f, r.width * 0.11f);
+    const float y0 = r.y + r.height * 0.28f;
+    const float y1 = r.y + r.height * 0.72f;
+    const float head = r.width * 0.19f;
+    ren.drawLine({r.x + r.width * 0.10f, y0}, {r.x + r.width * 0.86f, y1}, c, t);
+    ren.drawLine({r.x + r.width * 0.10f, y1}, {r.x + r.width * 0.86f, y0}, c, t);
+    ren.drawLine({r.x + r.width * 0.86f, y0},
+                 {r.x + r.width * 0.86f - head, y0 - head * 0.55f}, c, t);
+    ren.drawLine({r.x + r.width * 0.86f, y0},
+                 {r.x + r.width * 0.86f - head, y0 + head * 0.55f}, c, t);
+    ren.drawLine({r.x + r.width * 0.86f, y1},
+                 {r.x + r.width * 0.86f - head, y1 - head * 0.55f}, c, t);
+    ren.drawLine({r.x + r.width * 0.86f, y1},
+                 {r.x + r.width * 0.86f - head, y1 + head * 0.55f}, c, t);
+}
+
+// Three bars that bounce while the song plays: the now-playing mark in the
+// list. On pause the bars rest at one height.
+void drawEqualizerGlyph(nxui::Renderer& ren, const nxui::Rect& r,
+                        const nxui::Color& c, float phase, bool moving) {
+    const float barW = std::max(2.f, r.width * 0.20f);
+    const float gap = (r.width - barW * 3.f) * 0.5f;
+    const float bottom = r.bottom();
+    for (int i = 0; i < 3; ++i) {
+        float level = 0.55f;
+        if (moving) {
+            const float wave =
+                std::sin(phase * 1.15f + static_cast<float>(i) * 1.9f);
+            level = 0.30f + 0.70f * (0.5f + 0.5f * wave);
+        } else if (i == 1) {
+            level = 0.90f;
+        }
+        const float h = std::max(3.f, r.height * level);
+        ren.drawRoundedRect({r.x + static_cast<float>(i) * (barW + gap),
+                             bottom - h, barW, h},
+                            c, barW * 0.5f);
+    }
+}
+
+// Dark ink on a bright accent fill, white ink on a dark one, so something drawn
+// on the accent always reads.
+nxui::Color inkOn(const nxui::Color& fill) {
+    const float lum = 0.299f * fill.r + 0.587f * fill.g + 0.114f * fill.b;
+    return lum > 0.62f ? nxui::Color(0.07f, 0.08f, 0.11f, 1.f)
+                       : nxui::Color(1.f, 1.f, 1.f, 1.f);
+}
+
+// True for the Downloads page row that starts a shuffled queue.
+bool isShuffleAllRow(const std::string& name, std::uint32_t kind) {
+    return kind == SwitubeBrowseItemKind_Track && name == "Shuffle all";
+}
+
 bool fileHasBytes(const std::string& path) {
     if (path.empty()) return false;
     struct stat st{};
@@ -554,7 +615,8 @@ YouTubeMusicScreen::YouTubeMusicScreen() {
 }
 
 YouTubeMusicScreen::~YouTubeMusicScreen() {
-    switubeIpcExit();
+    switube_status::setDownloadWatching(false);
+    switube_ipc::closeSession();
 }
 
 void YouTubeMusicScreen::show() {
@@ -593,7 +655,9 @@ void YouTubeMusicScreen::show() {
     m_hasLastRequest = false;
     m_downloadAvailable = false;
     m_downloadPolled = false;
+    m_lastPlaybackState = 0;
     m_downloadWatching = true;
+    m_downloadRequestPending = false;
     m_download = {};
     m_notice.clear();
     m_noticeTimer = 0.f;
@@ -613,11 +677,13 @@ void YouTubeMusicScreen::show() {
     m_languageSynced = false;
     m_languageAttempts = 0;
     m_languageRetryTimer = 0.f;
+    m_languagePushPending = false;
+    m_connectPending = false;
+    m_connectTimer = 0.f;
+    m_connectStalled = false;
+    ++m_connectGeneration;
     m_spinner = 0.f;
     connect();
-    m_pageOnline = m_connected && m_online;
-    if (m_connected)
-        loadHomeForSource();
     bindActions();
 }
 
@@ -628,7 +694,14 @@ void YouTubeMusicScreen::hide() {
     setFocusable(false);
     setVisible(false);
     // Leave the sysmodule playing: its whole point is background audio.
-    switubeIpcExit();
+    // The session close runs on the Switube worker after the queued commands,
+    // so a busy service cannot stall the menu on close.
+    ++m_connectGeneration;
+    m_connectPending = false;
+    m_languagePushPending = false;
+    m_downloadRequestPending = false;
+    switube_status::setDownloadWatching(false);
+    switube_ipc::closeSession();
     m_connected = false;
     auto& i18n = nxui::I18n::instance();
     if (!m_restoreLanguageTag.empty() &&
@@ -638,6 +711,9 @@ void YouTubeMusicScreen::hide() {
     m_restoreLanguageTag.clear();
     // No touch state survives a close, so a reopen starts clean.
     m_touchRow = -1;
+    m_touchTransport = -1;
+    m_touchButtonDown = false;
+    m_touchPlaylistsDown = false;
     m_listTouchRow = -1;
     m_cardFocus = -1;
     if (m_cb.onClosed) m_cb.onClosed();
@@ -666,17 +742,17 @@ void YouTubeMusicScreen::bindActions() {
     });
     addAction(static_cast<std::uint64_t>(nxui::Button::Plus), [this]() {
         if (!m_connected) return;
-        switubeIpcPlayPause();
+        switube_ipc::submitVoid([]() { switubeIpcPlayPause(); });
         if (m_cb.onActivate) m_cb.onActivate();
     });
     addAction(static_cast<std::uint64_t>(nxui::Button::L), [this]() {
         if (!m_connected) return;
-        switubeIpcPrevious();
+        switube_ipc::submitVoid([]() { switubeIpcPrevious(); });
         if (m_cb.onActivate) m_cb.onActivate();
     });
     addAction(static_cast<std::uint64_t>(nxui::Button::R), [this]() {
         if (!m_connected) return;
-        switubeIpcNext();
+        switube_ipc::submitVoid([]() { switubeIpcNext(); });
         if (m_cb.onActivate) m_cb.onActivate();
     });
     addAction(static_cast<std::uint64_t>(nxui::Button::ZL), [this]() {
@@ -699,6 +775,13 @@ void YouTubeMusicScreen::bindActions() {
 }
 
 void YouTubeMusicScreen::connect() {
+    // The service check, session open and version read run on the low-priority
+    // Switube worker. GetService can wait while the sysmodule is busy, so it
+    // must never run on the menu's render thread.
+    if (m_connectPending) return;
+    m_connectPending = true;
+    m_connectTimer = 0.f;
+    m_connectStalled = false;
     m_connected = false;
     m_statusSeen = false;
     m_onlineAvailable = false;
@@ -706,56 +789,74 @@ void YouTubeMusicScreen::connect() {
     m_capabilityMisses = 0;
     m_loadingTimer = 0.f;
     m_loadingTimedOut = false;
-    // Check registration first. GetService waits on SM when the sysmodule has
-    // not registered, which would freeze the menu on a first run where the
-    // boot flag is missing or the sysmodule is disabled.
-    if (!switubeIpcIsRegistered()) {
-        m_error = nxui::I18n::instance().tr(
-            "youtube.service_missing",
-            "The Switube background music service is not running. Install the Switube sysmodule from the SD package and reboot the console.");
-        return;
-    }
-    const Result rc = switubeIpcInitialize();
-    if (R_FAILED(rc)) {
-        m_error = serviceError(rc);
-        return;
-    }
-    std::uint32_t version = 0;
-    const Result versionRc = switubeIpcGetApiVersion(&version);
-    if (R_FAILED(versionRc)) {
-        switubeIpcExit();
-        m_error = serviceError(versionRc);
-        return;
-    }
-    if (version != SWITUBE_IPC_API_VERSION) {
-        switubeIpcExit();
-        m_error = nxui::I18n::instance().tr(
-            "youtube.version_mismatch",
-            "Switube and SwitchU use different YouTube Music versions. Update the Switube sysmodule.");
-        return;
-    }
-    std::uint64_t capabilities = 0;
-    if (R_SUCCEEDED(switubeIpcGetCapabilities(&capabilities))) {
-        m_onlineAvailable = (capabilities & SwitubeIpcCapability_OnlineBrowse) != 0;
-        m_downloadAvailable = (capabilities & SwitubeIpcCapability_Downloads) != 0;
-    }
-    if (!m_onlineAvailable)
-        m_online = false;
-    m_connected = true;
-    pushHighQuality();
-    syncContentLanguage();
-    m_retryTimer = 0.f;
+    const std::uint32_t gen = m_connectGeneration;
+    switube_ipc::submit([]() -> Result {
+        std::uint32_t version = 0;
+        const Result rc = switubeIpcGetApiVersion(&version);
+        if (R_FAILED(rc)) return rc;
+        if (version != SWITUBE_IPC_API_VERSION) return switube_ipc::kVersionMismatch;
+        return 0;
+    }, [this, gen](Result rc) {
+        if (!m_active || gen != m_connectGeneration) return;
+        m_connectPending = false;
+        auto fail = [this, rc](std::string message) {
+            DebugLog::log("[yt] connect failed rc=0x%08X", static_cast<unsigned>(rc));
+            m_error = std::move(message);
+            switube_ipc::submitVoid([]() { switubeIpcExit(); }, false);
+        };
+        if (rc == switube_ipc::kServiceMissing) {
+            fail(nxui::I18n::instance().tr(
+                "youtube.service_missing",
+                "The Switube background music service is not running. Install the Switube sysmodule from the SD package and reboot the console."));
+            return;
+        }
+        if (rc == switube_ipc::kVersionMismatch) {
+            fail(nxui::I18n::instance().tr(
+                "youtube.version_mismatch",
+                "Switube and SwitchU use different YouTube Music versions. Update the Switube sysmodule."));
+            return;
+        }
+        if (R_FAILED(rc)) {
+            fail(serviceError(rc));
+            return;
+        }
+        m_connected = true;
+        DebugLog::log("[yt] connected");
+        pushHighQuality();
+        syncContentLanguage();
+        m_retryTimer = 0.f;
+        uint64_t caps = 0;
+        const bool capsKnown = switube_status::capabilities(caps);
+        if (capsKnown) {
+            const bool online = refreshOnlineCapability();
+            DebugLog::log("[yt] caps online=%d download=%d", online ? 1 : 0,
+                          m_downloadAvailable ? 1 : 0);
+            if (!online) m_online = false;
+            m_capabilityTimer = 0.f;
+            if (m_rows.empty()) loadHomeForSource();
+        } else {
+            // The poller has not published capabilities yet: wait briefly for it
+            // instead of loading the local page and switching a moment later.
+            m_capabilityTimer = 1.4f;
+        }
+    });
 }
 
 void YouTubeMusicScreen::pushHighQuality() {
     if (!m_connected) return;
     // Command 19 is part of the 1.0 API, so an older sysmodule accepts it too.
-    switubeIpcSetAudioQuality(m_highQuality);
+    const bool high = m_highQuality;
+    switube_ipc::submitVoid([high]() { switubeIpcSetAudioQuality(high); });
 }
 
 bool YouTubeMusicScreen::clearSavedPlaylistEdits() {
     std::remove(kPlaylistEditPath);
     return true;
+}
+
+std::string YouTubeMusicScreen::coverPathFor(const std::string& title,
+                                            const std::string& artist) {
+    return findCoverPath(title, artist);
 }
 
 void YouTubeMusicScreen::setGameMuteEnabled(bool on) {
@@ -772,18 +873,28 @@ void YouTubeMusicScreen::setGameMuteEnabled(bool on) {
 }
 
 void YouTubeMusicScreen::syncContentLanguage() {
-    if (!m_connected || m_languageSynced || m_languageAttempts >= 6) return;
+    if (!m_connected || m_languageSynced || m_languageAttempts >= 6 ||
+        m_languagePushPending)
+        return;
     ++m_languageAttempts;
     pushContentLanguage();
 }
 
 void YouTubeMusicScreen::pushContentLanguage() {
-    if (!m_connected) return;
+    if (!m_connected || m_languagePushPending) return;
     const std::string tag = nxui::I18n::instance().activeLanguageTag();
     // The sysmodule registers its service before the backend accepts
     // commands, so a startup attempt can fail; update() retries it briefly.
-    const Result rc = switubeIpcSetLanguage(tag.empty() ? "en-US" : tag.c_str());
-    if (R_SUCCEEDED(rc)) m_languageSynced = true;
+    // The call runs on the Switube worker so a busy service cannot stall a frame.
+    m_languagePushPending = true;
+    const std::uint32_t gen = m_connectGeneration;
+    switube_ipc::submit([tag]() {
+        return switubeIpcSetLanguage(tag.empty() ? "en-US" : tag.c_str());
+    }, [this, gen](Result rc) {
+        m_languagePushPending = false;
+        if (!m_active || gen != m_connectGeneration) return;
+        if (R_SUCCEEDED(rc)) m_languageSynced = true;
+    });
 }
 
 std::string YouTubeMusicScreen::serviceError(Result rc) const {
@@ -814,20 +925,16 @@ void YouTubeMusicScreen::loadPage(SwitubeIpcCommand command, std::uint64_t gener
         command == SwitubeIpcCommand_BrowseOnlineSearch) {
         pushContentLanguage();
     }
-    Result rc = 0;
     switch (command) {
         case SwitubeIpcCommand_BrowseHome:
             m_online = false;
             m_pageOnline = false;
             m_pageSearch = false;
-            rc = switubeIpcBrowseHome();
             break;
-        case SwitubeIpcCommand_BrowseLibrary: rc = switubeIpcBrowseLibrary(); break;
         case SwitubeIpcCommand_BrowseSearch:
             m_online = false;
             m_pageOnline = false;
             m_pageSearch = true;
-            rc = switubeIpcBrowseSearch(query.c_str());
             break;
         case SwitubeIpcCommand_BrowseOnlineHome:
             if (!m_onlineAvailable) {
@@ -837,7 +944,6 @@ void YouTubeMusicScreen::loadPage(SwitubeIpcCommand command, std::uint64_t gener
             m_online = true;
             m_pageOnline = true;
             m_pageSearch = false;
-            rc = switubeIpcBrowseOnlineHome();
             break;
         case SwitubeIpcCommand_BrowseOnlineSearch:
             if (!m_onlineAvailable) {
@@ -847,18 +953,8 @@ void YouTubeMusicScreen::loadPage(SwitubeIpcCommand command, std::uint64_t gener
             m_online = true;
             m_pageOnline = true;
             m_pageSearch = true;
-            rc = switubeIpcBrowseOnlineSearch(query.c_str());
             break;
-        case SwitubeIpcCommand_BrowseOpen: rc = switubeIpcBrowseOpen(generation, index); break;
-        case SwitubeIpcCommand_BrowseBack: rc = switubeIpcBrowseBack(generation); break;
-        case SwitubeIpcCommand_BrowsePlay: rc = switubeIpcBrowsePlay(generation, index); break;
-        case SwitubeIpcCommand_BrowseCurrentPlaylist: rc = switubeIpcBrowseCurrentPlaylist(); break;
-        case SwitubeIpcCommand_BrowseQueue: rc = switubeIpcBrowseQueue(); break;
         default: break;
-    }
-    if (R_FAILED(rc)) {
-        m_error = serviceError(rc);
-        return;
     }
     m_lastCommand = command;
     m_lastGeneration = generation;
@@ -870,6 +966,34 @@ void YouTubeMusicScreen::loadPage(SwitubeIpcCommand command, std::uint64_t gener
     m_pollTimer = 0.f;
     m_loadingTimer = 0.f;
     m_loadingTimedOut = false;
+    // Browse commands run in order on the low-priority Switube worker. The
+    // poller thread then reports the page, so drawing never waits on the service.
+    const std::uint32_t gen = m_connectGeneration;
+    switube_ipc::submit([command, generation, index, query]() -> Result {
+        switch (command) {
+            case SwitubeIpcCommand_BrowseHome: return switubeIpcBrowseHome();
+            case SwitubeIpcCommand_BrowseLibrary: return switubeIpcBrowseLibrary();
+            case SwitubeIpcCommand_BrowseSearch: return switubeIpcBrowseSearch(query.c_str());
+            case SwitubeIpcCommand_BrowseOnlineHome: return switubeIpcBrowseOnlineHome();
+            case SwitubeIpcCommand_BrowseOnlineSearch: return switubeIpcBrowseOnlineSearch(query.c_str());
+            case SwitubeIpcCommand_BrowseOpen: return switubeIpcBrowseOpen(generation, index);
+            case SwitubeIpcCommand_BrowseBack: return switubeIpcBrowseBack(generation);
+            case SwitubeIpcCommand_BrowsePlay: return switubeIpcBrowsePlay(generation, index);
+            case SwitubeIpcCommand_BrowseCurrentPlaylist: return switubeIpcBrowseCurrentPlaylist();
+            case SwitubeIpcCommand_BrowseQueue: return switubeIpcBrowseQueue();
+            default: return 0;
+        }
+    }, [this, gen, command](Result rc) {
+        DebugLog::log("[yt] browse cmd=%u rc=0x%08X", static_cast<unsigned>(command),
+                      static_cast<unsigned>(rc));
+        if (!m_active || gen != m_connectGeneration) return;
+        if (R_SUCCEEDED(rc)) return;
+        m_error = serviceError(rc);
+        m_loadingTimer = 0.f;
+        // Keep this failure on screen: the loading timer must not replace it
+        // with the timeout text while the page state is still unset.
+        m_loadingTimedOut = true;
+    });
 }
 
 void YouTubeMusicScreen::search(const std::string& query) {
@@ -1172,28 +1296,47 @@ void YouTubeMusicScreen::downloadSelected() {
                5.f);
         return;
     }
-    const Result rc = switubeIpcDownloadTrack(row.generation, row.index);
-    if (R_FAILED(rc)) {
-        notice(serviceError(rc), 6.f);
-        return;
-    }
+    const std::uint64_t generation = row.generation;
+    const std::uint32_t index = row.index;
+    const std::uint32_t gen = m_connectGeneration;
+    m_downloadRequestPending = true;
+    switube_ipc::submit([generation, index]() {
+        return switubeIpcDownloadTrack(generation, index);
+    }, [this, gen](Result rc) {
+        if (!m_active || gen != m_connectGeneration) return;
+        m_downloadRequestPending = false;
+        if (R_FAILED(rc)) {
+            m_notice = serviceError(rc);
+            m_noticeTimer = 6.f;
+            m_downloadWatching = false;
+            switube_status::setDownloadWatching(false);
+            return;
+        }
+        // The request has reached the service: drop any older cached download
+        // state so the next poll reports this save only.
+        switube_status::invalidateDownload();
+    });
     m_notice.clear();
     m_noticeTimer = 0.f;
-    // Show the button in its busy state right away; the next poll reports the
-    // real progress from the sysmodule.
+    // Show the button in its busy state right away; the poller cache reports
+    // the real progress from the sysmodule.
     m_download = {};
     m_download.struct_size = sizeof(m_download);
     m_download.abi_version = SWITUBE_IPC_DOWNLOAD_ABI_VERSION;
     m_download.state = SwitubeIpcDownloadState_Queued;
     m_downloadWatching = true;
+    switube_status::setDownloadWatching(true);
 }
 
 void YouTubeMusicScreen::pollDownload() {
-    // Only a running save needs live progress. Without this guard the screen
-    // adds a third IPC call every 300 ms forever, next to status and page.
-    if (!m_downloadAvailable || !m_connected || !m_downloadWatching) return;
+    // Only a running save needs live progress. The status poller reads the
+    // download state together with its other calls, so the screen never adds
+    // an IPC call on the render thread.
+    const bool want = m_downloadAvailable && m_connected && m_downloadWatching;
+    switube_status::setDownloadWatching(want);
+    if (!want || m_downloadRequestPending) return;
     SwitubeIpcDownload status{};
-    if (R_FAILED(switubeIpcGetDownloadStatus(&status))) return;
+    if (!switube_status::download(status)) return;
     if (status.struct_size != sizeof(status) ||
         status.abi_version != SWITUBE_IPC_DOWNLOAD_ABI_VERSION)
         return;
@@ -1209,12 +1352,13 @@ void YouTubeMusicScreen::pollDownload() {
     }
     if (status.state == previous) return;
     const std::string title = boundedString(status.title, sizeof(status.title));
-    if (status.state == SwitubeIpcDownloadState_Error) {
-        // A refused second request must not hide that a song is still saving.
-        const std::uint32_t kept = previous;
-        if (kept == SwitubeIpcDownloadState_Downloading ||
-            kept == SwitubeIpcDownloadState_Queued)
-            m_download.state = kept;
+    if (status.state == SwitubeIpcDownloadState_Error &&
+        (previous == SwitubeIpcDownloadState_Downloading ||
+         previous == SwitubeIpcDownloadState_Queued)) {
+        // The error can be a refused second request while another song still
+        // saves. Keep the Error state so the download button is free again,
+        // and read once more: a real save reports Downloading on that poll.
+        m_downloadWatching = true;
     }
     if (status.state == SwitubeIpcDownloadState_Ready) {
         m_notice = nxui::I18n::instance().tr("youtube.download_saved",
@@ -1258,12 +1402,15 @@ void YouTubeMusicScreen::cycleRepeat() {
         (m_status.flags & SwitubeStatusFlag_RepeatAll) != 0 ? SwitubeRepeatMode_One
         : (m_status.flags & SwitubeStatusFlag_RepeatOne) != 0 ? SwitubeRepeatMode_Off
                                                              : SwitubeRepeatMode_All;
-    const Result rc = switubeIpcSetRepeatMode(next);
-    if (R_FAILED(rc)) {
-        m_notice = serviceError(rc);
-        m_noticeTimer = 6.f;
-        return;
-    }
+    const std::uint32_t gen = m_connectGeneration;
+    switube_ipc::submit([next]() { return switubeIpcSetRepeatMode(next); },
+        [this, gen](Result rc) {
+            if (!m_active || gen != m_connectGeneration) return;
+            if (R_FAILED(rc)) {
+                m_notice = serviceError(rc);
+                m_noticeTimer = 6.f;
+            }
+        });
     m_status.flags &= ~(SwitubeStatusFlag_RepeatAll | SwitubeStatusFlag_RepeatOne);
     if (next == SwitubeRepeatMode_All)
         m_status.flags |= SwitubeStatusFlag_RepeatAll;
@@ -1748,15 +1895,22 @@ void YouTubeMusicScreen::playSavedPlaylist(const std::string& key) {
         m_noticeTimer = 6.f;
         return;
     }
-    const Result rc = switubeIpcPlayPlaylist();
-    if (R_FAILED(rc)) {
-        m_notice = i18n.tr(
-            "youtube.playlist_needs_update",
-            "Playlist playback needs the updated Switube sysmodule from the SD package.");
-        m_noticeTimer = 7.f;
-        return;
-    }
-    switubeIpcSetRepeatMode(loop ? SwitubeRepeatMode_All : SwitubeRepeatMode_Off);
+    const std::uint32_t gen = m_connectGeneration;
+    switube_ipc::submit([loop]() -> Result {
+        const Result rc = switubeIpcPlayPlaylist();
+        if (R_SUCCEEDED(rc))
+            (void)switubeIpcSetRepeatMode(loop ? SwitubeRepeatMode_All
+                                               : SwitubeRepeatMode_Off);
+        return rc;
+    }, [this, gen](Result rc) {
+        if (!m_active || gen != m_connectGeneration) return;
+        if (R_FAILED(rc)) {
+            m_notice = nxui::I18n::instance().tr(
+                "youtube.playlist_needs_update",
+                "Playlist playback needs the updated Switube sysmodule from the SD package.");
+            m_noticeTimer = 7.f;
+        }
+    });
     m_status.flags &= ~(SwitubeStatusFlag_RepeatAll | SwitubeStatusFlag_RepeatOne);
     if (loop) m_status.flags |= SwitubeStatusFlag_RepeatAll;
     m_runningName = name;
@@ -1793,8 +1947,10 @@ void YouTubeMusicScreen::togglePlaylistLoop() {
             }
         }
         if (!ids.empty() && writeRunningPlaylist(name, loop, ids)) {
-            switubeIpcSetRepeatMode(loop ? SwitubeRepeatMode_All
-                                         : SwitubeRepeatMode_Off);
+            const SwitubeRepeatMode mode = loop ? SwitubeRepeatMode_All
+                                                : SwitubeRepeatMode_Off;
+            if (m_connected)
+                switube_ipc::submitVoid([mode]() { switubeIpcSetRepeatMode(mode); });
             m_runningLoop = loop;
             m_status.flags &=
                 ~(SwitubeStatusFlag_RepeatAll | SwitubeStatusFlag_RepeatOne);
@@ -1839,27 +1995,29 @@ YouTubeMusicScreen::Palette YouTubeMusicScreen::palette() const {
 }
 
 nxui::Rect YouTubeMusicScreen::headerBarRect(const nxui::Rect& panel) const {
-    return {panel.x + 24.f, panel.y + 20.f, panel.width - 48.f, 56.f};
+    return {panel.x + 24.f, panel.y + 18.f, panel.width - 48.f, 54.f};
 }
 
 nxui::Rect YouTubeMusicScreen::searchStripRect(const nxui::Rect& panel) const {
-    return {panel.x + 24.f, panel.y + 86.f, panel.width - 48.f, 34.f};
+    return {panel.x + 24.f, panel.y + 80.f, panel.width - 48.f, 38.f};
 }
 
 nxui::Rect YouTubeMusicScreen::footerBarRect(const nxui::Rect& panel) const {
-    return {panel.x + 24.f, panel.y + panel.height - 46.f, panel.width - 48.f, 32.f};
+    return {panel.x + 24.f, panel.y + panel.height - 48.f, panel.width - 48.f, 34.f};
 }
 
 nxui::Rect YouTubeMusicScreen::listAreaRect(const nxui::Rect& panel) const {
-    const float top = panel.y + 170.f;
-    const float bottom = footerBarRect(panel).y - 16.f;
-    return {panel.x + 24.f, top, 690.f, bottom - top};
+    // Eight rows: the gap under the list holds the notice pill, so a notice
+    // never covers a song row.
+    return {panel.x + 24.f, panel.y + 162.f, 664.f, kRowStep * 8.f};
 }
 
 nxui::Rect YouTubeMusicScreen::nowPlayingCardRect(const nxui::Rect& panel) const {
     const nxui::Rect list = listAreaRect(panel);
-    const float x = list.right() + 24.f;
-    return {x, list.y, panel.right() - 24.f - x, list.height};
+    const float x = list.right() + 20.f;
+    const float top = panel.y + 126.f;
+    const float bottom = footerBarRect(panel).y - 14.f;
+    return {x, top, panel.right() - 24.f - x, bottom - top};
 }
 
 nxui::Rect YouTubeMusicScreen::modalCardRect(const nxui::Rect& panel) const {
@@ -1996,12 +2154,15 @@ void YouTubeMusicScreen::drawNoticeLine(nxui::Renderer& ren,
     if (m_notice.empty() || m_noticeTimer <= 0.f) return;
     const Palette p = palette();
     const nxui::Rect footer = footerBarRect(panel);
+    const nxui::Rect list = listAreaRect(panel);
     const float alpha = std::clamp(m_noticeTimer, 0.f, 1.f);
     const std::string text =
-        fitText(m_smallFont, m_notice, panel.width - 120.f, 0.70f);
+        fitText(m_smallFont, m_notice, list.width - 52.f, 0.70f);
     const float w = m_smallFont ? m_smallFont->measure(text).x * 0.70f : 0.f;
-    const nxui::Rect pill{panel.x + panel.width * 0.5f - (w + 32.f) * 0.5f,
-                          footer.y - 30.f, w + 32.f, 24.f};
+    // Centred under the song list, in the gap above the footer rail, so a
+    // notice never covers a row or the player card.
+    const nxui::Rect pill{list.x + (list.width - 12.f) * 0.5f - (w + 32.f) * 0.5f,
+                          footer.y - 32.f, w + 32.f, 24.f};
     ren.drawRoundedRect(pill, withAlpha(p.surface, 0.92f * alpha),
                         pill.height * 0.5f);
     ren.drawRoundedRectOutline(pill, withAlpha(p.accent, 0.40f * alpha),
@@ -2078,7 +2239,7 @@ nxui::Rect YouTubeMusicScreen::headerPillRect(const nxui::Rect& panel) const {
     // the label, an 8 px gap, the "ZL" key cap and a 14 px right pad.
     const float keyW = m_smallFont ? m_smallFont->measure("ZL").x * 0.58f : 0.f;
     const float width = 32.f + w + 8.f + keyW + 14.f;
-    return {bar.right() - 16.f - width, bar.y + 14.f, width, 28.f};
+    return {bar.right() - 16.f - width, bar.y + 13.f, width, 28.f};
 }
 
 nxui::Rect YouTubeMusicScreen::chooserCardRect(const nxui::Rect& panel) const {
@@ -2310,6 +2471,18 @@ nxui::Rect YouTubeMusicScreen::playlistsButtonRect(const nxui::Rect& panel) cons
     return {add.right() + 10.f, add.y, add.width, add.height};
 }
 
+nxui::Rect YouTubeMusicScreen::transportButtonRect(const nxui::Rect& panel,
+                                                   int index) const {
+    // Three buttons on the same centre line: previous and next are small
+    // circles, play/pause is the larger one in the middle.
+    const nxui::Rect card = nowPlayingCardRect(panel);
+    const float cx = card.x + card.width * 0.5f;
+    const float cy = card.y + 326.f;
+    if (index == 1) return {cx - 26.f, cy - 26.f, 52.f, 52.f};
+    const float offset = index == 0 ? -62.f : 62.f;
+    return {cx + offset - 19.f, cy - 19.f, 38.f, 38.f};
+}
+
 void YouTubeMusicScreen::openPlaylistsPanel() {
     auto& i18n = nxui::I18n::instance();
     loadPlaylistEdits();
@@ -2384,9 +2557,11 @@ void YouTubeMusicScreen::togglePlaylistLoopFor(const std::string& key) {
             }
         }
         if (!ids.empty()) writeRunningPlaylist(playlistLabel(key), loop, ids);
-        if (m_connected)
-            switubeIpcSetRepeatMode(loop ? SwitubeRepeatMode_All
-                                         : SwitubeRepeatMode_Off);
+        if (m_connected) {
+            const SwitubeRepeatMode mode = loop ? SwitubeRepeatMode_All
+                                                : SwitubeRepeatMode_Off;
+            switube_ipc::submitVoid([mode]() { switubeIpcSetRepeatMode(mode); });
+        }
         m_status.flags &= ~(SwitubeStatusFlag_RepeatAll | SwitubeStatusFlag_RepeatOne);
         if (loop) m_status.flags |= SwitubeStatusFlag_RepeatAll;
         m_runningLoop = loop;
@@ -2449,6 +2624,7 @@ void YouTubeMusicScreen::handleTouch(nxui::Input& input) {
         m_touchButtonDown = false;
         m_touchPlaylistsDown = false;
         m_touchRow = -1;
+        m_touchTransport = -1;
         m_touchStartX = input.touchX();
         m_touchStartY = input.touchY();
         if (m_dlPickerOpen) {
@@ -2503,12 +2679,24 @@ void YouTubeMusicScreen::handleTouch(nxui::Input& input) {
                        .expanded(6.f)
                        .contains(input.touchX(), input.touchY())) {
             m_touchButtonDown = true;
+        } else if (transportButtonRect(panel, 0)
+                       .expanded(4.f)
+                       .contains(input.touchX(), input.touchY())) {
+            m_touchTransport = 0;
+        } else if (transportButtonRect(panel, 1)
+                       .expanded(4.f)
+                       .contains(input.touchX(), input.touchY())) {
+            m_touchTransport = 1;
+        } else if (transportButtonRect(panel, 2)
+                       .expanded(4.f)
+                       .contains(input.touchX(), input.touchY())) {
+            m_touchTransport = 2;
         } else {
             // Song rows: remember the row under the finger. A tap selects it,
             // a vertical drag scrolls, and nothing opens on one tap.
             const nxui::Rect list = listAreaRect(panel);
             if (list.contains(input.touchX(), input.touchY())) {
-                constexpr float rowStep = 46.f;
+                constexpr float rowStep = kRowStep;
                 const int line = static_cast<int>((input.touchY() - list.y) / rowStep);
                 const int index = m_scroll + line;
                 if (index >= 0 && index < static_cast<int>(m_rows.size()))
@@ -2576,9 +2764,21 @@ void YouTubeMusicScreen::handleTouch(nxui::Input& input) {
             // Every panel closes on a tap outside its card.
             m_toolsOpen = false;
         }
+    } else if (tap && m_touchTransport >= 0) {
+        // Transport buttons on the player card: the same commands as L, + and R.
+        if (m_connected) {
+            if (m_touchTransport == 0) {
+                switube_ipc::submitVoid([]() { switubeIpcPrevious(); });
+            } else if (m_touchTransport == 1) {
+                switube_ipc::submitVoid([]() { switubeIpcPlayPause(); });
+            } else {
+                switube_ipc::submitVoid([]() { switubeIpcNext(); });
+            }
+            if (m_cb.onActivate) m_cb.onActivate();
+        }
     } else if (m_listTouchRow >= 0 && std::fabs(dy) > 18.f) {
         // A vertical drag scrolls the list instead of selecting.
-        constexpr float rowStep = 46.f;
+        constexpr float rowStep = kRowStep;
         const int count = static_cast<int>(m_rows.size());
         if (count > 0) {
             const int delta = static_cast<int>(std::lround(dy / rowStep));
@@ -2614,6 +2814,7 @@ void YouTubeMusicScreen::handleTouch(nxui::Input& input) {
     m_touchButtonDown = false;
     m_touchPlaylistsDown = false;
     m_touchRow = -1;
+    m_touchTransport = -1;
     m_listTouchRow = -1;
 }
 
@@ -2696,6 +2897,9 @@ void YouTubeMusicScreen::refreshPage() {
     if (m_header.state == SwitubeBrowseState_Error) {
         const std::string message = boundedString(m_header.message,
                                                   sizeof(m_header.message));
+        DebugLog::log("[yt] page error gen=%llu msg=%s",
+                      static_cast<unsigned long long>(m_header.generation),
+                      message.c_str());
         m_error = message.empty()
             ? nxui::I18n::instance().tr("youtube.page_error",
                                         "Switube could not read this page.")
@@ -2709,6 +2913,11 @@ void YouTubeMusicScreen::refreshPage() {
     const bool changed = m_header.generation != m_pageGeneration ||
                          m_header.state != m_pageState;
     if (!changed || m_header.state != SwitubeBrowseState_Ready) {
+        if (changed) {
+            DebugLog::log("[yt] page state=%u gen=%llu",
+                          static_cast<unsigned>(m_header.state),
+                          static_cast<unsigned long long>(m_header.generation));
+        }
         m_pageGeneration = m_header.generation;
         m_pageState = m_header.state;
         return;
@@ -2808,12 +3017,20 @@ void YouTubeMusicScreen::refreshPage() {
     // still reaches the search row.
     if (m_selected == 0 && m_rows.size() > 1 && m_rows.front().searchRow)
         m_selected = 1;
+    // On the Downloads page the first item is "Shuffle all". Start on the first
+    // real song instead, so A plays the song under the cursor and not a
+    // shuffled library.
+    if (m_selected == 1 && m_rows.size() > 2 &&
+        isShuffleAllRow(m_rows[1].name, m_rows[1].kind))
+        m_selected = 2;
     m_scroll = std::clamp(m_scroll, 0, std::max(0, static_cast<int>(m_rows.size()) - 11));
     // A new page starts where it belongs; only in-page moves animate.
     m_scrollAnim = static_cast<float>(m_scroll);
     m_error.clear();
     m_loadingTimer = 0.f;
     m_loadingTimedOut = false;
+    DebugLog::log("[yt] page ready rows=%u online=%d",
+                  static_cast<unsigned>(m_rows.size()), m_pageOnline ? 1 : 0);
 }
 
 void YouTubeMusicScreen::poll() {
@@ -2826,7 +3043,9 @@ void YouTubeMusicScreen::poll() {
         // reconnect instead of showing the last song forever.
         if (m_statusSeen) {
             m_statusSeen = false;
-            switubeIpcExit();
+            ++m_connectGeneration;
+            m_connectPending = false;
+            switube_ipc::closeSession();
             m_connected = false;
         }
         return;
@@ -2837,10 +3056,16 @@ void YouTubeMusicScreen::poll() {
     if ((m_status.flags & SwitubeStatusFlag_HasTrack) != 0) {
         const std::string seen = boundedString(m_status.title, sizeof(m_status.title));
         if (!seen.empty() && seen != m_lastSeenTitle) {
+            const bool firstRead = m_lastSeenTitle.empty();
             m_lastSeenTitle = seen;
             if (m_cb.onTrackSeen)
                 m_cb.onTrackSeen(seen, boundedString(m_status.artist,
                                                      sizeof(m_status.artist)));
+            // The first read of an open is the song that already played. Only a
+            // later change is a new song, so the card never repeats on open.
+            if (!firstRead && m_cb.onTrackChanged)
+                m_cb.onTrackChanged(seen, boundedString(m_status.artist,
+                                                        sizeof(m_status.artist)));
         }
     }
     if (m_status.struct_size != sizeof(SwitubeIpcStatus) ||
@@ -2849,6 +3074,14 @@ void YouTubeMusicScreen::poll() {
             "youtube.bad_status", "Switube returned an incompatible player status.");
         return;
     }
+    if (m_status.playback_state == SwitubePlaybackState_Error &&
+        m_lastPlaybackState != SwitubePlaybackState_Error) {
+        m_notice = nxui::I18n::instance().tr(
+            "youtube.play_error_hint",
+            "This song could not play. Press + to try it again.");
+        m_noticeTimer = 8.f;
+    }
+    m_lastPlaybackState = m_status.playback_state;
     refreshPage();
     pollDownload();
 }
@@ -2860,20 +3093,6 @@ void YouTubeMusicScreen::update(float dt) {
     // no frame ever waits on the SD card.
     refreshRunningPlaylist(dt);
     m_spinner += dt * 5.f;
-    // The cover turns only while sound plays and stops where it is on pause,
-    // so the disc reads as a record that is spinning with the song.
-    const bool turning =
-        m_status.playback_state == SwitubePlaybackState_Playing ||
-        m_status.playback_state == SwitubePlaybackState_Buffering;
-    // A real turntable eases in and out, so the speed ramps to 2.2 rad/s while
-    // sound plays and slows to a stop on pause. The angle keeps its value, so
-    // the disc stops where it is.
-    const float discTarget = turning ? 2.2f : 0.f;
-    m_discSpin += (discTarget - m_discSpin) * std::min(1.f, dt * 3.f);
-    if (m_discSpin > 0.002f) {
-        m_discAngle += dt * m_discSpin;
-        while (m_discAngle > 6.2831853f) m_discAngle -= 6.2831853f;
-    }
     // Eased list scroll: the highlight glides to its row instead of jumping.
     m_scrollAnim += (static_cast<float>(m_scroll) - m_scrollAnim) *
                     std::min(1.f, dt * 9.f);
@@ -2883,10 +3102,27 @@ void YouTubeMusicScreen::update(float dt) {
         poll();
     }
     if (!m_connected) {
+        if (m_connectPending) {
+            // A reply that never comes must not leave the screen on
+            // "Loading..." forever. Drop this attempt after 5 seconds, show
+            // the error, and wait for A to retry.
+            m_connectTimer += dt;
+            if (m_connectTimer >= 5.f) {
+                m_connectTimer = 0.f;
+                m_connectPending = false;
+                m_connectStalled = true;
+                ++m_connectGeneration;
+                switube_ipc::closeSession();
+                m_error = nxui::I18n::instance().tr(
+                    "youtube.timeout",
+                    "YouTube Music is taking too long to respond. Check the connection.");
+                DebugLog::log("[yt] connect timed out");
+            }
+        }
         // A sysmodule can take a moment to register at boot. Check again
         // without ever blocking the menu's frame.
         m_retryTimer += dt;
-        if (m_retryTimer >= 2.f) {
+        if (m_retryTimer >= 2.f && !m_connectStalled) {
             m_retryTimer = 0.f;
             connect();
             if (m_connected && m_rows.empty())
@@ -2947,6 +3183,24 @@ void YouTubeMusicScreen::update(float dt) {
     const bool loading = m_connected &&
         (m_pageState == 0xFFFFFFFFu || m_header.state == SwitubeBrowseState_Loading);
     if (loading) {
+        // A slow or unreachable YouTube must not hold the whole screen on
+        // "Loading...". The sysmodule gives the online home fetch 15 s
+        // (music_client.rs home_feed_quick), but the synchronous DNS lookup
+        // in libcurl is not covered by that limit, so wait 20 s before
+        // falling back to the local Downloads page; Y switches back online.
+        if (!m_loadingTimedOut && m_online &&
+            m_lastCommand == SwitubeIpcCommand_BrowseOnlineHome &&
+            m_loadingTimer >= 20.f) {
+            m_online = false;
+            m_pageOnline = false;
+            m_pageSearch = false;
+            m_notice = nxui::I18n::instance().tr(
+                "youtube.online_slow_fallback",
+                "YouTube Music did not answer. Showing Downloads; press Y to try online again.");
+            m_noticeTimer = 8.f;
+            loadHomeForSource();
+            DebugLog::log("[yt] online home slow: falling back to Downloads");
+        }
         if (!m_loadingTimedOut) {
             m_loadingTimer += dt;
             const float timeout = m_pageSearch ? 35.f : 25.f;
@@ -2971,8 +3225,6 @@ void YouTubeMusicScreen::drawDownloadButton(nxui::Renderer& ren,
                                       : nxui::Color(0.7f, 0.72f, 0.78f, 1.f);
     const nxui::Color accent = m_theme ? m_theme->cursorNormal
                                        : nxui::Color(0.95f, 0.32f, 0.36f, 1.f);
-    const nxui::Color ink = m_theme ? m_theme->textPrimary
-                                    : nxui::Color(1.f, 1.f, 1.f, 1.f);
     auto& i18n = nxui::I18n::instance();
     const std::string activeTitle = boundedString(m_download.title,
                                                   sizeof(m_download.title));
@@ -3026,7 +3278,7 @@ void YouTubeMusicScreen::drawDownloadButton(nxui::Renderer& ren,
                                    accent, (button.height + 4.f) * 0.5f, 2.2f);
     const nxui::Color content = !m_downloadAvailable
         ? withAlpha(muted, 0.85f)
-        : (tinted ? accent : ink);
+        : (tinted ? accent : inkOn(accent));
     drawDownloadGlyph(ren, {button.x + 12.f, button.y + 7.f, 14.f, 14.f}, content);
     ren.drawText(label, {button.x + 32.f, button.y + 6.f}, m_smallFont, content, scale);
 
@@ -3050,23 +3302,16 @@ void YouTubeMusicScreen::drawHeaderBar(nxui::Renderer& ren, const nxui::Rect& pa
     const Palette p = palette();
     auto& i18n = nxui::I18n::instance();
     const nxui::Rect bar = headerBarRect(panel);
-    // A soft drop shadow lifts the header off the page body.
-    ren.drawRoundedRect({bar.x + 2.f, bar.y + 4.f, bar.width - 4.f, bar.height},
-                        nxui::Color(0.f, 0.f, 0.f, 0.16f),
-                        switchu::ui::chrome::kRadiusCard);
-    ren.drawRoundedRect(bar, withAlpha(m_theme ? m_theme->panelHighlight
-                                              : nxui::Color::white(), 0.06f),
-                        switchu::ui::chrome::kRadiusCard);
-    ren.drawRoundedRectOutline(bar, withAlpha(m_theme ? m_theme->panelBorder
-                                                      : nxui::Color::white(), 0.26f),
-                               switchu::ui::chrome::kRadiusCard, 1.f);
 
-    // The note badge keeps the music-app identity of the old header.
-    const nxui::Rect badge{bar.x + 14.f, bar.y + 11.f, 34.f, 34.f};
-    ren.drawRoundedRect(badge, withAlpha(p.accent, 0.18f), 11.f);
-    ren.drawRoundedRectOutline(badge, withAlpha(p.accent, 0.45f), 11.f, 1.f);
-    drawNote(ren, {badge.x + 9.f, badge.y + 8.f, 16.f, 18.f},
-             withAlpha(p.accent, 0.95f));
+    // Brand tile: a rounded accent square with the note mark, like an app icon.
+    const nxui::Rect tile{bar.x, bar.y + 7.f, 40.f, 40.f};
+    ren.drawRoundedRect({tile.x, tile.y + 3.f, tile.width, tile.height},
+                        nxui::Color(0.f, 0.f, 0.f, 0.26f), 13.f);
+    ren.drawRoundedRect(tile, p.accent, 13.f);
+    ren.drawRoundedRect({tile.x + 2.f, tile.y + 2.f, tile.width - 4.f,
+                         tile.height * 0.46f},
+                        nxui::Color(1.f, 1.f, 1.f, 0.16f), 11.f);
+    drawNote(ren, {tile.x + 10.f, tile.y + 9.f, 20.f, 22.f}, inkOn(p.accent));
 
     std::string state = i18n.tr("youtube.ready", "Ready");
     nxui::Color stateColor = p.accent;
@@ -3087,17 +3332,14 @@ void YouTubeMusicScreen::drawHeaderBar(nxui::Renderer& ren, const nxui::Rect& pa
         m_pageOnline ? "youtube.online_subtitle" : "youtube.subtitle",
         m_pageOnline ? "YouTube Music online" : "Saved on this SD card");
 
-    // The download chip reserves 200 px on the right; the title and the status
+    // The download chip keeps its width on the right; the title and the status
     // line stop short of it.
-    const float textMax = bar.width - 74.f - 208.f;
-    ren.drawText(fitText(m_font, "YouTube Music", textMax, 0.88f),
-                 {bar.x + 60.f, bar.y + 7.f}, m_font, p.ink, 0.88f);
-    ren.drawCircle({bar.x + 64.f, bar.y + 40.f}, 3.f, stateColor, 16);
-    ren.drawText(fitText(m_smallFont, source + "  -  " + state, textMax, 0.66f),
-                 {bar.x + 74.f, bar.y + 32.f}, m_smallFont, p.muted, 0.66f);
-    // A short accent rule under the title: the app name reads as a heading.
-    ren.drawRoundedRect({bar.x + 60.f, bar.y + bar.height - 10.f, 86.f, 2.f},
-                        withAlpha(p.accent, 0.75f), 1.f);
+    const float textMax = bar.width - 54.f - 214.f;
+    ren.drawText(fitText(m_font, "YouTube Music", textMax, 0.94f),
+                 {bar.x + 54.f, bar.y + 4.f}, m_font, p.ink, 0.94f);
+    ren.drawCircle({bar.x + 59.f, bar.y + 40.f}, 3.2f, stateColor, 16);
+    ren.drawText(fitText(m_smallFont, source + "  \u00b7  " + state, textMax, 0.66f),
+                 {bar.x + 69.f, bar.y + 32.f}, m_smallFont, p.muted, 0.66f);
 
     drawDownloadButton(ren, panel);
 }
@@ -3107,33 +3349,33 @@ void YouTubeMusicScreen::drawSearchStrip(nxui::Renderer& ren,
     const Palette p = palette();
     auto& i18n = nxui::I18n::instance();
     const nxui::Rect strip = searchStripRect(panel);
-    ren.drawRoundedRect(strip, withAlpha(m_theme ? m_theme->panelHighlight
-                                                 : nxui::Color::white(), 0.05f),
-                        strip.height * 0.5f);
-    ren.drawRoundedRectOutline(strip, withAlpha(m_theme ? m_theme->panelBorder
-                                                        : nxui::Color::white(), 0.22f),
+    // A quiet input well: it reads as a search field and never competes with
+    // the song list below it.
+    ren.drawRoundedRect(strip, withAlpha(p.ink, 0.045f), strip.height * 0.5f);
+    ren.drawRoundedRectOutline(strip, withAlpha(p.muted, 0.22f),
                                strip.height * 0.5f, 1.f);
 
     // A magnifier drawn from shapes: the font carries no icon glyphs.
-    const nxui::Vec2 c{strip.x + 20.f, strip.y + strip.height * 0.5f};
-    ren.drawCircle(c, 7.f, withAlpha(p.muted, 0.85f), 24);
-    ren.drawCircle(c, 4.5f, withAlpha(p.surface, 1.f), 24);
-    ren.drawLine({c.x + 4.f, c.y + 4.f}, {c.x + 9.f, c.y + 9.f},
-                 withAlpha(p.muted, 0.85f), 2.f);
+    const nxui::Vec2 c{strip.x + 22.f, strip.y + strip.height * 0.5f};
+    ren.drawCircle(c, 6.6f, withAlpha(p.muted, 0.90f), 28);
+    ren.drawCircle(c, 4.3f, withAlpha(p.surface, 1.f), 28);
+    ren.drawLine({c.x + 4.4f, c.y + 4.4f}, {c.x + 9.2f, c.y + 9.2f},
+                 withAlpha(p.muted, 0.90f), 2.f);
 
     const std::string text = m_query.empty()
         ? i18n.tr(m_pageOnline ? "youtube.online_search" : "youtube.search",
                   m_pageOnline ? "Search YouTube Music" : "Search saved music")
         : m_query;
-    ren.drawText(fitText(m_smallFont, text, strip.width - 130.f, 0.70f),
-                 {strip.x + 40.f, strip.y + 8.f}, m_smallFont,
+    ren.drawText(fitText(m_smallFont, text, strip.width - 132.f, 0.70f),
+                 {strip.x + 42.f, strip.y + 9.f}, m_smallFont,
                  m_query.empty() ? p.muted : p.ink, 0.70f);
 
     const std::string key = "X";
     const float kw = m_smallFont ? m_smallFont->measure(key).x * 0.62f : 0.f;
-    const nxui::Rect cap{strip.right() - kw - 26.f, strip.y + 8.f, kw + 16.f, 18.f};
-    ren.drawRoundedRect(cap, withAlpha(p.ink, 0.10f), 6.f);
-    ren.drawText(key, {cap.x + 8.f, cap.y + 2.f}, m_smallFont,
+    const nxui::Rect cap{strip.right() - kw - 30.f, strip.y + 8.f, kw + 18.f, 22.f};
+    ren.drawRoundedRect(cap, withAlpha(p.ink, 0.09f), 7.f);
+    ren.drawRoundedRectOutline(cap, withAlpha(p.ink, 0.16f), 7.f, 1.f);
+    ren.drawText(key, {cap.x + 9.f, cap.y + 3.f}, m_smallFont,
                  withAlpha(p.ink, 0.90f), 0.62f);
 }
 
@@ -3151,13 +3393,13 @@ void YouTubeMusicScreen::drawPanel(nxui::Renderer& ren) {
         ? std::clamp(m_theme->panelCornerRadius, 16.f, 30.f)
         : switchu::ui::chrome::kRadiusPanel;
 
-    ren.drawRect({0.f, 0.f, 1280.f, 720.f}, nxui::Color(0.f, 0.f, 0.f, 0.60f));
+    ren.drawRect({0.f, 0.f, 1280.f, 720.f}, nxui::Color(0.f, 0.f, 0.f, 0.62f));
     // The menu's glass elevation: soft shadow, one body, a top sheen and the
     // theme rim. YouTube Music then reads as a HOME panel, not a second app.
     const nxui::Rect panel{64.f, 40.f, 1152.f, 640.f};
-    ren.drawRoundedRect({panel.x - 8.f, panel.y + 10.f, panel.width + 16.f, panel.height},
-                        nxui::Color(0.f, 0.f, 0.f, 0.22f), radius + 8.f);
-    ren.drawRoundedRect(panel, withAlpha(surface, 0.95f), radius);
+    ren.drawRoundedRect({panel.x - 8.f, panel.y + 12.f, panel.width + 16.f, panel.height},
+                        nxui::Color(0.f, 0.f, 0.f, 0.24f), radius + 8.f);
+    ren.drawRoundedRect(panel, withAlpha(surface, 0.96f), radius);
     if (m_theme) {
         ren.drawGradientRect({panel.x + 2.f, panel.y + 2.f, panel.width - 4.f, 130.f},
                              withAlpha(m_theme->panelHighlight, 0.08f),
@@ -3167,15 +3409,11 @@ void YouTubeMusicScreen::drawPanel(nxui::Renderer& ren) {
     }
     ren.drawRoundedRectOutline(panel, panelLine, radius, 1.f);
 
-    // Header band, search strip and the two content columns. All positions
+    // Header band, search field and the two content columns. All positions
     // come from the rect helpers, so touch targets match what is drawn.
     auto& i18n = nxui::I18n::instance();
     drawHeaderBar(ren, panel);
     drawSearchStrip(ren, panel);
-    // A hairline under the header band keeps the chrome layers apart.
-    const nxui::Rect headerBar = headerBarRect(panel);
-    ren.drawRect({panel.x + 24.f, headerBar.y + headerBar.height + 6.f,
-                  panel.width - 48.f, 1.f}, withAlpha(panelLine, 0.75f));
 
     const nxui::Rect list = listAreaRect(panel);
     // Column heading: the page the player loaded, with its count on the right.
@@ -3183,7 +3421,7 @@ void YouTubeMusicScreen::drawPanel(nxui::Renderer& ren) {
         ? m_pageTitle
         : (m_header.title[0]
                ? localizedSysText(boundedString(m_header.title, sizeof(m_header.title)))
-               : nxui::I18n::instance().tr("youtube.home", "Browse"));
+               : i18n.tr("youtube.home", "Browse"));
     int itemCount = static_cast<int>(m_rows.size());
     if (itemCount > 0 && m_rows.front().searchRow) --itemCount;
     std::string countText;
@@ -3194,15 +3432,14 @@ void YouTubeMusicScreen::drawPanel(nxui::Renderer& ren) {
             countText.replace(marker, 2, std::to_string(itemCount));
     }
     const float countW = m_smallFont ? m_smallFont->measure(countText).x * 0.66f : 0.f;
-    ren.drawText(fitText(m_font, pageTitle, list.width - countW - 24.f, 0.80f),
-                 {list.x, list.y - 36.f}, m_font, ink, 0.80f);
+    ren.drawText(fitText(m_font, pageTitle, list.width - countW - 24.f, 0.86f),
+                 {list.x + 2.f, panel.y + 124.f}, m_font, ink, 0.86f);
     if (!countText.empty()) {
-        ren.drawText(countText, {list.right() - 14.f - countW, list.y - 30.f},
+        ren.drawText(countText, {list.right() - 14.f - countW, panel.y + 133.f},
                      m_smallFont, muted, 0.66f);
     }
-    // The same hairline under the column heading, so both headings match.
-    ren.drawRect({list.x, list.y - 10.f, list.width - 12.f, 1.f},
-                 withAlpha(panelLine, 0.60f));
+    ren.drawRect({list.x, panel.y + 158.f, list.width - 12.f, 1.f},
+                 withAlpha(panelLine, 0.55f));
 
     if (!m_error.empty()) {
         // The error uses the same centred block as an empty page, so both
@@ -3210,8 +3447,10 @@ void YouTubeMusicScreen::drawPanel(nxui::Renderer& ren) {
         drawStateBlock(ren, {list.x, list.y, list.width, 246.f},
                        localizedSysText(m_error),
                        nxui::I18n::instance().tr(
-                           m_connected ? "youtube.online_error_hint" : "youtube.error_hint",
-                           m_connected
+                           (m_connected || m_connectStalled)
+                               ? "youtube.online_error_hint"
+                               : "youtube.error_hint",
+                           (m_connected || m_connectStalled)
                                ? "Check the connection, or press Y for Downloads. Press A to retry."
                                : "Install the Switube sysmodule from the SD package. Press A to retry."),
                        "A", nxui::I18n::instance().tr("youtube.retry", "Retry"),
@@ -3254,8 +3493,8 @@ void YouTubeMusicScreen::drawPanel(nxui::Renderer& ren) {
 void YouTubeMusicScreen::drawRows(nxui::Renderer& ren, const nxui::Rect& area) {
     const Palette p = palette();
     auto& i18n = nxui::I18n::instance();
-    constexpr float rowStep = 46.f;
-    constexpr float cardH = 42.f;
+    constexpr float rowStep = kRowStep;
+    constexpr float cardH = kRowHeight;
     const int visible = std::max(1, static_cast<int>(area.height / rowStep));
     if (m_selected < m_scroll) m_scroll = m_selected;
     if (m_selected >= m_scroll + visible) m_scroll = m_selected - visible + 1;
@@ -3269,6 +3508,26 @@ void YouTubeMusicScreen::drawRows(nxui::Renderer& ren, const nxui::Rect& area) {
                        "X", i18n.tr("youtube.search_action", "Search"), p.accent);
         return;
     }
+
+    // Song numbers follow the displayed order, so a reordered playlist reads
+    // 1, 2, 3 from the top. The search row and the "Shuffle all" row carry no
+    // number.
+    std::vector<int> numbers(m_rows.size(), 0);
+    int songNo = 0;
+    for (std::size_t i = 0; i < m_rows.size(); ++i) {
+        const Row& r = m_rows[i];
+        if (r.searchRow || r.kind != SwitubeBrowseItemKind_Track) continue;
+        if (isShuffleAllRow(r.name, r.kind)) continue;
+        numbers[i] = ++songNo;
+    }
+
+    const bool hasTrack = (m_status.flags & SwitubeStatusFlag_HasTrack) != 0;
+    const std::string playingTitle =
+        hasTrack ? boundedString(m_status.title, sizeof(m_status.title)) : std::string();
+    const bool moving = hasTrack &&
+        m_status.playback_state == SwitubePlaybackState_Playing;
+    const std::string downloadTitle =
+        boundedString(m_download.title, sizeof(m_download.title));
 
     // The eased scroll offset: rows move by the distance the highlight still
     // has to travel, so a scroll reads as a slide instead of a cut.
@@ -3284,24 +3543,25 @@ void YouTubeMusicScreen::drawRows(nxui::Renderer& ren, const nxui::Rect& area) {
 
         if (row.kind == SwitubeBrowseItemKind_Section) {
             // A section heading, not a song: an accent dot and a quiet label.
-            ren.drawCircle({line.x + 6.f, line.y + 16.f}, 2.6f,
+            ren.drawCircle({line.x + 5.f, line.y + 16.f}, 2.6f,
                            withAlpha(p.accent, 0.90f), 12);
             ren.drawText(fitText(m_smallFont, localizedSysText(row.name),
                                  line.width - 20.f, 0.72f),
-                         {line.x + 16.f, line.y + 4.f}, m_smallFont, p.accent, 0.72f);
+                         {line.x + 15.f, line.y + 4.f}, m_smallFont, p.accent, 0.72f);
             if (!row.subtitle.empty())
                 ren.drawText(fitText(m_smallFont, localizedSysText(row.subtitle),
                                      line.width - 20.f, 0.64f),
-                             {line.x + 16.f, line.y + 22.f}, m_smallFont, p.muted, 0.64f);
+                             {line.x + 15.f, line.y + 22.f}, m_smallFont, p.muted, 0.64f);
             continue;
         }
 
         if (row.searchRow) {
-            // Search is a tool, not a song: it reads as a quiet chip.
+            // Search is a tool, not a song: it reads as a quiet chip above the
+            // list.
             const nxui::Rect chip{line.x, line.y + 2.f, line.width, line.height - 4.f};
-            ren.drawRoundedRect(chip, withAlpha(p.accent, 0.10f),
+            ren.drawRoundedRect(chip, withAlpha(p.accent, 0.09f),
                                 switchu::ui::chrome::kRadiusRow);
-            ren.drawRoundedRectOutline(chip, withAlpha(p.accent, 0.30f),
+            ren.drawRoundedRectOutline(chip, withAlpha(p.accent, 0.28f),
                                        switchu::ui::chrome::kRadiusRow, 1.f);
             const nxui::Vec2 c{chip.x + 20.f, chip.y + chip.height * 0.5f};
             ren.drawCircle(c, 7.f, withAlpha(p.accent, 0.90f), 24);
@@ -3318,61 +3578,93 @@ void YouTubeMusicScreen::drawRows(nxui::Renderer& ren, const nxui::Rect& area) {
             continue;
         }
 
-        ren.drawRoundedRect(line, p.card, switchu::ui::chrome::kRadiusRow);
-        // A faint stripe on every other row keeps a long list readable.
-        if ((index & 1) != 0)
-            ren.drawRoundedRect(line, withAlpha(p.ink, 0.028f),
+        const bool shuffleRow = isShuffleAllRow(row.name, row.kind);
+        const bool playingRow = !playingTitle.empty() &&
+            row.kind == SwitubeBrowseItemKind_Track &&
+            (row.name == playingTitle ||
+             (playingTitle.size() >= 60 && row.name.rfind(playingTitle, 0) == 0));
+
+        // Rows sit directly on the panel; only the selected row and the row
+        // that is playing carry a fill, so the list stays light and calm.
+        if (playingRow && !selected)
+            ren.drawRoundedRect(line, withAlpha(p.accent, 0.07f),
                                 switchu::ui::chrome::kRadiusRow);
         if (selected) {
-            ren.drawRoundedRect(line, withAlpha(p.accent, 0.16f),
+            ren.drawRoundedRect(line, withAlpha(p.accent, 0.15f),
                                 switchu::ui::chrome::kRadiusRow);
-            ren.drawRoundedRectOutline(line, withAlpha(p.accent, 0.58f),
+            ren.drawRoundedRectOutline(line, withAlpha(p.accent, 0.55f),
                                        switchu::ui::chrome::kRadiusRow, 1.5f);
             ren.drawRoundedRect({line.x, line.y + 9.f, 3.f, line.height - 18.f},
                                 withAlpha(p.accent, 0.95f), 1.5f);
         }
 
-        const std::string downloadTitle =
-            boundedString(m_download.title, sizeof(m_download.title));
+        // Leading mark: an equalizer for the playing song, a shuffle mark for
+        // "Shuffle all", the song number otherwise.
+        const nxui::Rect lead{line.x + 14.f, line.y + 9.f, 24.f, 24.f};
+        if (playingRow) {
+            drawEqualizerGlyph(ren, {lead.x + 6.f, lead.y + 5.f, 12.f, 14.f},
+                               p.accent, m_spinner, moving);
+        } else if (shuffleRow) {
+            drawShuffleGlyph(ren, {lead.x + 4.f, lead.y + 5.f, 16.f, 14.f},
+                             p.accent);
+        } else if (numbers[static_cast<std::size_t>(index)] > 0) {
+            const std::string no =
+                std::to_string(numbers[static_cast<std::size_t>(index)]);
+            const float noW = m_smallFont ? m_smallFont->measure(no).x * 0.66f : 0.f;
+            ren.drawText(no, {lead.x + (24.f - noW) * 0.5f, line.y + 12.f},
+                         m_smallFont, selected ? p.ink : p.muted, 0.66f);
+        } else {
+            drawNote(ren, {lead.x + 5.f, lead.y + 4.f, 15.f, 16.f},
+                     withAlpha(p.muted, 0.85f));
+        }
+
         const bool downloadingRow =
             (m_download.state == SwitubeIpcDownloadState_Queued ||
              m_download.state == SwitubeIpcDownloadState_Downloading) &&
             !row.downloaded && !downloadTitle.empty() && downloadTitle == row.name;
         std::string trailing = row.durationMs ? clockText(row.durationMs)
                                               : kindLabel(row.kind);
+        if (shuffleRow) trailing.clear();
         if (downloadingRow) {
             char percent[16];
             std::snprintf(percent, sizeof(percent), "%u%%",
                           static_cast<unsigned>(m_download.progress_permille / 10u));
             trailing = percent;
         }
-        const float trailingW = m_smallFont ? m_smallFont->measure(trailing).x * 0.70f : 0.f;
+        const float trailingW = (!trailing.empty() && m_smallFont)
+            ? m_smallFont->measure(trailing).x * 0.68f : 0.f;
         const std::string name = row.name.empty()
             ? nxui::I18n::instance().tr("youtube.untitled", "Untitled")
             : localizedSysText(row.name);
         const float nameMax = std::max(
-            60.f, line.width - 42.f - trailingW - 14.f - (row.downloaded ? 24.f : 0.f));
+            60.f, line.width - 52.f - 16.f - trailingW - 12.f -
+                      (row.downloaded ? 24.f : 0.f));
         ren.drawText(fitText(m_font, name, nameMax, 0.78f),
-                     {line.x + 20.f, line.y + 4.f}, m_font,
-                     selected ? p.ink : withAlpha(p.ink, 0.92f), 0.78f);
+                     {line.x + 52.f, line.y + 4.f}, m_font,
+                     selected ? p.ink : (playingRow ? p.accent : withAlpha(p.ink, 0.92f)),
+                     0.78f);
         if (!row.subtitle.empty())
             ren.drawText(fitText(m_smallFont, localizedSysText(row.subtitle), nameMax, 0.66f),
-                         {line.x + 20.f, line.y + 24.f}, m_smallFont, p.muted, 0.66f);
-        ren.drawText(trailing, {line.x + line.width - 20.f - trailingW, line.y + 13.f},
-                     m_smallFont, downloadingRow ? p.accent : p.muted, 0.70f);
+                         {line.x + 52.f, line.y + 24.f}, m_smallFont, p.muted, 0.66f);
+        if (!trailing.empty()) {
+            ren.drawText(trailing,
+                         {line.x + line.width - 16.f - trailingW, line.y + 13.f},
+                         m_smallFont,
+                         (downloadingRow || playingRow) ? p.accent : p.muted, 0.68f);
+        }
         if (row.downloaded) {
             // A small chip: this song is already on the SD card.
-            const nxui::Rect chip{line.x + line.width - 20.f - trailingW - 32.f,
-                                  line.y + 13.f, 26.f, 16.f};
-            ren.drawRoundedRect(chip, withAlpha(p.accent, 0.20f), 5.f);
-            ren.drawText("SD", {chip.x + 6.f, chip.y + 2.f}, m_smallFont,
-                         withAlpha(p.accent, 0.95f), 0.58f);
+            const nxui::Rect chip{line.x + line.width - 16.f - trailingW - 30.f,
+                                  line.y + 13.f, 24.f, 16.f};
+            ren.drawRoundedRect(chip, withAlpha(p.accent, 0.18f), 5.f);
+            ren.drawText("SD", {chip.x + 5.f, chip.y + 2.f}, m_smallFont,
+                         withAlpha(p.accent, 0.95f), 0.56f);
         }
         if (downloadingRow) {
             const float progress = std::clamp(
                 static_cast<float>(m_download.progress_permille) / 1000.f, 0.f, 1.f);
-            ren.drawRoundedRect({line.x + 20.f, line.y + line.height - 4.f,
-                                 (line.width - 40.f) * progress, 2.5f},
+            ren.drawRoundedRect({line.x + 52.f, line.y + line.height - 4.f,
+                                 (line.width - 68.f) * progress, 2.5f},
                                 withAlpha(p.accent, 0.95f), 1.25f);
         }
     }
@@ -3385,84 +3677,41 @@ void YouTubeMusicScreen::drawNowPlaying(nxui::Renderer& ren, const nxui::Rect& p
     auto& i18n = nxui::I18n::instance();
     const nxui::Rect card = nowPlayingCardRect(panel);
     const float radius = switchu::ui::chrome::kRadiusCard;
-    // Two soft offset shadows so the card sits above the background.
+
+    // The card is opaque so the cover art sits in a solid frame, and two soft
+    // layers under it lift it off the page.
+    const nxui::Color base = m_theme
+        ? mixColor(m_theme->panelBase, m_theme->background, 0.30f)
+        : nxui::Color(0.075f, 0.082f, 0.105f, 1.f);
+    const nxui::Color highlight = m_theme ? m_theme->panelHighlight
+                                          : nxui::Color(1.f, 1.f, 1.f, 1.f);
+    const nxui::Color cardFill = mixColor(base, highlight, 0.045f);
     for (int i = 2; i >= 1; --i) {
-        const float grow = 5.f * static_cast<float>(i);
+        const float grow = 4.f * static_cast<float>(i);
         ren.drawRoundedRect({card.x - grow * 0.5f, card.y - grow * 0.5f + 3.f * i,
                              card.width + grow, card.height + grow},
-                            nxui::Color(0.f, 0.f, 0.f, 0.05f * static_cast<float>(i)),
+                            nxui::Color(0.f, 0.f, 0.f, 0.07f * static_cast<float>(i)),
                             radius + grow * 0.5f);
     }
-    ren.drawRoundedRect(card, withAlpha(m_theme ? m_theme->panelBase
-                                               : nxui::Color(0.06f, 0.065f, 0.08f, 1.f),
-                                         0.55f),
-                        radius);
-    ren.drawRoundedRectOutline(card, withAlpha(m_theme ? m_theme->panelBorder
-                                                       : nxui::Color::white(), 0.26f),
-                               radius, 1.f);
+    ren.drawRoundedRect(card, cardFill, radius);
+    ren.drawRoundedRectOutline(card, withAlpha(highlight, 0.16f), radius, 1.f);
 
     const bool active = (m_status.flags & SwitubeStatusFlag_HasTrack) != 0;
-    const std::string title = active ? boundedString(m_status.title, sizeof(m_status.title))
-                                     : i18n.tr("youtube.nothing", "Nothing playing");
-    const std::string artist = active ? boundedString(m_status.artist, sizeof(m_status.artist))
-                                      : i18n.tr("youtube.choose",
-                                                "Pick a song or playlist to start listening.");
+    const std::string title = active
+        ? boundedString(m_status.title, sizeof(m_status.title))
+        : i18n.tr("youtube.nothing", "Nothing playing");
+    const std::string artist = active
+        ? boundedString(m_status.artist, sizeof(m_status.artist))
+        : i18n.tr("youtube.choose", "Pick a song or playlist to start listening.");
     const float cx = card.x + card.width * 0.5f;
-    const float innerW = card.width - 40.f;
+    const float innerW = card.width - 44.f;
 
-    // A record disc: the cover of the song turns while it plays, with a punched
-    // centre hole and a fixed rim, so it still reads as a record.
-    const nxui::Vec2 disc{cx, card.y + 92.f};
-    const float discR = 52.f;
-    if (active) {
-        loadDiscCover(ren, title, artist);
-    } else if (!m_discTexKey.empty()) {
-        // Nothing plays: drop the old cover so a later song starts clean.
-        m_discTexKey.clear();
-        m_discTex = nxui::Texture{};
-    }
-    drawDisc(ren, disc, discR);
-
-    // A progress ring around the disc: the track position reads at a glance and
-    // the ring gives the card one clear accent.
-    if (active && m_status.duration_ms > 0) {
-        const float ratio = std::clamp(
-            static_cast<float>(m_status.position_ms) /
-                static_cast<float>(m_status.duration_ms), 0.f, 1.f);
-        const float ringR = discR + 9.f;
-        constexpr float kTau = 6.2831853f;
-        constexpr int kRingSegments = 96;
-        ren.drawCircle(disc, ringR, withAlpha(p.muted, 0.18f), 4);
-        for (int i = 0; i < kRingSegments; ++i) {
-            const float t0 = static_cast<float>(i) / kRingSegments;
-            if (t0 > ratio) break;
-            const float a0 = -1.5707963f + kTau * t0;
-            const float a1 = -1.5707963f +
-                             kTau * std::min(ratio, static_cast<float>(i + 1) /
-                                                        kRingSegments);
-            ren.drawLine({disc.x + std::cos(a0) * ringR, disc.y + std::sin(a0) * ringR},
-                         {disc.x + std::cos(a1) * ringR, disc.y + std::sin(a1) * ringR},
-                         p.accent, 3.f);
-        }
-        const float headA = -1.5707963f + kTau * ratio;
-        ren.drawCircle({disc.x + std::cos(headA) * ringR, disc.y + std::sin(headA) * ringR},
-                       3.f, p.ink, 16);
-    }
-
-    const float titleScale = 0.84f;
-    const std::string shownTitle = fitText(m_font, title, innerW, titleScale);
-    const float titleW = m_font ? m_font->measure(shownTitle).x * titleScale : 0.f;
-    ren.drawText(shownTitle, {cx - titleW * 0.5f, card.y + 160.f}, m_font, p.ink,
-                 titleScale);
-    const std::string shownArtist = fitText(m_smallFont, artist, innerW, 0.68f);
-    const float artistW = m_smallFont ? m_smallFont->measure(shownArtist).x * 0.68f : 0.f;
-    ren.drawText(shownArtist, {cx - artistW * 0.5f, card.y + 192.f}, m_smallFont,
-                 p.muted, 0.68f);
-
+    // Card header: a quiet "Now playing" label on the left, the playback state
+    // on the right.
     std::string state = i18n.tr("youtube.stopped", "Stopped");
-    if (!m_connected)
+    if (!m_connected) {
         state = i18n.tr("youtube.offline", "Service unavailable");
-    else {
+    } else {
         switch (m_status.playback_state) {
             case SwitubePlaybackState_Playing:
                 state = i18n.tr("youtube.playing", "Playing");
@@ -3473,28 +3722,68 @@ void YouTubeMusicScreen::drawNowPlaying(nxui::Renderer& ren, const nxui::Rect& p
             case SwitubePlaybackState_Buffering:
                 state = i18n.tr("youtube.buffering", "Buffering...");
                 break;
+            case SwitubePlaybackState_Error:
+                state = i18n.tr("youtube.play_error", "Could not play");
+                break;
             default:
                 break;
         }
     }
-    const float stateScale = 0.66f;
-    const float stateW = m_smallFont ? m_smallFont->measure(state).x * stateScale : 0.f;
-    const nxui::Rect pill{cx - (stateW + 32.f) * 0.5f, card.y + 216.f, stateW + 32.f, 24.f};
-    ren.drawRoundedRect(pill, withAlpha(active ? p.accent : p.muted, 0.16f),
-                        pill.height * 0.5f);
-    // The status dot breathes while sound plays, so the card never looks frozen.
     const bool playing = active &&
         m_status.playback_state == SwitubePlaybackState_Playing;
+    ren.drawText(i18n.tr("youtube.now_playing", "Now playing"),
+                 {card.x + 22.f, card.y + 14.f}, m_smallFont,
+                 withAlpha(p.accent, 0.95f), 0.62f);
+    const float stateW = m_smallFont ? m_smallFont->measure(state).x * 0.62f : 0.f;
+    ren.drawText(state, {card.right() - 22.f - stateW, card.y + 14.f}, m_smallFont,
+                 active ? p.muted : withAlpha(p.muted, 0.75f), 0.62f);
+    // The status dot breathes while sound plays, so the card never looks frozen.
     const float dotR = playing
-        ? 3.f + 0.8f * (0.5f + 0.5f * std::sin(m_spinner * 0.9f))
-        : 3.f;
-    if (playing)
-        ren.drawCircle({pill.x + 13.f, pill.y + pill.height * 0.5f}, dotR + 3.f,
-                       withAlpha(p.accent, 0.18f), 20);
-    ren.drawCircle({pill.x + 13.f, pill.y + pill.height * 0.5f}, dotR,
-                   active ? p.accent : p.muted, 16);
-    ren.drawText(state, {pill.x + 21.f, pill.y + 4.f}, m_smallFont,
-                 active ? p.accent : p.muted, stateScale);
+        ? 2.6f + 0.7f * (0.5f + 0.5f * std::sin(m_spinner * 0.9f))
+        : 2.6f;
+    ren.drawCircle({card.right() - 22.f - stateW - 10.f, card.y + 22.f}, dotR,
+                   playing ? p.accent : (active ? p.muted : withAlpha(p.muted, 0.6f)), 16);
+
+    // Cover art: a rounded square with a soft shadow. A saved cover image is
+    // drawn in full; without one a tinted note tile keeps the card complete.
+    const float artSize = 154.f;
+    const nxui::Rect art{card.x + (card.width - artSize) * 0.5f, card.y + 40.f,
+                         artSize, artSize};
+    ren.drawRoundedRect({art.x, art.y + 6.f, art.width, art.height},
+                        nxui::Color(0.f, 0.f, 0.f, 0.30f), 18.f);
+    bool hasCover = false;
+    if (active) {
+        hasCover = loadDiscCover(ren, title, artist);
+    } else if (!m_discTexKey.empty()) {
+        // Nothing plays: drop the old cover so a later song starts clean.
+        m_discTexKey.clear();
+        m_discTex = nxui::Texture{};
+    }
+    if (hasCover) {
+        ren.drawTextureRounded(&m_discTex, art, 16.f);
+        ren.drawRoundedRectOutline(art, withAlpha(highlight, 0.14f), 16.f, 1.f);
+    } else {
+        const nxui::Color tint = active ? p.accent : p.muted;
+        ren.drawRoundedRect(art, mixColor(cardFill, tint, active ? 0.26f : 0.10f), 16.f);
+        ren.drawRoundedRect({art.x + 2.f, art.y + 2.f, art.width - 4.f,
+                             art.height * 0.52f},
+                            withAlpha(highlight, 0.07f), 14.f);
+        ren.drawRoundedRectOutline(art, withAlpha(tint, 0.32f), 16.f, 1.f);
+        const float note = artSize * 0.36f;
+        drawNote(ren, {art.x + (artSize - note) * 0.5f,
+                       art.y + (artSize - note * 1.08f) * 0.5f, note, note * 1.08f},
+                 withAlpha(tint, active ? 0.92f : 0.62f));
+    }
+
+    // Title and artist, centred under the cover.
+    const std::string shownTitle = fitText(m_font, title, innerW, 0.92f);
+    const float titleW = m_font ? m_font->measure(shownTitle).x * 0.92f : 0.f;
+    ren.drawText(shownTitle, {cx - titleW * 0.5f, card.y + 204.f}, m_font,
+                 active ? p.ink : withAlpha(p.ink, 0.88f), 0.92f);
+    const std::string shownArtist = fitText(m_smallFont, artist, innerW, 0.68f);
+    const float artistW = m_smallFont ? m_smallFont->measure(shownArtist).x * 0.68f : 0.f;
+    ren.drawText(shownArtist, {cx - artistW * 0.5f, card.y + 236.f}, m_smallFont,
+                 p.muted, 0.68f);
 
     if (active) {
         const std::uint32_t duration = m_status.duration_ms;
@@ -3502,92 +3791,122 @@ void YouTubeMusicScreen::drawNowPlaying(nxui::Renderer& ren, const nxui::Rect& p
             std::min(m_status.position_ms, duration ? duration : m_status.position_ms);
         const float progress =
             duration ? static_cast<float>(position) / static_cast<float>(duration) : 0.f;
-        const nxui::Rect track{card.x + 20.f, card.y + 256.f, innerW, 5.f};
-        ren.drawRoundedRect(track, withAlpha(p.muted, 0.22f), 2.5f);
+        const nxui::Rect track{card.x + 24.f, card.y + 266.f, card.width - 48.f, 6.f};
+        ren.drawRoundedRect(track, withAlpha(p.muted, 0.22f), 3.f);
         const float filled = track.width * std::clamp(progress, 0.f, 1.f);
-        ren.drawRoundedRect({track.x, track.y, filled, track.height}, p.accent, 2.5f);
+        if (filled > 0.5f)
+            ren.drawRoundedRect({track.x, track.y, filled, track.height}, p.accent, 3.f);
         // A round knob marks the exact position.
-        if (filled > 1.f)
-            ren.drawCircle({track.x + filled, track.y + track.height * 0.5f}, 4.5f,
-                           p.ink, 20);
-        ren.drawText(clockText(position), {track.x, track.y + 10.f}, m_smallFont,
-                     p.muted, 0.64f);
+        ren.drawCircle({track.x + filled, track.y + track.height * 0.5f}, 5.5f,
+                       p.ink, 20);
+        ren.drawText(clockText(position), {track.x, card.y + 280.f}, m_smallFont,
+                     p.muted, 0.62f);
         const std::string total = clockText(duration);
-        const float totalW = m_smallFont ? m_smallFont->measure(total).x * 0.64f : 0.f;
-        ren.drawText(total, {track.right() - totalW, track.y + 10.f}, m_smallFont,
-                     p.muted, 0.64f);
-
-        // The playlist the menu and the overlay share, hidden when stopped.
-        if (m_status.playback_state != SwitubePlaybackState_Stopped &&
-            !m_runningName.empty()) {
-            std::string line = i18n.tr("youtube.running_playlist", "Playlist: ") +
-                               m_runningName;
-            if (m_runningLoop)
-                line += "  " + i18n.tr("youtube.running_loop", "(loop)");
-            const std::string shown = fitText(m_smallFont, line, innerW, 0.64f);
-            const float lineW = m_smallFont ? m_smallFont->measure(shown).x * 0.64f : 0.f;
-            ren.drawText(shown, {cx - lineW * 0.5f, card.y + 288.f}, m_smallFont,
-                         withAlpha(p.accent, 0.90f), 0.64f);
-        }
+        const float totalW = m_smallFont ? m_smallFont->measure(total).x * 0.62f : 0.f;
+        ren.drawText(total, {track.right() - totalW, card.y + 280.f}, m_smallFont,
+                     p.muted, 0.62f);
     } else {
         const std::string hint = fitText(
             m_smallFont, i18n.tr("youtube.hint_play",
                                  "Press A on a song to start listening."),
             innerW, 0.66f);
         const float hintW = m_smallFont ? m_smallFont->measure(hint).x * 0.66f : 0.f;
-        ren.drawText(hint, {cx - hintW * 0.5f, card.y + 268.f}, m_smallFont, p.muted,
+        ren.drawText(hint, {cx - hintW * 0.5f, card.y + 274.f}, m_smallFont, p.muted,
                      0.66f);
+    }
+
+    // The playlist the menu and the overlay share, hidden when stopped.
+    if (active && m_status.playback_state != SwitubePlaybackState_Stopped &&
+        !m_runningName.empty()) {
+        std::string line = i18n.tr("youtube.running_playlist", "Playlist: ") +
+                           m_runningName;
+        if (m_runningLoop)
+            line += "  " + i18n.tr("youtube.running_loop", "(loop)");
+        const std::string shown = fitText(m_smallFont, line, innerW - 24.f, 0.62f);
+        const float lineW = m_smallFont ? m_smallFont->measure(shown).x * 0.62f : 0.f;
+        const nxui::Rect chip{cx - (lineW + 28.f) * 0.5f, card.y + 362.f,
+                              lineW + 28.f, 22.f};
+        ren.drawRoundedRect(chip, withAlpha(p.accent, 0.13f), 11.f);
+        ren.drawRoundedRectOutline(chip, withAlpha(p.accent, 0.34f), 11.f, 1.f);
+        ren.drawText(shown, {chip.x + 14.f, chip.y + 4.f}, m_smallFont,
+                     withAlpha(p.accent, 0.95f), 0.62f);
+    }
+
+    // Transport row: previous, a filled play/pause disc, next. The buttons are
+    // also touch targets through transportButtonRect().
+    for (int b = 0; b < 3; ++b) {
+        const nxui::Rect rect = transportButtonRect(panel, b);
+        const nxui::Vec2 c = rect.center();
+        const bool hot = m_touchTransport == b;
+        if (b == 1) {
+            const nxui::Color fill = active
+                ? withAlpha(p.accent, m_connected ? 0.96f : 0.45f)
+                : withAlpha(p.muted, 0.22f);
+            ren.drawCircle({c.x, c.y + 3.f}, 26.f, nxui::Color(0.f, 0.f, 0.f, 0.28f), 48);
+            if (hot)
+                ren.drawCircle(c, 30.f, withAlpha(p.accent, 0.90f), 48);
+            ren.drawCircle(c, 26.f, fill, 48);
+            const nxui::Color discInk = active ? inkOn(p.accent)
+                                               : withAlpha(p.muted, 0.85f);
+            if (active &&
+                m_status.playback_state == SwitubePlaybackState_Playing) {
+                // Pause: two rounded bars.
+                ren.drawRoundedRect({c.x - 8.f, c.y - 9.f, 5.5f, 18.f}, discInk, 2.f);
+                ren.drawRoundedRect({c.x + 2.5f, c.y - 9.f, 5.5f, 18.f}, discInk, 2.f);
+            } else {
+                // Play: a triangle nudged right so it looks centred.
+                ren.drawTriangle({c.x - 5.f, c.y - 10.f}, {c.x - 5.f, c.y + 10.f},
+                                 {c.x + 11.f, c.y}, discInk);
+            }
+            continue;
+        }
+        const float dir = b == 0 ? -1.f : 1.f;
+        const nxui::Color ink = active ? p.ink : withAlpha(p.muted, 0.72f);
+        ren.drawCircle({c.x, c.y + 2.f}, 19.f, nxui::Color(0.f, 0.f, 0.f, 0.22f), 40);
+        if (hot)
+            ren.drawCircle(c, 23.f, withAlpha(p.accent, 0.90f), 40);
+        ren.drawCircle(c, 19.f, withAlpha(p.ink, active ? 0.10f : 0.05f), 40);
+        // Skip glyph: a bar on the outer side and a triangle that points at it.
+        ren.drawRoundedRect({c.x + dir * 8.f - 1.6f, c.y - 8.f, 3.2f, 16.f}, ink, 1.6f);
+        ren.drawTriangle({c.x - dir * 6.f, c.y - 8.f}, {c.x - dir * 6.f, c.y + 8.f},
+                         {c.x + dir * 5.f, c.y}, ink);
     }
 
     // Two equal touch buttons at the bottom of the card. Their rects are the
     // same functions the touch handler uses.
-    const nxui::Rect addButton = playlistButtonRect(panel);
-    const bool addHot = m_chooserOpen;
-    const bool addFocus = m_cardFocus == 0;
-    ren.drawRoundedRect(addButton,
-                        withAlpha(p.accent, addFocus ? 0.40f
-                                                     : (addHot ? 0.32f : 0.18f)),
-                        addButton.height * 0.5f);
-    ren.drawRoundedRectOutline(addButton, withAlpha(p.accent, addFocus ? 1.f : 0.62f),
-                               addButton.height * 0.5f, addFocus ? 2.2f : 1.2f);
-    const std::string addText = i18n.tr("youtube.add_playlist", "Add to playlist");
-    const std::string addShown = fitText(m_smallFont, addText, addButton.width - 20.f, 0.66f);
-    const float addW = m_smallFont ? m_smallFont->measure(addShown).x * 0.66f : 0.f;
-    ren.drawText(addShown,
-                 {addButton.x + (addButton.width - addW) * 0.5f, addButton.y + 8.f},
-                 m_smallFont, p.accent, 0.66f);
-    if (addFocus) {
-        const nxui::Rect cap{addButton.x + 7.f,
-                             addButton.y + (addButton.height - 17.f) * 0.5f, 17.f, 17.f};
-        ren.drawRoundedRect(cap, withAlpha(p.ink, 0.18f), 8.5f);
-        const std::string key = "A";
-        const float kw = m_smallFont ? m_smallFont->measure(key).x * 0.60f : 0.f;
-        ren.drawText(key, {cap.x + (cap.width - kw) * 0.5f, cap.y + 1.f},
-                     m_smallFont, p.ink, 0.60f);
-    }
-
-    const nxui::Rect lists = playlistsButtonRect(panel);
-    const bool listsHot = m_playlistsOpen;
-    const bool listsFocus = m_cardFocus == 1;
-    ren.drawRoundedRect(lists,
-                        withAlpha(p.accent, listsFocus ? 0.40f
-                                                       : (listsHot ? 0.32f : 0.18f)),
-                        lists.height * 0.5f);
-    ren.drawRoundedRectOutline(lists, withAlpha(p.accent, listsFocus ? 1.f : 0.62f),
-                               lists.height * 0.5f, listsFocus ? 2.2f : 1.2f);
-    const std::string listsText = i18n.tr("youtube.playlists_button", "Playlists");
-    const std::string listsShown = fitText(m_smallFont, listsText, lists.width - 20.f, 0.66f);
-    const float listsW = m_smallFont ? m_smallFont->measure(listsShown).x * 0.66f : 0.f;
-    ren.drawText(listsShown, {lists.x + (lists.width - listsW) * 0.5f, lists.y + 8.f},
-                 m_smallFont, p.accent, 0.66f);
-    if (listsFocus) {
-        const nxui::Rect cap{lists.x + 7.f,
-                             lists.y + (lists.height - 17.f) * 0.5f, 17.f, 17.f};
-        ren.drawRoundedRect(cap, withAlpha(p.ink, 0.18f), 8.5f);
-        const std::string key = "A";
-        const float kw = m_smallFont ? m_smallFont->measure(key).x * 0.60f : 0.f;
-        ren.drawText(key, {cap.x + (cap.width - kw) * 0.5f, cap.y + 1.f},
-                     m_smallFont, p.ink, 0.60f);
+    const nxui::Rect buttons[2] = {playlistButtonRect(panel), playlistsButtonRect(panel)};
+    const bool focuses[2] = {m_cardFocus == 0, m_cardFocus == 1};
+    const bool hots[2] = {m_chooserOpen, m_playlistsOpen};
+    const std::string labels[2] = {
+        i18n.tr("youtube.add_playlist", "Add to playlist"),
+        i18n.tr("youtube.playlists_button", "Playlists")};
+    for (int i = 0; i < 2; ++i) {
+        const nxui::Rect& b = buttons[i];
+        const bool focus = focuses[i];
+        const bool isHot = hots[i];
+        const float rad = switchu::ui::chrome::kRadiusControl;
+        ren.drawRoundedRect(b,
+                            withAlpha(p.accent, focus ? 0.30f : (isHot ? 0.20f : 0.10f)),
+                            rad);
+        ren.drawRoundedRectOutline(
+            b, withAlpha(p.accent, focus ? 1.f : (isHot ? 0.75f : 0.45f)), rad,
+            focus ? 2.2f : 1.2f);
+        const float keyPad = focus ? 24.f : 0.f;
+        const std::string shown =
+            fitText(m_smallFont, labels[i], b.width - 20.f - keyPad, 0.66f);
+        const float w = m_smallFont ? m_smallFont->measure(shown).x * 0.66f : 0.f;
+        const float textX = b.x + (b.width - w - keyPad) * 0.5f + keyPad;
+        ren.drawText(shown, {textX, b.y + 9.f}, m_smallFont,
+                     focus ? p.ink : withAlpha(p.accent, 0.95f), 0.66f);
+        if (focus) {
+            const nxui::Rect cap{textX - 24.f, b.y + (b.height - 18.f) * 0.5f,
+                                 18.f, 18.f};
+            ren.drawRoundedRect(cap, p.accent, 9.f);
+            const std::string key = "A";
+            const float kw = m_smallFont ? m_smallFont->measure(key).x * 0.58f : 0.f;
+            ren.drawText(key, {cap.x + (cap.width - kw) * 0.5f, cap.y + 2.f},
+                         m_smallFont, inkOn(p.accent), 0.58f);
+        }
     }
 }
 
@@ -3606,99 +3925,15 @@ bool YouTubeMusicScreen::loadDiscCover(nxui::Renderer& ren,
     return m_discTex.loadFromFile(ren.gpu(), ren, path.c_str(), 256);
 }
 
-void YouTubeMusicScreen::drawDisc(nxui::Renderer& ren, const nxui::Vec2& centre,
-                                  float radius) {
-    const Palette p = palette();
-    const nxui::Color panelBase = m_theme
-        ? m_theme->panelBase
-        : nxui::Color(0.06f, 0.065f, 0.08f, 1.f);
-
-    // Soft glow, then a rim layer, so the disc lifts off the card.
-    ren.drawCircle(centre, radius + 10.f, withAlpha(p.accent, 0.05f), 72);
-    ren.drawCircle(centre, radius + 5.f, withAlpha(p.accent, 0.12f), 72);
-    ren.drawCircle(centre, radius + 2.f, withAlpha(p.ink, 0.12f), 72);
-
-    if (m_discTex.valid()) {
-        // A triangle fan maps the square cover onto a disc, and the rim points
-        // carry m_discAngle, so the artwork itself turns. No square corner can
-        // show, because every vertex sits on the circle.
-        constexpr int kSegments = 64;
-        nxui::Vec2 points[kSegments * 3];
-        nxui::Vec2 uvs[kSegments * 3];
-        for (int i = 0; i < kSegments; ++i) {
-            const float a0 =
-                m_discAngle + 6.2831853f * static_cast<float>(i) / kSegments;
-            const float a1 =
-                m_discAngle + 6.2831853f * static_cast<float>(i + 1) / kSegments;
-            const int base = i * 3;
-            points[base + 0] = centre;
-            points[base + 1] = {centre.x + std::cos(a0) * radius,
-                                centre.y + std::sin(a0) * radius};
-            points[base + 2] = {centre.x + std::cos(a1) * radius,
-                                centre.y + std::sin(a1) * radius};
-            uvs[base + 0] = {0.5f, 0.5f};
-            uvs[base + 1] = {0.5f + std::cos(a0) * 0.5f,
-                             0.5f + std::sin(a0) * 0.5f};
-            uvs[base + 2] = {0.5f + std::cos(a1) * 0.5f,
-                             0.5f + std::sin(a1) * 0.5f};
-        }
-        ren.drawTextureTriangles(&m_discTex, points, uvs, kSegments * 3);
-    } else {
-        // No cover file: the drawn disc keeps the card complete, and its note
-        // turns with the disc so the movement is still visible.
-        ren.drawCircle(centre, radius, withAlpha(p.accent, 0.20f), 72);
-        ren.drawCircle(centre, radius - 4.f, panelBase, 72);
-        ren.pushRotation(m_discAngle, centre);
-        drawNote(ren, {centre.x - 15.f, centre.y - 18.f, 30.f, 34.f},
-                 withAlpha(p.accent, 0.95f));
-        ren.popRotation();
-    }
-
-    // Rotating groove ticks near the rim: the turn reads even when the cover
-    // is a plain image or missing, and they keep the record shape.
-    {
-        constexpr int kTicks = 48;
-        const float inner = radius * 0.93f;
-        const float outer = radius * 0.985f;
-        for (int i = 0; i < kTicks; ++i) {
-            const float a =
-                m_discAngle + 6.2831853f * static_cast<float>(i) / kTicks;
-            ren.drawLine({centre.x + std::cos(a) * inner,
-                          centre.y + std::sin(a) * inner},
-                         {centre.x + std::cos(a) * outer,
-                          centre.y + std::sin(a) * outer},
-                         withAlpha(p.ink, 0.10f), 1.f);
-        }
-    }
-
-    // Fixed sheen at the top left: light that does not turn with the artwork,
-    // so the surface reads as a glossy record.
-    ren.drawCircle({centre.x - radius * 0.34f, centre.y - radius * 0.40f},
-                   radius * 0.30f, nxui::Color(1.f, 1.f, 1.f, 0.05f), 40);
-
-    // The punched centre hole with a thin light ring around it, drawn last so
-    // it sits above the artwork.
-    const float holeR = radius * 0.18f;
-    ren.drawCircle(centre, holeR + 1.6f, withAlpha(p.ink, 0.30f), 32);
-    ren.drawCircle(centre, holeR,
-                   mixColor(panelBase, nxui::Color(0.f, 0.f, 0.f, 1.f), 0.45f), 32);
-}
-
 void YouTubeMusicScreen::drawHint(nxui::Renderer& ren, const nxui::Rect& panel) {
-    const nxui::Color ink = m_theme ? m_theme->textPrimary : nxui::Color(1.f, 1.f, 1.f, 1.f);
-    const nxui::Color muted = m_theme ? m_theme->textSecondary : nxui::Color(0.7f, 0.72f, 0.78f, 1.f);
-    const nxui::Color accent = m_theme ? m_theme->cursorNormal : nxui::Color(0.95f, 0.32f, 0.36f, 1.f);
+    const Palette p = palette();
     auto& i18n = nxui::I18n::instance();
 
-    // One footer bar: the loop control sits at the bottom left, away from the
-    // download pill in the header, and the key hints share the same rail.
+    // Bottom rail: the loop control sits on the left, the key hints on the
+    // right.
     const nxui::Rect bar = footerBarRect(panel);
-    ren.drawRoundedRect(bar, withAlpha(m_theme ? m_theme->panelHighlight
-                                               : nxui::Color::white(), 0.05f),
-                        bar.height * 0.5f);
-    ren.drawRoundedRectOutline(bar, withAlpha(m_theme ? m_theme->panelBorder
-                                                       : nxui::Color::white(), 0.22f),
-                               bar.height * 0.5f, 1.f);
+    ren.drawRoundedRect(bar, withAlpha(p.ink, 0.045f), bar.height * 0.5f);
+    ren.drawRoundedRectOutline(bar, withAlpha(p.muted, 0.20f), bar.height * 0.5f, 1.f);
 
     const bool loopOne = (m_status.flags & SwitubeStatusFlag_RepeatOne) != 0;
     const bool loopAll = (m_status.flags & SwitubeStatusFlag_RepeatAll) != 0;
@@ -3710,25 +3945,25 @@ void YouTubeMusicScreen::drawHint(nxui::Renderer& ren, const nxui::Rect& panel) 
     const nxui::Rect loopPill = loopPillRect(panel);
     const bool loopFocus = m_cardFocus == 2;
     ren.drawRoundedRect(loopPill,
-                        withAlpha(loopOn ? accent : muted, loopOn ? 0.20f : 0.10f),
+                        withAlpha(loopOn ? p.accent : p.muted, loopOn ? 0.20f : 0.10f),
                         loopPill.height * 0.5f);
-    ren.drawRoundedRectOutline(loopPill, withAlpha(loopOn ? accent : muted, 0.45f),
+    ren.drawRoundedRectOutline(loopPill, withAlpha(loopOn ? p.accent : p.muted, 0.45f),
                                loopPill.height * 0.5f, 1.f);
     if (loopFocus)
         ren.drawRoundedRectOutline({loopPill.x - 2.f, loopPill.y - 2.f,
                                     loopPill.width + 4.f, loopPill.height + 4.f},
-                                   accent, (loopPill.height + 4.f) * 0.5f, 2.2f);
+                                   p.accent, (loopPill.height + 4.f) * 0.5f, 2.2f);
     drawLoopGlyph(ren, {loopPill.x + 9.f, loopPill.y + 8.f, 14.f, 14.f},
-                  loopOn ? accent : muted);
+                  loopOn ? p.accent : p.muted);
     ren.drawText(loopLabel, {loopPill.x + 29.f, loopPill.y + 5.f}, m_smallFont,
-                 loopOn ? accent : ink, loopScale);
+                 loopOn ? p.accent : p.ink, loopScale);
     const std::string loopKey = loopFocus ? "A" : "L3";
     const float keyW = m_smallFont ? m_smallFont->measure(loopKey).x * 0.60f : 0.f;
     const nxui::Rect keyCap{loopPill.right() - keyW - 14.f, loopPill.y + 5.f,
                             keyW + 10.f, loopPill.height - 10.f};
-    ren.drawRoundedRect(keyCap, withAlpha(ink, 0.10f), 5.f);
+    ren.drawRoundedRect(keyCap, withAlpha(p.ink, 0.10f), 5.f);
     ren.drawText(loopKey, {keyCap.x + 5.f, keyCap.y + 1.f}, m_smallFont,
-                 withAlpha(ink, 0.85f), 0.60f);
+                 withAlpha(p.ink, 0.85f), 0.60f);
 
     // The hints name the real keys, including the pad moves that reach the
     // list, the card buttons and the page jumps.
@@ -3745,7 +3980,7 @@ void YouTubeMusicScreen::drawHint(nxui::Renderer& ren, const nxui::Rect& panel) 
     const std::string shown = fitText(m_smallFont, hint, hintMax, hintScale);
     const float hintW = m_smallFont ? m_smallFont->measure(shown).x * hintScale : 0.f;
     ren.drawText(shown, {bar.right() - 14.f - hintW, bar.y + 10.f},
-                 m_smallFont, muted, hintScale);
+                 m_smallFont, p.muted, hintScale);
 }
 
 void YouTubeMusicScreen::render(nxui::Renderer& ren) {

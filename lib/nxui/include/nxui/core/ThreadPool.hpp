@@ -30,6 +30,9 @@ inline void moveToWorkerCores() {
 #ifdef __SWITCH__
     if (R_FAILED(svcSetThreadCoreMask(CUR_THREAD_HANDLE, 1, 0xE)))
         (void)svcSetThreadCoreMask(CUR_THREAD_HANDLE, 1, 0x6);
+    // Below the menu's priority (0x2C): when the console is busy, background
+    // network, Discord and Switube work yields CPU time to the render thread.
+    (void)svcSetThreadPriority(CUR_THREAD_HANDLE, 0x2F);
 #endif
 }
 

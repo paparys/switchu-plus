@@ -32,6 +32,10 @@ public:
         // A new song started playing. The menu saves it for auto resume.
         std::function<void(const std::string& title, const std::string& artist)>
             onTrackSeen;
+        // The song changed after the first status read of this open. The menu
+        // shows its toast card here.
+        std::function<void(const std::string& title, const std::string& artist)>
+            onTrackChanged;
     };
 
     YouTubeMusicScreen();
@@ -84,6 +88,9 @@ public:
     // Tells the background service whether it may mute a game or homebrew
     // while music plays. Writes or removes a small marker file on the SD card.
     static void setGameMuteEnabled(bool on);
+    // The cover image path of one song, or an empty string when it has none.
+    static std::string coverPathFor(const std::string& title,
+                                    const std::string& artist);
 
     void show();
     void hide();
@@ -161,6 +168,9 @@ private:
     // ring all read these, so they can never drift apart.
     nxui::Rect loopPillRect(const nxui::Rect& panel) const;
     nxui::Rect headerPillRect(const nxui::Rect& panel) const;
+    // The three transport buttons on the player card: 0 previous, 1 play or
+    // pause, 2 next. Drawn on the card and tapped by touch.
+    nxui::Rect transportButtonRect(const nxui::Rect& panel, int index) const;
     nxui::Rect chooserCardRect(const nxui::Rect& panel) const;
     nxui::Rect chooserRowRect(const nxui::Rect& panel, int visible) const;
     void downloadSelected();
@@ -227,12 +237,11 @@ private:
     void drawPanel(nxui::Renderer& ren);
     void drawRows(nxui::Renderer& ren, const nxui::Rect& area);
     void drawNowPlaying(nxui::Renderer& ren, const nxui::Rect& panel);
-    // Loads the cover of the current song once, then draws it as a turning
-    // record. Returns false when no cover file exists, so the caller keeps the
-    // drawn note disc.
+    // Loads the cover of the current song once, then draws it as the player
+    // artwork. Returns false when no cover file exists, so the caller keeps the
+    // drawn note tile.
     bool loadDiscCover(nxui::Renderer& ren, const std::string& title,
                        const std::string& artist);
-    void drawDisc(nxui::Renderer& ren, const nxui::Vec2& centre, float radius);
     void drawHint(nxui::Renderer& ren, const nxui::Rect& panel);
 
     nxui::Font* m_font = nullptr;
@@ -254,6 +263,9 @@ private:
     // Poll the download state only while a save is running, plus one check
     // when the screen opens.
     bool m_downloadWatching = false;
+    // True between a download request and its worker completion, so an older
+    // cached download state cannot be taken for the new save.
+    bool m_downloadRequestPending = false;
     bool m_highQuality = false;
     bool m_playlistToolsEnabled = true;
     bool m_pageOnline = false;
@@ -262,10 +274,21 @@ private:
     std::string m_query;
     std::string m_restoreLanguageTag;
     bool m_languageSynced = false;
+    bool m_languagePushPending = false;
     int m_languageAttempts = 0;
     float m_languageRetryTimer = 0.f;
+    // True while the connect command runs on the Switube worker. The generation
+    // is bumped on open and close so a late reply from an older open is ignored.
+    bool m_connectPending = false;
+    std::uint32_t m_connectGeneration = 0;
+    // Set when a connect attempt gets no reply in time. The screen then shows
+    // the timeout error and waits for A, instead of staying on "Loading...".
+    float m_connectTimer = 0.f;
+    bool m_connectStalled = false;
 
     SwitubeIpcStatus m_status{};
+    // Last playback state seen, so a failure notice shows once per stop.
+    std::uint32_t m_lastPlaybackState = 0;
     SwitubeIpcDownload m_download{};
     std::string m_notice;
     float m_noticeTimer = 0.f;
@@ -318,6 +341,9 @@ private:
     std::vector<std::string> m_chooserKeys;
     bool m_touchButtonDown = false;
     int m_touchRow = -1;
+    // Transport button under the finger at touch down: 0 previous, 1 play/pause,
+    // 2 next. A tap on the same button on touch up runs it.
+    int m_touchTransport = -1;
     // Song-list touch: a tap selects, a vertical drag scrolls the list, and a
     // tap on the row that already has the cursor opens it.
     int m_listTouchRow = -1;
@@ -345,15 +371,10 @@ private:
     float m_loadingTimer = 0.f;
     bool m_loadingTimedOut = false;
     float m_spinner = 0.f;
-    // Cover art of the current song, drawn on the record disc. The key is the
+    // Cover art of the current song, drawn on the player card. The key is the
     // song title plus artist, so one file read happens per song at most.
     nxui::Texture m_discTex;
     std::string m_discTexKey;
-    // Rotation of the cover while it plays, in radians.
-    float m_discAngle = 0.f;
-    // Current turning speed in radians per second: it ramps up when sound
-    // starts and slows to a stop on pause, like a record player.
-    float m_discSpin = 0.f;
     // Eased list scroll position, in rows, so the highlight glides.
     float m_scrollAnim = 0.f;
 };

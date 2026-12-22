@@ -92,15 +92,8 @@ struct AppConfig {
     // Bitmask of the shapes to request: 1 = 16:9, 2 = 4:3 (3 = both, 0 = any).
     // Each shape asks for every resolution it exists at.
     int   steamGridDbAspect = 0;
-    // Hero source resolution: 0 = 640x360 fitness ladder, up to 3 = native.
-    int   steamGridDbHeroQuality = 0;
-    // Extra blur applied to the HOME hero backdrop, 0..10.
+    // Legacy hero blur mirror; the Backgrounds slider owns the effect.
     int   steamGridDbHeroBlur = 0;
-    // Which artwork kinds a SteamGridDB scrape downloads.
-    bool  steamGridDbScanHeroes = true;
-    bool  steamGridDbScanLogos = true;
-    bool  steamGridDbScanPosters = true;
-    bool  steamGridDbScanGridWide = true;
     std::string steamGridDbApiKey;
 
     // Home icon presentation, shared by the HOME grid and the single-row
@@ -112,6 +105,9 @@ struct AppConfig {
     // Percentage of the theme's corner radius; 100 keeps the stock curve,
     // 0 draws square tiles without changing the Rounded/Square switch.
     int iconCornerPct = 100;
+    // Draw HOME app tiles as Nintendo Switch game cards. Ignored while
+    // SteamGridDB poster artwork is shown.
+    bool cartridgeIcons = false;
     // Uniform tile size in percent of the density-fitted cells (70..130).
     int iconScale = 100;
     // Sidebar / top-strip shortcut button size, percent (70..150). Separate
@@ -147,6 +143,10 @@ struct AppConfig {
     // Vertical travel of the shortcut row in pixels (-24..24, snapped to 2px
     // steps). Applied at whichever edge the strip sits on.
     int shortcutNudgeY = 0;
+    // Master switches for the optional clients. Off hides the shortcut and
+    // stops the feature: no screen, no background polling, no Discord connect.
+    bool ytMusicEnabled = true;
+    bool discordEnabled = true;
     // Extra gap between tiles, percent of the fitted spacing (-50..100).
     int iconSpacing = 0;
     // All Apps grid shape: how many tiles one page holds. The screen fits
@@ -362,7 +362,8 @@ struct AppConfig {
     int  backgroundGradientSpeckDirection = 0;
     bool backgroundGradientSpeckRandomSize = true;
     bool backgroundGradientSpeckRandomGlow = true;
-    // Game launch transition. 0 Zoom, 1 Fade, 2 Slide, 3 Pulse. Speed is a
+    // Game launch transition. 0 Zoom, 1 Fade, 2 Slide, 3 Pulse,
+    // 4 Cartridge Flip. Speed is a
     // percentage (50..150) and intensity scales the movement/glow (0..100).
     int  launchAnimationStyle = 0;
     int  launchAnimationSpeed = 100;

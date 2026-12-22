@@ -441,7 +441,7 @@ void TabbedOverlayScreen::activateTopRailSlot(int slot) {
     if (m_tabs.empty())
         return;
     const int idx = std::clamp(slot, 0, (int)m_tabs.size() - 1);
-    if (idx == m_tabIndex)
+    if (idx == m_tabIndex || tabDisabledAt(idx))
         return;
     m_focusArea = FocusArea::Tabs;
     m_tabSwitchDir = idx > m_tabIndex ? 1 : -1;

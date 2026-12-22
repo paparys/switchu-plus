@@ -8,9 +8,121 @@ All notable changes to **SwitchU Plus** (the `paparys/switchu-plus` fork of
 > broken — rails, chrome, overlays and tiles can be misaligned, overlapping or
 > clipped. Treat every non-landscape orientation as experimental.
 
-## Unreleased
+## 1.4.2-plus.5 — 2026-12-22
 
-Nothing yet.
+This release adds a Nintendo Switch-style HOME layout, Switch game-card icons
+and cartridge launch animations, a Wii U sound pass, the song toast, many
+performance and memory cuts, and new freeze protection for HOME and game exit.
+
+### Added
+
+- **Switch HOME layout.** **Settings > Home Screen > Home layout** gains
+  **Switch**: one row of square tiles with empty placeholders, Switch-style top
+  and bottom chrome, round shortcut buttons without labels, a white focus ring,
+  the game name over the focused tile, a hidden orientation button, and
+  Switch-style **System Settings** chrome while the layout is active. Wallpapers,
+  gradients and hero backdrops still work. Ordering and layout choice stay live,
+  while tile movement, sizing, spacing, presets, All Apps, the Game Card setting
+  and the shortcut-bar options are greyed out.
+- **Cartridge icons.** **Settings > Home Screen > Cartridge icons** draws each
+  game as a Nintendo Switch game card, with an official-style red label band and
+  wordmark, the Joy-Con dot, small triangle detail, fitted game art and no title
+  text. It is greyed out and ignored while SteamGridDB poster artwork is on.
+  Cartridge cards scale up to four times larger, match the tile highlight and
+  opacity, and work in Flow, Fan and Switch layouts.
+- **Cartridge launch animations.** **Settings > Launch Animation** gains
+  **Cartridge Flip** (turns the card over to its back) and **Cartridge Insert**
+  (pops a Switch console in from the bottom, slides the card into the top-right
+  slot, shows the icon only once inserted, and plays a Switch-style click). Both
+  are greyed out unless cartridge icons are active.
+- **Wii U-style menu sounds.** Navigation, confirm, tab, toggle, volume and
+  launch sounds are replaced with Wii U-style clips and per-step variation, and
+  cartridge insertion has its own click. Custom 32 kHz mono WAV sound packs are
+  now read at their real sample rate and channel count instead of being garbled.
+- **Song toast.** When a new song starts in YouTube Music, a white Wii U-style
+  card slides in at the top left, shows the title, artist and a turning record
+  disc with the song cover, holds for three seconds, then slides out.
+- **Delete Games Without Names.** **Settings > Storage** can now find and delete
+  installed games that have no name, which removes corrupted forwarders. It asks
+  for confirmation and reports progress, removed titles and any unreadable
+  entries.
+- **Per-game custom icon file.** **Game Options > Artwork > Choose image file**
+  opens `sdmc:/config/SwitchU/game_icons`, lets you pick an image, and saves it
+  as that game's icon until it is cleared or replaced.
+- **YouTube Music and Discord switches.** **Settings > Shortcut Bar** and
+  **Settings > YouTube Music** gain **Enable YouTube Music** and **Enable
+  Discord**. Turning one off hides its shortcut and stops its screen, service
+  polling, network and image work. A warning appears while both are on.
+- **Full SteamGridDB scan and poster resolutions.** The artwork scan now asks
+  for every missing kind: icons, logos, posters, wide grids, square covers and
+  hero backdrops. Poster search fetches every portrait resolution that fits the
+  2:3 tile (600x900, 342x482, 660x930 and others) and mixes them round-robin so a
+  pile of one size cannot hide the rest.
+
+### Changed
+
+- **Settings reorganized and polished.** Tabs are grouped under Console,
+  Connections, Appearance and Personal, with clearer names: **Home Screen**,
+  **Carousel & Motion**, **Theme & Style**, **Screen Effects**, **Launch
+  Animation**, **Shortcut Bar** and **Game Artwork**. A tab counter, smoother
+  transitions and Switch-style header/footer in Switch layout make the screens
+  easier to read and navigate.
+- **YouTube Music reworked as a full music player.** The menu client has a
+  cleaner professional layout. It plays the song you select first, advances to
+  the next song when loop is off, keeps playlists in sync, and downloads work
+  again. Online Discover works again.
+- **Backgrounds and hero art unified.** Wallpaper look controls (soften,
+  saturation, sharpness, vibrance, noise and backdrop tint) sit together under
+  **Backgrounds**, and the two hero-resolution selectors are merged into one.
+  Hero crossfades use a dedicated shader and blend smoothly while scrolling.
+- **Start prompt and game info.** The focused game gets a white translucent
+  frosted start prompt that follows the tile while scrolling and slides in and
+  out smoothly. The time-played pill is text-only at the top right and stays
+  visible while scrolling; the old pill no longer covers the prompt.
+- **HOME and game-exit flow.** A game that exits by itself now returns through
+  the same foreground handoff, settle delay and launch tracking as a HOME press.
+  Normal performance and the last chosen refresh rate are restored on return,
+  fixing low FPS after games.
+
+### Fixed
+
+- **HOME freeze protection.** The daemon now force-closes a stuck title when the
+  foreground handoff fails, the HOME handoff deadline expires, the menu hangs
+  before it is ready, or the menu dies before ready on a HOME return. This stops
+  an unresponsive game from freezing the whole console.
+- **Boot and hero freezes.** Removed the first-frame hero crossfade freeze,
+  reworked the fade so it steps once per frame, and fixed black pops, shimmer
+  and stale frames when passing several icons or when artwork changes.
+- **YouTube Music reliability.** Fixed endless loading, online Discover timeouts,
+  skipping past the chosen song, failures after one song, broken downloads, and
+  background status polling that could block the menu. Playlist and overlay
+  state now share one running-playlist file.
+- **Start prompt and icons.** Fixed the prompt missing on some game icons,
+  showing at the wrong place, or being covered by the playtime pill. Fixed icon
+  glint not showing while scrolling, darkened cartridge icons, white borders on
+  cartridge art, and cartridge text/logo details.
+- **Contrast on dark themes.** Text and chrome switch to white on dark mode, dark
+  wallpapers, gradients and background colours, so labels no longer blend in.
+- **Sound and input polish.** Fixed custom WAV sound pack pitch/rate corruption
+  and missing or blocky menu sounds. Fixed prompt translucency and color tint,
+  and sharpened the prompt and tile motion during scrolling.
+- **Settings responsiveness.** Fixed lag when changing a setting, stutter after
+  leaving the lock or settings screens, and frame hitches from tab builds and
+  SteamGridDB preview downloads.
+
+### Performance and memory
+
+- **Lower RAM.** All Apps releases page textures outside the current page and
+  frees them all on close; the animated background frees its source image after
+  12 seconds idle and reloads it on change; icon streaming and artwork caches are
+  smaller; one GPU upload lane replaces two; and YouTube Music now has a lower
+  memory footprint.
+- **Smoother scrolling and 60 FPS targets.** The renderer skips redundant clip,
+  scissor and uniform binds, shortcut labels and font measurements are cached,
+  icon rendering and the bottom game card are lighter, the start prompt uses
+  cached frost art, cartridge cards are image-based and cached, hero decode and
+  fade work is trimmed, and tab loading no longer destroys in-flight workers on
+  the render thread.
 
 ## 1.4.2-plus.4 — 2026-12-14
 

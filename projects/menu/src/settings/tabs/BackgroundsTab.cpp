@@ -1032,6 +1032,60 @@ SettingsScreen::Tab settings::tabs::BackgroundsTab::build(SettingsScreen& screen
     };
     tab.items.push_back(std::move(gradientSpeckRandomGlow));
 
+    SettingItem lookSection;
+    lookSection.type = ItemType::Section;
+    lookSection.label = i18n.tr("settings.backgrounds.look_section", "Wallpaper look");
+    tab.items.push_back(std::move(lookSection));
+
+    auto addLookInt = [&tab, &screen](std::string label, int* target, int lo, int hi,
+                                      std::string suffix, std::string description,
+                                      int reset) {
+        SettingItem item;
+        item.type = ItemType::Slider;
+        item.label = std::move(label);
+        item.description = std::move(description);
+        item.valueBase = lo;
+        item.valueSpan = hi - lo;
+        item.valueSuffix = suffix;
+        item.sliderSteps = hi - lo;
+        item.floatVal = (static_cast<float>(*target) - lo) / static_cast<float>(hi - lo);
+        item.anim01 = item.floatVal;
+        item.hasReset = true;
+        item.resetValue = (static_cast<float>(reset) - lo) / static_cast<float>(hi - lo);
+        item.onChange = [&screen, target, lo, hi](SettingItem& self) {
+            const int value = lo + static_cast<int>(std::lround(
+                std::clamp(self.floatVal, 0.f, 1.f) * static_cast<float>(hi - lo)));
+            *target = std::clamp(value, lo, hi);
+            screen.notifyStyleChanged();
+        };
+        tab.items.push_back(std::move(item));
+    };
+
+    addLookInt(i18n.tr("settings.style.wallpaper_blur", "Soften"),
+               &screen.m_wallpaperBlurPx, 0, 16, "px",
+               i18n.tr("settings.style.wallpaper_blur_desc",
+                       "Softens the wallpaper so foreground tiles read more clearly."), 0);
+    addLookInt(i18n.tr("settings.style.wallpaper_sat", "Saturation"),
+               &screen.m_wallpaperSaturationPct, 0, 150, "%",
+               i18n.tr("settings.style.wallpaper_sat_desc",
+                       "Below 100% drains colour; above 100% adds a light accent boost."), 100);
+    addLookInt(i18n.tr("settings.style.wallpaper_sharpness", "Sharpness"),
+               &screen.m_wallpaperSharpnessPct, 0, 100, "%",
+               i18n.tr("settings.style.wallpaper_sharpness_desc",
+                       "Unsharp detail on the still wallpaper. 0 leaves the art untouched."), 0);
+    addLookInt(i18n.tr("settings.style.wallpaper_vibrance", "Vibrance"),
+               &screen.m_wallpaperVibrancePct, 0, 100, "%",
+               i18n.tr("settings.style.wallpaper_vibrance_desc",
+                       "Lifts muted colours more than already-vivid ones. 0 is neutral."), 0);
+    addLookInt(i18n.tr("settings.style.wallpaper_noise", "Noise"),
+               &screen.m_wallpaperNoisePct, 0, 100, "%",
+               i18n.tr("settings.style.wallpaper_noise_desc",
+                       "Adds fine film grain to the still wallpaper. 0 is clean."), 0);
+    addLookInt(i18n.tr("settings.style.wallpaper_tint", "Backdrop tint"),
+               &screen.m_backdropTintPct, 0, 100, "%",
+               i18n.tr("settings.style.wallpaper_tint_desc",
+                       "Lays the theme's accent colour over the wallpaper."), 0);
+
     const std::array<std::size_t, switchu::ui::kGradientColorSlots> gradientColorIndexes {
         gradientAColorIndex, gradientBColorIndex, gradientCColorIndex,
         gradientDColorIndex, gradientEColorIndex };

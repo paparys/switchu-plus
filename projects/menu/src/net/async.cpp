@@ -1,7 +1,9 @@
 #include "net/async.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
@@ -94,7 +96,8 @@ WorkerPool& Get(Pool p) { return p == Pool::Api ? g_api : g_images; }
 
 void Start() {
     g_api.Start(2);
-    g_images.Start(3);
+    // Two image workers instead of three: fewer threads compete with the menu.
+    g_images.Start(2);
 }
 
 void Stop() {
@@ -105,8 +108,17 @@ void Stop() {
 }
 
 bool StopFor(int timeoutMs) {
-    const bool api = g_api.StopFor(timeoutMs);
-    const bool images = g_images.StopFor(timeoutMs / 2);
+    // Both pools share one deadline, so the total wait never exceeds timeoutMs.
+    const uint64_t budgetMs = timeoutMs > 0 ? static_cast<uint64_t>(timeoutMs) : 0;
+    const uint64_t deadline =
+        armGetSystemTick() + armNsToTicks(budgetMs * 1000000ULL);
+    auto remaining = [&deadline]() -> int {
+        const uint64_t now = armGetSystemTick();
+        if (now >= deadline) return 0;
+        return static_cast<int>(armTicksToNs(deadline - now) / 1000000ULL);
+    };
+    const bool api = g_api.StopFor(remaining());
+    const bool images = g_images.StopFor(remaining());
     std::lock_guard<std::mutex> lk(g_mainMu);
     g_main.clear();
     return api && images;
@@ -131,11 +143,18 @@ void Post(std::function<void()> fn) {
     g_main.push_back(std::move(fn));
 }
 
-int Pump() {
+int Pump(int maxCallbacks) {
     std::vector<std::function<void()>> todo;
     {
         std::lock_guard<std::mutex> lk(g_mainMu);
-        todo.swap(g_main);
+        const std::size_t limit = maxCallbacks > 0
+            ? std::min<std::size_t>((std::size_t)maxCallbacks, g_main.size())
+            : g_main.size();
+        todo.reserve(limit);
+        for (std::size_t i = 0; i < limit; ++i) {
+            todo.push_back(std::move(g_main.front()));
+            g_main.erase(g_main.begin());
+        }
     }
     for (auto& fn : todo) fn();
     return (int)todo.size();

@@ -24,17 +24,57 @@ SettingsScreen::Tab settings::tabs::MusicTab::build(SettingsScreen& screen) {
     }
 
     {
+        SettingItem enabled;
+        enabled.type = ItemType::Toggle;
+        enabled.label = i18n.tr("settings.youtube.enable", "Enable YouTube Music");
+        enabled.description = i18n.tr(
+            "settings.youtube.enable_desc",
+            "Shows the YouTube Music shortcut and starts the music screen and "
+            "background music. Turn it off to save memory and CPU.");
+        enabled.boolVal = screen.youtubeMusicEnabled();
+        enabled.anim01 = enabled.boolVal ? 1.f : 0.f;
+        enabled.onChange = [&screen](SettingItem& self) {
+            screen.m_ytMusicEnabled = self.boolVal;
+            if (screen.m_ytMusicEnabledCb)
+                screen.m_ytMusicEnabledCb(screen.m_ytMusicEnabled);
+            screen.scheduleCurrentTabRefresh();
+        };
+        tab.items.push_back(std::move(enabled));
+    }
+
+    {
+        // Always built, shown only while both are on. The warning text is the
+        // wrapped label so the whole warning is readable; the row updates in
+        // place on a toggle without reloading the tab.
+        SettingItem warning;
+        warning.type = ItemType::Info;
+        warning.tag = "yt_discord_both_warning";
+        warning.label = i18n.tr(
+            "settings.shortcuts.both_warning_text",
+            "Warning: YouTube Music and Discord are both on. Together they use a "
+            "lot of memory and network, which may cause instability and freezes. "
+            "Turn one of them off if the menu becomes slow or unstable.");
+        warning.infoText = "";
+        warning.wrapLabel = true;
+        warning.hidden = !(screen.youtubeMusicEnabled() && screen.discordEnabled());
+        tab.items.push_back(std::move(warning));
+    }
+
+    {
         // The poller cache answers at once, so this row never waits on the
-        // sysmodule while the tab loads in the background.
+        // sysmodule while the tab loads in the background. It is not read at
+        // all while YouTube Music is disabled, so the poller stays asleep.
+        const bool featureOn = screen.youtubeMusicEnabled();
         SwitubeIpcStatus status{};
-        const bool online = switube_status::status(status) &&
+        const bool online = featureOn && switube_status::status(status) &&
                             status.abi_version == SWITUBE_IPC_STATUS_ABI_VERSION;
         SettingItem info;
         info.type = ItemType::Info;
         info.label = i18n.tr("settings.youtube.service", "Music service");
-        info.infoText = online
-            ? i18n.tr("settings.youtube.running", "Running")
-            : i18n.tr("settings.youtube.stopped", "Not running");
+        info.infoText = !featureOn
+            ? i18n.tr("settings.youtube.service_disabled", "Disabled")
+            : (online ? i18n.tr("settings.youtube.running", "Running")
+                      : i18n.tr("settings.youtube.stopped", "Not running"));
         tab.items.push_back(std::move(info));
     }
 
@@ -91,6 +131,7 @@ SettingsScreen::Tab settings::tabs::MusicTab::build(SettingsScreen& screen) {
         open.buttonLabel = i18n.tr("settings.youtube.open_button", "Open");
         open.description = i18n.tr("settings.youtube.open_desc",
                                    "Opens the YouTube Music screen.");
+        open.hidden = !screen.youtubeMusicEnabled();
         open.onChange = [&screen](SettingItem&) {
             screen.notifyOpenYouTubeMusic();
         };

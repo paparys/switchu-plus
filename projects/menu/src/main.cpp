@@ -93,14 +93,14 @@ bool waitDisplayVsync() {
     // timeout only means the output stopped; the software pacer takes over
     // rather than parking the menu on a dead event.
     const Result rc = eventWait(&g_displayVsync, 50'000'000ULL);
-    if (R_SUCCEEDED(rc) || R_VALUE(rc) == KERNELRESULT(TimedOut)) {
+    if (R_SUCCEEDED(rc)) {
         // Report the measured refresh once so a 70 Hz output can be told
         // apart from a 60 Hz event when diagnosing pacing.
         static uint64_t s_lastVsyncTick = 0;
         static uint64_t s_vsyncSum = 0;
         static uint32_t s_vsyncCount = 0;
         static bool s_vsyncRateLogged = false;
-        if (R_SUCCEEDED(rc) && !s_vsyncRateLogged) {
+        if (!s_vsyncRateLogged) {
             const uint64_t vsyncNow = armGetSystemTick();
             if (s_lastVsyncTick != 0) {
                 s_vsyncSum += vsyncNow - s_lastVsyncTick;
@@ -114,16 +114,18 @@ bool waitDisplayVsync() {
                 }
             }
             s_lastVsyncTick = vsyncNow;
-        } else if (!R_SUCCEEDED(rc)) {
-            s_lastVsyncTick = 0;
-            s_vsyncSum = 0;
-            s_vsyncCount = 0;
         }
         return true;
     }
+    // A timeout is a dead event (it happens on a HOME return opened while the
+    // previous layer still owns the display). Returning success here made the
+    // Application wait the full 50 ms timeout on every frame instead of falling
+    // back to its timer pacer, which looked like a locked ~20 fps menu. Close
+    // the event and report failure so the pacer takes over.
     eventClose(&g_displayVsync);
     g_displayVsyncOpen = false;
     g_displayVsyncTried = true;
+    DebugLog::log("[main] display vsync timed out; using timer pacing");
     return false;
 }
 
@@ -273,66 +275,40 @@ extern "C" char* fake_heap_start;
 extern "C" char* fake_heap_end;
 
 namespace {
-// Full ladder — used only after SD is up when Frame Tap is NOT installed.
-constexpr size_t kHeapLadderFull[] = {
-    416u * 1024u * 1024u,
-    400u * 1024u * 1024u,
-    384u * 1024u * 1024u,
-    368u * 1024u * 1024u,
-    352u * 1024u * 1024u,
-    320u * 1024u * 1024u,
-    288u * 1024u * 1024u,
-    256u * 1024u * 1024u,
-    kMenuAppletHeapSize,
-};
-// Boot lean: __libnx_initheap cannot see SD (sm/fs not up yet). Starting lean
-// leaves ~42 MB Applet-pool free for FT's donor. Non-FT consoles grow via
-// expandHeapIfNoFrameTap() once sdmc is mounted. Soak showed runtime shrink
-// does not return pool pages (process total unchanged).
+// Lean boot ladder. __libnx_initheap cannot see SD (sm/fs not up yet), so this
+// is the only place the menu chooses how much Applet-pool memory it takes.
+// A big heap (the old 304 MB -> 416 MB growth) squeezed the pool that games and
+// other applets need, which made leaving a game stall. The heap now stays lean
+// and never grows: image art is capped by GpuDevice's image budget instead.
+// Returning HOME over a suspended game leaves much less pool memory, so keep
+// lower rungs too; without a granted heap the menu cannot even start, which
+// looks like a freeze on exit.
 constexpr size_t kHeapLadderBootLean[] = {
-    304u * 1024u * 1024u,
-    288u * 1024u * 1024u,
     272u * 1024u * 1024u,
     256u * 1024u * 1024u,
     240u * 1024u * 1024u,
     kMenuAppletHeapSize,
+    208u * 1024u * 1024u,
+    192u * 1024u * 1024u,
+    160u * 1024u * 1024u,
+    128u * 1024u * 1024u,
+    96u * 1024u * 1024u,
 };
 
-bool frameTapConfigPresent() {
-    FILE* f = std::fopen("sdmc:/config/switch-frame-tap/config.ini", "rb");
-    if (!f)
-        return false;
-    std::fclose(f);
-    return true;
-}
+// Keep 64 MiB of the applet pool free for background services while a title
+// is suspended, so HOME still has enough memory to paint instead of freezing
+// or showing a black screen.
+constexpr size_t kHeapHeadroom = 64u * 1024u * 1024u;
 
-void expandHeapIfNoFrameTap() {
-    if (frameTapConfigPresent()) {
-        DebugLog::log("[ft-heap] boot lean kept (%zuKB) — FT config present",
-                      g_switchuHeapSize / 1024u);
-        return;
+size_t heapCeilingLeavingHeadroom() {
+    u64 total = 0, used = 0;
+    if (R_SUCCEEDED(svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0)) &&
+        R_SUCCEEDED(svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0)) &&
+        total > used) {
+        const size_t available = static_cast<size_t>(total - used);
+        return available > kHeapHeadroom ? available - kHeapHeadroom : 0;
     }
-
-    void* address = nullptr;
-    size_t granted = 0;
-    for (size_t requested : kHeapLadderFull) {
-        if (requested <= g_switchuHeapSize)
-            continue;
-        if (R_SUCCEEDED(svcSetHeapSize(&address, requested)) && address) {
-            granted = requested;
-            break;
-        }
-    }
-    if (granted == 0) {
-        DebugLog::log("[ft-heap] no-FT grow skipped (already %zuKB or grant failed)",
-                      g_switchuHeapSize / 1024u);
-        return;
-    }
-    const size_t before = g_switchuHeapSize;
-    g_switchuHeapSize = granted;
-    fake_heap_start = static_cast<char*>(address);
-    fake_heap_end = static_cast<char*>(address) + granted;
-    DebugLog::log("[ft-heap] no-FT grow %zuKB -> %zuKB", before / 1024u, granted / 1024u);
+    return 0; // unknown: do not filter rungs
 }
 }
 
@@ -341,7 +317,12 @@ size_t g_switchuHeapSize = 0;
 extern "C" void __libnx_initheap(void) {
     void* address = nullptr;
     size_t granted = 0;
+    const size_t ceiling = heapCeilingLeavingHeadroom();
+    constexpr size_t lastRung =
+        kHeapLadderBootLean[sizeof(kHeapLadderBootLean) / sizeof(kHeapLadderBootLean[0]) - 1];
     for (size_t requested : kHeapLadderBootLean) {
+        if (ceiling != 0 && requested > ceiling && requested > lastRung)
+            continue;
         if (R_SUCCEEDED(svcSetHeapSize(&address, requested))) {
             granted = requested;
             break;
@@ -351,6 +332,10 @@ extern "C" void __libnx_initheap(void) {
     g_switchuHeapSize = granted;
     fake_heap_start = static_cast<char*>(address);
     fake_heap_end = static_cast<char*>(address) + granted;
+    if (granted == 0) {
+        static constexpr char kMsg[] = "[SwitchU-menu] heap grant failed: no rung fit\n";
+        svcOutputDebugString(kMsg, sizeof(kMsg) - 1);
+    }
 }
 #endif
 
@@ -444,8 +429,8 @@ extern "C" void __appInit(void) {
     switchu::services::system_time::logBootState();
     if (R_FAILED(timeRc))
         switchu::services::system_time::tryRecoverNow("appInit-retry");
-    // Grow off the boot-lean heap when Frame Tap is not installed.
-    expandHeapIfNoFrameTap();
+    DebugLog::log("[menu] applet heap granted %zuKB (lean, no growth)",
+                  g_switchuHeapSize / 1024u);
 
     rc = nsInitialize();
     if (R_FAILED(rc))

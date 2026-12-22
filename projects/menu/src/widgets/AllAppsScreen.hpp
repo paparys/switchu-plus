@@ -113,6 +113,9 @@ private:
     void queuePageTextures();
     void startIconDecodes();
     void pollIconDecodes();
+    // Release GPU icon textures outside [keepFrom, keepTo) and re-queue them
+    // when their page is shown again. (0, 0) frees every texture.
+    void releaseTexturesExcept(int keepFrom, int keepTo);
     void setupActions();
     void moveFocus(int dx, int dy);
     void stepPage(int dir);

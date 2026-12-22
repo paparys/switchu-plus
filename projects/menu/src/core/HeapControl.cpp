@@ -197,25 +197,36 @@ bool tryRestoreHeapAfterFrameTap() {
     }
 
     // Step down from original if the Applet pool cannot grant the full size.
+    // Also keep 64 MiB free for background services while a title is
+    // suspended, matching the boot-time heap ceiling.
     static constexpr std::size_t kRestoreLadder[] = {
-        416u * 1024u * 1024u,
-        400u * 1024u * 1024u,
-        384u * 1024u * 1024u,
-        368u * 1024u * 1024u,
-        352u * 1024u * 1024u,
-        320u * 1024u * 1024u,
-        288u * 1024u * 1024u,
+        272u * 1024u * 1024u,
         256u * 1024u * 1024u,
+        240u * 1024u * 1024u,
         224u * 1024u * 1024u,
+        208u * 1024u * 1024u,
+    };
+    constexpr std::uint64_t kHeapHeadroom = 64ull * 1024ull * 1024ull;
+    std::uint64_t total = 0, used = 0;
+    std::size_t ceiling = 0;
+    if (readProcessMem(total, used) && total > used) {
+        const std::uint64_t available = total - used;
+        ceiling = available > kHeapHeadroom
+            ? static_cast<std::size_t>(available - kHeapHeadroom)
+            : 0;
+    }
+    auto fitsHeadroom = [ceiling](std::size_t bytes) {
+        return ceiling == 0 || bytes <= ceiling;
     };
 
     void* address = nullptr;
     std::size_t granted = 0;
-    if (R_SUCCEEDED(svcSetHeapSize(&address, want)) && address) {
+    if (fitsHeadroom(want) && R_SUCCEEDED(svcSetHeapSize(&address, want)) && address) {
         granted = want;
     } else {
         for (std::size_t requested : kRestoreLadder) {
-            if (requested <= g_switchuHeapSize || requested > want)
+            if (requested <= g_switchuHeapSize || requested > want ||
+                !fitsHeadroom(requested))
                 continue;
             if (R_SUCCEEDED(svcSetHeapSize(&address, requested)) && address) {
                 granted = requested;

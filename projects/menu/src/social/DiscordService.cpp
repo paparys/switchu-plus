@@ -26,6 +26,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <sstream>
 
 namespace {
@@ -127,29 +128,38 @@ void DiscordService::shutdown() {
     if (!m_started) return;
     Http::AbortAll(); // transfers in flight fail fast
     Log::Close();
-    constexpr int kBudgetMs = 250;
+    // One shared budget for every thread: a still-busy thread is left to finish
+    // on its own instead of adding another wait for each of them.
+    constexpr int kBudgetMs = 180;
+    const uint64_t deadline =
+        armGetSystemTick() + armNsToTicks(static_cast<uint64_t>(kBudgetMs) * 1000000ULL);
+    auto remaining = [&deadline]() {
+        const uint64_t now = armGetSystemTick();
+        if (now >= deadline) return 0;
+        return static_cast<int>(armTicksToNs(deadline - now) / 1000000ULL);
+    };
     bool clean = true;
-    if (m_auth && !m_auth->StopFor(kBudgetMs)) {
+    if (m_auth && !m_auth->StopFor(remaining())) {
         (void)m_auth.release();
         clean = false;
     }
-    if (m_gateway && !m_gateway->StopFor(kBudgetMs)) {
+    if (m_gateway && !m_gateway->StopFor(remaining())) {
         (void)m_gateway.release();
         clean = false;
     }
     for (auto& g : m_oldGateways)
-        if (!g->StopFor(kBudgetMs)) {
+        if (!g->StopFor(remaining())) {
             (void)g.release();
             clean = false;
         }
     for (auto& a : m_oldAuths)
-        if (!a->StopFor(kBudgetMs)) {
+        if (!a->StopFor(remaining())) {
             (void)a.release();
             clean = false;
         }
     m_oldGateways.clear();
     m_oldAuths.clear();
-    if (!Async::StopFor(kBudgetMs)) clean = false;
+    if (!Async::StopFor(remaining())) clean = false;
     if (!clean) (void)m_store.release(); // callbacks still running may touch it
     m_auth.reset();
     m_gateway.reset();
@@ -345,7 +355,9 @@ void DiscordService::rememberMe() {
 
 void DiscordService::update() {
     if (!m_started || m_stopping) return;
-    Async::Pump();
+    // At most a few image uploads per frame: a burst of decoded covers must
+    // not turn into one long frame.
+    Async::Pump(4);
     // Old connections (account switch, sign-in) close on their own threads.
     std::erase_if(m_oldGateways, [](const auto& g) { return g->Done(); });
     std::erase_if(m_oldAuths, [](const auto& a) { return a->Done(); });
@@ -1119,9 +1131,15 @@ void DiscordService::saveListsForOverlay() {
     }
     out += "]}\n";
     if (out == m_savedLists) return;
-    if (FILE* f = std::fopen("sdmc:/config/SwitchU/discord_lists.json", "w")) {
-        std::fputs(out.c_str(), f);
-        std::fclose(f);
-        m_savedLists = std::move(out);
-    }
+    m_savedLists = out;
+    // The SD write runs on the Api worker so a slow card never stalls a frame.
+    // One mutex keeps two queued writes from mixing in the same file.
+    static std::mutex& listsFileMu = *new std::mutex;
+    Async::Run(Async::Pool::Api, [text = std::move(out)]() {
+        std::lock_guard<std::mutex> lock(listsFileMu);
+        if (FILE* f = std::fopen("sdmc:/config/SwitchU/discord_lists.json", "w")) {
+            std::fputs(text.c_str(), f);
+            std::fclose(f);
+        }
+    });
 }

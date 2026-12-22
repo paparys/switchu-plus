@@ -9,55 +9,6 @@ GlassPanel::GlassPanel() {}
 
 namespace {
 
-// Rounded-rect perimeter point at t in [0, 1], clockwise from the top-left
-// straight edge. Used by the gradient fill so its silhouette matches the flat
-// rounded fill exactly.
-Vec2 roundedFillPoint(const Rect& r, float radius, float t) {
-    const float cr = std::max(0.001f,
-        std::clamp(radius, 0.f, std::min(r.width, r.height) * 0.5f));
-    const float top = std::max(0.f, r.width - cr * 2.f);
-    const float side = std::max(0.f, r.height - cr * 2.f);
-    const float arc = cr * 1.57079632679f;
-    const float total = top * 2.f + side * 2.f + arc * 4.f;
-    if (total <= 0.001f)
-        return {r.x + r.width * 0.5f, r.y + r.height * 0.5f};
-
-    float d = std::clamp(t, 0.f, 1.f) * total;
-    if (d < top)
-        return {r.x + cr + d, r.y};
-    d -= top;
-    if (d < arc) {
-        const float a = -1.57079632679f + d / cr;
-        return {r.x + r.width - cr + std::cos(a) * cr,
-                r.y + cr + std::sin(a) * cr};
-    }
-    d -= arc;
-    if (d < side)
-        return {r.x + r.width, r.y + cr + d};
-    d -= side;
-    if (d < arc) {
-        const float a = d / cr;
-        return {r.x + r.width - cr + std::cos(a) * cr,
-                r.y + r.height - cr + std::sin(a) * cr};
-    }
-    d -= arc;
-    if (d < top)
-        return {r.x + r.width - cr - d, r.y + r.height};
-    d -= top;
-    if (d < arc) {
-        const float a = 1.57079632679f + d / cr;
-        return {r.x + cr + std::cos(a) * cr,
-                r.y + r.height - cr + std::sin(a) * cr};
-    }
-    d -= arc;
-    if (d < side)
-        return {r.x, r.y + r.height - cr - d};
-    d -= side;
-    const float a = 3.14159265359f + d / cr;
-    return {r.x + cr + std::cos(a) * cr,
-            r.y + cr + std::sin(a) * cr};
-}
-
 void drawAnimatedGradientFill(Renderer& ren, const Rect& r, float radius,
                               const Color& a, const Color& b, float phase,
                               float alpha) {
@@ -65,7 +16,6 @@ void drawAnimatedGradientFill(Renderer& ren, const Rect& r, float radius,
         return;
     const float cr = std::max(0.001f,
         std::clamp(radius, 0.f, std::min(r.width, r.height) * 0.5f));
-    constexpr int kSegments = 160;
     const auto colorAt = [&](float x) {
         float t = (x - r.x) / std::max(1.f, r.width) + phase;
         t -= std::floor(t);
@@ -80,15 +30,88 @@ void drawAnimatedGradientFill(Renderer& ren, const Rect& r, float radius,
 
     const Vec2 center {r.x + r.width * 0.5f, r.y + r.height * 0.5f};
     const Color centerColor = colorAt(center.x);
-    Vec2 prev = roundedFillPoint(r, cr, 0.f);
+    Vec2 prev{r.x + cr, r.y};
     Color prevColor = colorAt(prev.x);
-    for (int i = 1; i <= kSegments; ++i) {
-        const Vec2 cur = roundedFillPoint(
-            r, cr, static_cast<float>(i) / static_cast<float>(kSegments));
+
+    // Segment by edge length instead of spreading one fixed point count over
+    // the whole perimeter. That old split gave a wide card only a few segments
+    // per rounded corner, so its gradient fill had faceted corners and wasted
+    // triangles on the long straight edges. Corners now get their own arc
+    // segments while edges are sampled by pixel length: smoother corners and
+    // fewer triangles per frame for the HOME card and shortcut strip.
+    const float top = std::max(0.f, r.width - cr * 2.f);
+    const float side = std::max(0.f, r.height - cr * 2.f);
+    const int cornerSeg = std::clamp(
+        static_cast<int>(std::ceil(cr / 4.f)), 4, 10);
+    const int topSeg = top > 0.01f
+        ? std::clamp(static_cast<int>(std::ceil(top / 32.f)), 1, 48) : 0;
+    const int sideSeg = side > 0.01f
+        ? std::clamp(static_cast<int>(std::ceil(side / 32.f)), 1, 24) : 0;
+
+    auto appendPoint = [&](float x, float y) {
+        const Vec2 cur{x, y};
+        const float dx = cur.x - prev.x;
+        const float dy = cur.y - prev.y;
+        if (dx * dx + dy * dy <= 0.000001f)
+            return;
         const Color curColor = colorAt(cur.x);
-        ren.drawGradientTriangle(center, prev, cur, centerColor, prevColor, curColor);
+        ren.drawGradientTriangle(center, prev, cur,
+                                 centerColor, prevColor, curColor);
         prev = cur;
         prevColor = curColor;
+    };
+
+    // Clockwise from the top-left arc end: top edge, top-right arc, right
+    // edge, bottom-right arc, bottom edge, bottom-left arc, left edge,
+    // top-left arc back to the start.
+    for (int i = 1; i <= topSeg; ++i)
+        appendPoint(r.x + cr + top * static_cast<float>(i) / topSeg, r.y);
+    {
+        const float cx = r.right() - cr;
+        const float cy = r.y + cr;
+        for (int i = 1; i <= cornerSeg; ++i) {
+            const float angle = -1.57079632679f
+                + 1.57079632679f * static_cast<float>(i) / cornerSeg;
+            appendPoint(cx + std::cos(angle) * cr,
+                        cy + std::sin(angle) * cr);
+        }
+    }
+    for (int i = 1; i <= sideSeg; ++i)
+        appendPoint(r.right(), r.y + cr + side * static_cast<float>(i) / sideSeg);
+    {
+        const float cx = r.right() - cr;
+        const float cy = r.bottom() - cr;
+        for (int i = 1; i <= cornerSeg; ++i) {
+            const float angle = 1.57079632679f
+                * static_cast<float>(i) / cornerSeg;
+            appendPoint(cx + std::cos(angle) * cr,
+                        cy + std::sin(angle) * cr);
+        }
+    }
+    for (int i = 1; i <= topSeg; ++i)
+        appendPoint(r.right() - cr - top * static_cast<float>(i) / topSeg,
+                    r.bottom());
+    {
+        const float cx = r.x + cr;
+        const float cy = r.bottom() - cr;
+        for (int i = 1; i <= cornerSeg; ++i) {
+            const float angle = 1.57079632679f
+                + 1.57079632679f * static_cast<float>(i) / cornerSeg;
+            appendPoint(cx + std::cos(angle) * cr,
+                        cy + std::sin(angle) * cr);
+        }
+    }
+    for (int i = 1; i <= sideSeg; ++i)
+        appendPoint(r.x, r.bottom() - cr - side * static_cast<float>(i) / sideSeg);
+    {
+        const float cx = r.x + cr;
+        const float cy = r.y + cr;
+        for (int i = 1; i <= cornerSeg; ++i) {
+            const float angle = 3.14159265359f
+                + 1.57079632679f * static_cast<float>(i) / cornerSeg;
+            appendPoint(cx + std::cos(angle) * cr,
+                        cy + std::sin(angle) * cr);
+        }
     }
 }
 
@@ -154,12 +177,12 @@ void GlassPanel::onRender(Renderer& ren) {
     if (m_panelShadowEnabled && shadowPct > 0 && op > 0.01f
         && r.width * r.height > 60000.f) {
         const float strength = shadowPct / 100.f;
-        for (int layer = 0; layer < 3; ++layer) {
-            const float spread = (2.f + static_cast<float>(layer) * 5.f) * strength;
+        for (int layer = 0; layer < 2; ++layer) {
+            const float spread = (2.f + static_cast<float>(layer) * 6.f) * strength;
             ren.drawRoundedRect(
                 {r.x - spread, r.y + 2.f + spread * 0.45f,
                  r.width + spread * 2.f, r.height + spread * 2.f},
-                Color(0.f, 0.f, 0.f, (0.16f - 0.045f * layer) * strength * op),
+                Color(0.f, 0.f, 0.f, (0.16f - 0.06f * layer) * strength * op),
                 m_radius + spread);
         }
     }

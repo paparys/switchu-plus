@@ -113,9 +113,9 @@ private:
     BrowseResult m_result;
     std::string m_searchQuery;
     std::vector<GameMatch> m_gameMatches;
-    std::array<PreviewSlot, 18> m_slots;
+    std::array<PreviewSlot, SteamGridDbManager::kMaxBrowseCandidates> m_slots;
     std::vector<std::future<void>> m_retiredFutures;
-    std::array<nxui::Rect, 18> m_visibleRects{};
+    std::array<nxui::Rect, SteamGridDbManager::kMaxBrowseCandidates> m_visibleRects{};
     std::uint64_t m_generation = 0;
     int m_selected = 0;
     int m_zoomLevel = 2; // 0..4 (ZL/ZR); default mid

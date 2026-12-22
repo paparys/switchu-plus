@@ -90,6 +90,23 @@ std::string itemActionText(const TabbedOverlayScreen::SettingItem& item) {
             return {};
     }
 }
+
+bool selectorOptionEnabled(const TabbedOverlayScreen::SettingItem& item, int idx) {
+    return idx >= 0 && idx < (int)item.options.size() && item.optionEnabled(idx);
+}
+
+int stepSelectorOption(const TabbedOverlayScreen::SettingItem& item, int from, int dir) {
+    const int count = (int)item.options.size();
+    if (count <= 0)
+        return 0;
+    int idx = std::clamp(from, 0, count - 1);
+    for (int i = 0; i < count; ++i) {
+        idx = (idx + dir + count) % count;
+        if (item.optionEnabled(idx))
+            return idx;
+    }
+    return std::clamp(from, 0, count - 1);
+}
 }
 
 std::string TabbedOverlayScreen::currentAccessibilitySummary() const {
@@ -233,9 +250,11 @@ void TabbedOverlayScreen::setupActions() {
         if (!shoulderCyclesTopTabs())
             return;
         const int focus = topRailFocusIndex();
-        if (focus <= 0)
+        int target = focus - 1;
+        while (target >= 0 && tabDisabledAt(target)) --target;
+        if (target < 0)
             return;
-        activateTopRailSlot(focus - 1);
+        activateTopRailSlot(target);
         if (m_navSfxCb) m_navSfxCb();
         announceCurrentFocus();
     });
@@ -243,9 +262,11 @@ void TabbedOverlayScreen::setupActions() {
         if (!shoulderCyclesTopTabs())
             return;
         const int focus = topRailFocusIndex();
-        if (focus + 1 >= topRailSlotCount())
+        int target = focus + 1;
+        while (target < topRailSlotCount() && tabDisabledAt(target)) ++target;
+        if (target >= topRailSlotCount())
             return;
-        activateTopRailSlot(focus + 1);
+        activateTopRailSlot(target);
         if (m_navSfxCb) m_navSfxCb();
         announceCurrentFocus();
     });
@@ -301,7 +322,10 @@ void TabbedOverlayScreen::onPressA() {
             && items[m_dropdownRawIdx].type == ItemType::Selector) {
             auto& sel = items[m_dropdownRawIdx];
             int count = std::max(1, (int)sel.options.size());
-            sel.intVal = std::clamp(m_dropdownHover, 0, count - 1);
+            const int picked = std::clamp(m_dropdownHover, 0, count - 1);
+            if (!sel.optionEnabled(picked))
+                return;
+            sel.intVal = picked;
             if (sel.onChange) sel.onChange(sel);
             if (m_activateSfxCb) m_activateSfxCb();
             announceCurrentFocus();
@@ -385,9 +409,11 @@ void TabbedOverlayScreen::onNavUp() {
         // Portrait top rail: Left/Right cycle tabs. Landscape: Up/Down.
         if (useTopTabRail())
             return;
-        if (m_tabIndex > 0) {
+        int prevTab = m_tabIndex - 1;
+        while (prevTab >= 0 && tabDisabledAt(prevTab)) --prevTab;
+        if (prevTab >= 0) {
             m_tabSwitchDir = -1;
-            --m_tabIndex;
+            m_tabIndex = prevTab;
             m_contentIdx = 0;
             m_scrollY = 0;
             m_scrollTarget = 0;
@@ -408,9 +434,12 @@ void TabbedOverlayScreen::onNavUp() {
         auto& items = m_tabs[m_tabIndex].items;
         if (m_dropdownRawIdx >= 0 && m_dropdownRawIdx < (int)items.size()
             && items[m_dropdownRawIdx].type == ItemType::Selector) {
-            int count = std::max(1, (int)items[m_dropdownRawIdx].options.size());
-            m_dropdownHover = (m_dropdownHover + count - 1) % count;
-            if (m_navSfxCb) m_navSfxCb();
+            auto& sel = items[m_dropdownRawIdx];
+            const int next = stepSelectorOption(sel, m_dropdownHover, -1);
+            if (next != m_dropdownHover) {
+                m_dropdownHover = next;
+                if (m_navSfxCb) m_navSfxCb();
+            }
             announceCurrentFocus();
         }
         return;
@@ -468,9 +497,11 @@ void TabbedOverlayScreen::onNavDown() {
             }
             return;
         }
-        if (m_tabIndex < (int)m_tabs.size() - 1) {
+        int nextTab = m_tabIndex + 1;
+        while (nextTab < (int)m_tabs.size() && tabDisabledAt(nextTab)) ++nextTab;
+        if (nextTab < (int)m_tabs.size()) {
             m_tabSwitchDir = 1;
-            ++m_tabIndex;
+            m_tabIndex = nextTab;
             m_contentIdx = 0;
             m_scrollY = 0;
             m_scrollTarget = 0;
@@ -491,9 +522,12 @@ void TabbedOverlayScreen::onNavDown() {
         auto& items = m_tabs[m_tabIndex].items;
         if (m_dropdownRawIdx >= 0 && m_dropdownRawIdx < (int)items.size()
             && items[m_dropdownRawIdx].type == ItemType::Selector) {
-            int count = std::max(1, (int)items[m_dropdownRawIdx].options.size());
-            m_dropdownHover = (m_dropdownHover + 1) % count;
-            if (m_navSfxCb) m_navSfxCb();
+            auto& sel = items[m_dropdownRawIdx];
+            const int next = stepSelectorOption(sel, m_dropdownHover, 1);
+            if (next != m_dropdownHover) {
+                m_dropdownHover = next;
+                if (m_navSfxCb) m_navSfxCb();
+            }
             announceCurrentFocus();
         }
         return;
@@ -548,9 +582,11 @@ void TabbedOverlayScreen::onNavLeft() {
     }
 
     if (m_focusArea == FocusArea::Tabs) {
-        if (useTopTabRail() && m_tabIndex > 0) {
+        int prevRail = m_tabIndex - 1;
+        while (prevRail >= 0 && tabDisabledAt(prevRail)) --prevRail;
+        if (useTopTabRail() && prevRail >= 0) {
             m_tabSwitchDir = -1;
-            --m_tabIndex;
+            m_tabIndex = prevRail;
             m_contentIdx = 0;
             m_scrollY = 0;
             m_scrollTarget = 0;
@@ -608,9 +644,11 @@ void TabbedOverlayScreen::onNavRight() {
 
     if (m_focusArea == FocusArea::Tabs) {
         if (useTopTabRail()) {
-            if (m_tabIndex < (int)m_tabs.size() - 1) {
+            int nextRail = m_tabIndex + 1;
+            while (nextRail < (int)m_tabs.size() && tabDisabledAt(nextRail)) ++nextRail;
+            if (nextRail < (int)m_tabs.size()) {
                 m_tabSwitchDir = 1;
-                ++m_tabIndex;
+                m_tabIndex = nextRail;
                 m_contentIdx = 0;
                 m_scrollY = 0;
                 m_scrollTarget = 0;
@@ -949,9 +987,15 @@ void TabbedOverlayScreen::handleTouch(nxui::Input& input) {
                 nxui::Rect dropRect = dropdownRect();
                 if (dropRect.contains(tx, ty)) {
                     m_touchTarget = TouchTarget::Dropdown;
+                    const auto& selItem = items[m_dropdownRawIdx];
                     int idx = dropdownIndexAt(tx, ty);
-                    m_touchHitIndex = idx;
-                    m_touchOnSelected = (idx == m_dropdownHover);
+                    if (idx >= 0 && selectorOptionEnabled(selItem, idx)) {
+                        m_touchHitIndex = idx;
+                        m_touchOnSelected = (idx == m_dropdownHover);
+                    } else {
+                        m_touchHitIndex = -1;
+                        m_touchOnSelected = false;
+                    }
                     return;
                 }
             }
@@ -1166,7 +1210,8 @@ void TabbedOverlayScreen::handleTouch(nxui::Input& input) {
                         0.f,
                         maxStart);
                     int idx = dropdownIndexAt(tx, ty);
-                    if (idx >= 0 && idx != m_dropdownHover) {
+                    if (idx >= 0 && idx != m_dropdownHover
+                        && selectorOptionEnabled(items[m_dropdownRawIdx], idx)) {
                         m_dropdownHover = idx;
                         if (m_navSfxCb) m_navSfxCb();
                     }
@@ -1177,7 +1222,8 @@ void TabbedOverlayScreen::handleTouch(nxui::Input& input) {
             if (!m_touchScrolling) {
                 int idx = dropdownIndexAt(tx, ty);
                 if (idx >= 0 && idx != m_touchHitIndex) {
-                    if (idx != m_dropdownHover) {
+                    if (idx != m_dropdownHover
+                        && selectorOptionEnabled(items[m_dropdownRawIdx], idx)) {
                         m_dropdownHover = idx;
                         if (m_navSfxCb) m_navSfxCb();
                     }
@@ -1233,7 +1279,8 @@ void TabbedOverlayScreen::handleTouch(nxui::Input& input) {
                         activateTopRailSlot(m_touchHitIndex);
                         if (m_navSfxCb) m_navSfxCb();
                     }
-                } else if (m_touchHitIndex >= 0 && m_touchHitIndex < (int)m_tabs.size()) {
+                } else if (m_touchHitIndex >= 0 && m_touchHitIndex < (int)m_tabs.size()
+                           && !tabDisabledAt(m_touchHitIndex)) {
                     if (m_touchTabBranch) {
                         m_focusArea = FocusArea::Tabs;
                         if (m_tabIndex != m_touchHitIndex) {
@@ -1350,6 +1397,8 @@ void TabbedOverlayScreen::handleTouch(nxui::Input& input) {
                             if (releasedIdx < 0)
                                 break;
                             int picked = std::clamp(releasedIdx, 0, count - 1);
+                            if (!sel.optionEnabled(picked))
+                                break;
                             if (m_touchOnSelected && picked == m_dropdownHover) {
                                 sel.intVal = picked;
                                 if (sel.onChange) sel.onChange(sel);
@@ -1620,6 +1669,14 @@ void TabbedOverlayScreen::onContentUpdate(float dt) {
                     item.anim01 = target;
             } else if (item.type == ItemType::Action) {
                 float target = (m_trackToastAnim.value() > 0.05f) ? 1.f : 0.f;
+                item.anim01 += (target - item.anim01) * std::min(1.f, dt * 16.f);
+                if (std::abs(target - item.anim01) < 0.0015f)
+                    item.anim01 = target;
+            } else if (item.type == ItemType::Selector) {
+                // Drives the pill highlight and chevron turn while the list is open.
+                const int itemIndex = static_cast<int>(&item - items.data());
+                float target = (m_dropdownOpen && m_dropdownRawIdx == itemIndex)
+                    ? 1.f : 0.f;
                 item.anim01 += (target - item.anim01) * std::min(1.f, dt * 16.f);
                 if (std::abs(target - item.anim01) < 0.0015f)
                     item.anim01 = target;

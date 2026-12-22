@@ -46,6 +46,15 @@ public:
     // back to square cards when posters are off.
     void setFanPreset(bool fan);
     bool isFanPreset() const { return m_fanPreset; }
+    // Switch HOME preset: uniform square tiles in a left-anchored row that
+    // scrolls one slot at a time when focus leaves the visible window.
+    void setSwitchPreset(bool on);
+    bool isSwitchPreset() const { return m_switchPreset; }
+    // Switch HOME empty tile slots follow the chrome contrast (light or dark).
+    void setSwitchSlotStyle(const nxui::Color& fill, const nxui::Color& outline) {
+        m_switchSlotFill = fill;
+        m_switchSlotOutline = outline;
+    }
     // List preset: 1x1 cells fill their slot instead of aspect-fitting, so a
     // one-column grid reads as full-width rows.
     void setRowLayout(bool row);
@@ -148,6 +157,14 @@ public:
         m_lineFrameValid = false;
     }
     bool linePosterAspect() const { return m_linePosterAspect; }
+    // Raw Icon size setting (70..130 %). Cartridges grow to 4x at the maximum,
+    // independent of the focus-card clamp applied to m_iconScale.
+    void setCartridgeScalePct(int pct) {
+        const float value = static_cast<float>(std::clamp(pct, 70, 130));
+        if (std::abs(m_cartridgeScalePct - value) < 0.01f) return;
+        m_cartridgeScalePct = value;
+        invalidateLineLayout();
+    }
     // Single-row vertical placement: true centres the row, false leaves it in
     // the lower half (Hero layout, where a logo band sits above the tiles).
     void setLineVerticallyCentered(bool centered) {
@@ -163,6 +180,7 @@ public:
         m_lineRenderValid = false;
         m_lineFrameValid = false;
         m_lineWidthCount = -1;
+        m_lineGapPrefixOffset = -1.f;
     }
 
     void setPage(int page);
@@ -294,6 +312,8 @@ private:
     // same neighbour widths while positioning themselves; cache the exact value
     // once per index instead of recomputing the falloff curve each time.
     float lineWidthAt(int index) const;
+    // Carousel size multiplier for a cartridge tile (1 for every other tile).
+    float cartridgeBoostAt(int index) const;
 
     // Per-frame carousel geometry. onUpdate fills this while it sets the
     // persistent tile rects; rendering, hit testing and the focus cursor then
@@ -418,6 +438,9 @@ private:
     bool m_linePosterAspect = false;
     bool m_flowPreset = false;
     bool m_fanPreset = false;
+    bool m_switchPreset = false;
+    nxui::Color m_switchSlotFill{0.885f, 0.885f, 0.880f, 0.92f};
+    nxui::Color m_switchSlotOutline{0.f, 0.f, 0.f, 0.055f};
     float m_flowCardBottom = 0.f;
     bool m_rowLayout = false;
     bool m_lineVerticallyCentered = false;
@@ -425,6 +448,7 @@ private:
     float m_lineNudgeY = 0.f;
     float m_lineNudgeX = 0.f;
     float m_iconScale = 1.f;
+    float m_cartridgeScalePct = 100.f;
     float m_carouselShrink = 0.5f;
     int m_motionStyle = 1;
     float m_carouselFade = 0.5f;

@@ -135,7 +135,7 @@ void Application::dispatchInput(float dt) {
     // change only moves again after a short gap since the last step. The gap
     // is in seconds so a 120 Hz loop keeps the same feel as 60 Hz.
     constexpr float kStickMinStepSec = 10.f / 60.f;
-    constexpr float kNavInitialRepeatSec = 28.f / 60.f;
+    constexpr float kNavInitialRepeatSec = 20.f / 60.f;
     if (m_navSinceStepSec < 1000.f)
         m_navSinceStepSec = std::min(m_navSinceStepSec + dt, 1000.f);
     const bool stickOnly = heldMask != 0 && (heldMask & ~kStickMask) == 0;
@@ -161,15 +161,21 @@ void Application::dispatchInput(float dt) {
             m_navRepeatSec -= dt;
         if (m_navRepeatSec <= 0.f) {
             dispatchNavigation = true;
-            // Accelerate one step per second from ~5 moves/s to ~10 moves/s.
+            // Ease the repeat interval down smoothly while the direction stays
+            // held: ~6 moves/s at first, ~10 moves/s after about two seconds.
             // The cap leaves enough time for artwork streaming to catch up.
             // A held analog stick is much easier to overshoot with than the
-            // D-pad, so it repeats about 1.6x slower (~4 to ~7 moves/s).
-            m_navRepeatSec = stickOnly
-                ? std::clamp(19.f / 60.f - m_navHeldSec / 60.f,
-                             10.f / 60.f, 19.f / 60.f)
-                : std::clamp(12.f / 60.f - m_navHeldSec / 60.f,
-                             6.f / 60.f, 12.f / 60.f);
+            // D-pad, so it repeats slower (~4 to ~6 moves/s).
+            const float holdSec = std::max(0.f, m_navHeldSec);
+            if (stickOnly) {
+                const float fast = 10.f / 60.f;
+                const float slow = 16.f / 60.f;
+                m_navRepeatSec = fast + (slow - fast) * std::exp(-holdSec / 1.1f);
+            } else {
+                const float fast = 6.f / 60.f;
+                const float slow = 10.f / 60.f;
+                m_navRepeatSec = fast + (slow - fast) * std::exp(-holdSec / 0.9f);
+            }
         }
     }
 

@@ -97,7 +97,8 @@ void queryApplicationViews(const std::vector<switchu::ns::ExtApplicationRecord>&
 bool fetchDaemonCatalog(std::vector<PendingApp>& out, bool prefetchIcons) {
 #ifdef SWITCHU_MENU
     std::vector<switchu::menu::smi_cmd::AppEntry> catalog;
-    Result rc = switchu::menu::smi_cmd::getAppList(catalog, prefetchIcons);
+    Result rc = switchu::menu::smi_cmd::getAppList(catalog, /*waitForDaemon=*/true,
+                                                    prefetchIcons);
     if (R_FAILED(rc) || catalog.empty()) {
         DebugLog::log("[loader] daemon catalog unavailable rc=0x%X count=%d",
                       rc, (int)catalog.size());

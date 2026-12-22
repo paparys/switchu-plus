@@ -148,7 +148,7 @@ inline void drawGradientRing(nxui::Renderer& ren, const nxui::Rect& rect,
     // for the two-colour sweep, and t is the fraction of the already-walked
     // perimeter so the gradient stays continuous across every joint.
     struct RingPoint { nxui::Vec2 pos; nxui::Vec2 normal; float t; };
-    constexpr int kMaxRingPoints = 448;
+    constexpr int kMaxRingPoints = 256;
     std::array<RingPoint, kMaxRingPoints> points {};
     int pointCount = 0;
     const float w = rect.width;
@@ -156,9 +156,9 @@ inline void drawGradientRing(nxui::Renderer& ren, const nxui::Rect& rect,
     const float topLen = std::max(0.f, w - rad * 2.f);
     const float sideLen = std::max(0.f, h - rad * 2.f);
     const int nCorner = std::clamp(
-        static_cast<int>(std::ceil(2.2f * std::sqrt(std::max(rad, 0.0001f)))), 6, 48);
-    const int nTop = std::clamp(static_cast<int>(std::ceil(topLen / 22.f)), 2, 40);
-    const int nSide = std::clamp(static_cast<int>(std::ceil(sideLen / 22.f)), 2, 40);
+        static_cast<int>(std::ceil(1.6f * std::sqrt(std::max(rad, 0.0001f)))), 4, 24);
+    const int nTop = std::clamp(static_cast<int>(std::ceil(topLen / 28.f)), 2, 24);
+    const int nSide = std::clamp(static_cast<int>(std::ceil(sideLen / 28.f)), 2, 24);
     const auto push = [&](const nxui::Vec2& p, const nxui::Vec2& n) {
         if (pointCount < kMaxRingPoints) {
             points[(std::size_t)pointCount].pos = p;
@@ -249,7 +249,6 @@ inline void drawGradientRing(nxui::Renderer& ren, const nxui::Rect& rect,
     };
 
     ribbon(1.f, 0.f, 0.f, alpha);
-    ribbon(-thickness, -thickness - 1.f, alpha, 0.f);
     ribbon(0.f, -thickness, alpha, alpha);
 }
 

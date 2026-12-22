@@ -106,6 +106,10 @@ void SelectionCursor::moveTo(const nxui::Rect& target, float duration) {
         m_w.setImmediate(target.width);
         m_h.setImmediate(target.height);
         m_teleportPulse = 1.f;
+        m_velX = m_velY = 0.f;
+        m_hadPrev = false;
+        m_wasTravelling = false;
+        m_landingPulse = 0.f;
         return;
     }
     const float adaptiveDuration = motion::scaled(
@@ -141,6 +145,10 @@ void SelectionCursor::moveTo(const nxui::Rect& target, float cornerRadius, float
         m_h.setImmediate(target.height);
         m_cornerRadius.setImmediate(cornerRadius);
         m_teleportPulse = 1.f;
+        m_velX = m_velY = 0.f;
+        m_hadPrev = false;
+        m_wasTravelling = false;
+        m_landingPulse = 0.f;
         return;
     }
     const float adaptiveDuration = motion::scaled(
@@ -167,6 +175,37 @@ void SelectionCursor::onUpdate(float dt) {
         return;
     m_time += dt;
     m_teleportPulse = std::max(0.f, m_teleportPulse - dt / 0.18f);
+    if (!m_initialized) {
+        m_hadPrev = false;
+        return;
+    }
+    const float cx = m_x.value() + m_w.value() * 0.5f;
+    const float cy = m_y.value() + m_h.value() * 0.5f;
+    if (m_hadPrev && dt > 0.0005f) {
+        const float instX = std::clamp((cx - m_prevCx) / dt, -8000.f, 8000.f);
+        const float instY = std::clamp((cy - m_prevCy) / dt, -8000.f, 8000.f);
+        const float blend = 1.f - std::exp(-dt / 0.04f);
+        m_velX += (instX - m_velX) * blend;
+        m_velY += (instY - m_velY) * blend;
+    }
+    m_prevCx = cx;
+    m_prevCy = cy;
+    m_hadPrev = true;
+
+    const bool travelling = m_x.animating() || m_y.animating()
+        || m_w.animating() || m_h.animating() || m_cornerRadius.animating();
+    if (travelling) {
+        m_wasTravelling = true;
+    } else if (m_wasTravelling) {
+        m_wasTravelling = false;
+        if (!m_instantMotion) {
+            m_velX = 0.f;
+            m_velY = 0.f;
+            m_landingPulse = 1.f;
+        }
+    }
+    if (m_landingPulse > 0.f)
+        m_landingPulse = std::max(0.f, m_landingPulse - dt / 0.26f);
 }
 
 void SelectionCursor::onRender(nxui::Renderer& ren) {
@@ -197,10 +236,51 @@ void SelectionCursor::onRender(nxui::Renderer& ren) {
         ? switchu::ui::highlight::thicknessPx() : m_borderWidth;
     const nxui::Color ringColor = gradient ? gradientA : m_color;
 
+    // Travel echo: two faint copies of the ring trail behind a fast move so
+    // the cursor reads as motion, not as a cut. Speed comes from the cursor's
+    // own movement, so a held direction keeps the echo and a stop drops it.
+    const float speed = std::sqrt(m_velX * m_velX + m_velY * m_velY);
+    const float ux = speed > 0.001f ? m_velX / speed : 0.f;
+    const float uy = speed > 0.001f ? m_velY / speed : 0.f;
+    // Soft stretch along the direction of travel. The ring grows a couple of
+    // pixels on its leading sides while it moves and relaxes as it lands, so a
+    // fast run of steps reads as momentum instead of a rigid box sliding.
+    const float stretch = (speed > 120.f && !m_instantMotion)
+        ? std::clamp(speed / 2600.f, 0.f, 1.f) * 2.4f : 0.f;
+    if (stretch > 0.01f) {
+        r.x -= std::abs(ux) * stretch * 0.5f;
+        r.width += std::abs(ux) * stretch;
+        r.y -= std::abs(uy) * stretch * 0.5f;
+        r.height += std::abs(uy) * stretch;
+    }
+    if (speed > 160.f && !m_instantMotion && m_opacity > 0.01f) {
+        const float echoFade = std::clamp(speed / 2000.f, 0.f, 1.f) * m_opacity;
+        const nxui::Rect echo1{r.x - ux * 9.f, r.y - uy * 9.f, r.width, r.height};
+        const nxui::Rect echo2{r.x - ux * 17.f, r.y - uy * 17.f, r.width, r.height};
+        ren.drawRoundedRectOutline(echo1, ringColor.withAlpha(0.15f * echoFade),
+                                   cr, stroke * 0.80f);
+        ren.drawRoundedRectOutline(echo2, ringColor.withAlpha(0.07f * echoFade),
+                                   cr, stroke * 0.65f);
+    }
+
     float wave = std::sin(m_time * m_waveSpeed) * 0.5f + 0.5f;
     // The pace of the glow stays subtle. Settings turns the shared gradient
     // off, so the solid ring reads as a clean console outline.
-    const float innerAlpha = (0.82f + 0.14f * wave) * m_opacity;
+    const float innerAlpha =
+        (0.82f + 0.14f * wave + 0.12f * m_landingPulse) * m_opacity;
+
+    // Settle pulse: one ring expands and fades when the cursor lands, so each
+    // navigation step ends with a small, satisfying stop.
+    if (m_landingPulse > 0.001f) {
+        const float prog = 1.f - m_landingPulse;
+        const float ease = 1.f - std::pow(1.f - prog, 3.f);
+        const float spread = 3.f + 15.f * ease;
+        ren.drawRoundedRectOutline(
+            r.expanded(switchu::ui::chrome::kFocusExpansion + spread),
+            ringColor.withAlpha(0.34f * m_landingPulse * m_landingPulse * m_opacity),
+            cr + switchu::ui::chrome::kFocusExpansion + spread,
+            std::max(1.4f, stroke * 0.72f));
+    }
 
     if (arrival > 0.01f) {
         ren.drawRoundedRectOutline(

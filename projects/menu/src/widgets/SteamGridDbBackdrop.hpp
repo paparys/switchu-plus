@@ -25,8 +25,8 @@ public:
     // logo overlay. The next showTitle() re-decodes the current title.
     void setShowHero(bool show);
     // Canvas the per-game hero is decoded at: 1280x720 (Full), 960x540
-    // (Balanced) or 640x360 (Fast). Changing it drops the uploaded sets so the
-    // next focus decodes at the new size.
+    // (Balanced) or 640x360 (Fast), swapped for Flip-Grip portrait. Changing
+    // it drops the uploaded sets so the next focus decodes at the new size.
     void setHeroCanvas(int width, int height);
     // Softens the per-game hero, 0..1. Applied on the decode worker, so the
     // uploaded pixels are already blurred and the render thread never pays for
@@ -144,12 +144,17 @@ private:
     static DecodedImage decodeImage(const std::string& path, int outputWidth,
                                     int outputHeight, bool fill,
                                     const std::atomic<bool>* cancel = nullptr,
-                                    bool useCache = true);
+                                    bool useCache = true, float focusX = 0.5f,
+                                    float focusY = 0.5f, float zoom = 1.f);
     static float sampleLuminance(const DecodedImage& image);
     static nxui::Rect fillRect(const nxui::Texture& texture, const nxui::Rect& area,
                                float focusX = 0.5f, float focusY = 0.5f);
     static nxui::Rect containRect(const nxui::Texture& texture, const nxui::Rect& area);
     bool useFullHeroOpacity() const;
+    nxui::Rect heroRectFor(const ArtworkSet& set,
+                           const nxui::Texture& texture) const;
+    void drawSetLogo(nxui::Renderer& renderer, const ArtworkSet& set,
+                     float alpha) const;
     void drawSet(nxui::Renderer& renderer, const ArtworkSet& set, float alpha,
                  bool drawLogo = true) const;
     void startPendingDecode(std::uint64_t titleId, int canvasW, int canvasH,
@@ -159,11 +164,15 @@ private:
     // Sliders fire on every step, so the work waits for the value to settle.
     void applyPendingSettingsRework();
     void beginCrossfade(int nextSet, std::uint64_t titleId, bool quick = false);
+    // True while both the outgoing and incoming sets are drawn.
+    bool crossfadeActive() const;
+    // Shrink a large canvas for fast-scroll preview, keeping its aspect.
+    void previewCanvas(int canvasW, int canvasH, int& outW, int& outH) const;
     // Hero fade, advanced from real elapsed seconds instead of an
     // AnimatedFloat: an AnimatedFloat tween is also stepped by
     // AnimationManager every frame, which ran the fade at twice the
     // configured speed and made the fade-in slider look inert.
-    void startFade(float from);
+    void startFade(float from, float maxDuration = -1.f);
     void snapFade(float value);
     bool hasGpuArtwork(std::uint64_t titleId) const;
     bool hasGpuArtwork(std::uint64_t titleId, bool portrait) const;
@@ -190,8 +199,6 @@ private:
     std::vector<std::uint64_t> m_preloadTitleIds;
     std::vector<std::uint64_t> m_missingArtworkTitleIds;
     std::vector<DecodedArtwork> m_decodedCache;
-    int m_uploadStage = 0;
-    bool m_waitForGpuBeforeUpload = false;
     // Cruise neighbour warm (~3.5 MiB hero reads). 0 = as soon as free (too
     // aggressive on SD while browsing single-row with heroes).
     float m_preloadMinInterval = 0.35f;

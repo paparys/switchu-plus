@@ -1,6 +1,7 @@
 #include "ContextMenu.hpp"
 
 #include <nxui/core/Renderer.hpp>
+#include "ui/ChromeTokens.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -10,9 +11,9 @@ ContextMenu::ContextMenu() {
     setFocusable(true);
     setFrameworkTouchEnabled(false);
     setTag("context_menu");
-    setCornerRadius(20.f);
+    setCornerRadius(switchu::ui::chrome::kRadiusCard);
     setBlurEnabled(false);
-    setPanelOpacity(0.96f);
+    setPanelOpacity(switchu::ui::chrome::kModalAlpha);
 
     addDirectionAction(nxui::FocusDirection::UP, [this]() { moveSelection(-1); });
     addDirectionAction(nxui::FocusDirection::DOWN, [this]() { moveSelection(1); });
@@ -215,9 +216,12 @@ void ContextMenu::render(nxui::Renderer& renderer) {
         const nxui::Rect row = itemRect(visible);
         if (index == m_selected) {
             renderer.drawRoundedRect(row,
-                accent.withAlpha(0.18f * reveal), 13.f);
+                accent.withAlpha(switchu::ui::chrome::kSelectionWash * reveal),
+                switchu::ui::chrome::kRadiusControl);
             renderer.drawRoundedRectOutline(row,
-                accent.withAlpha(0.92f * reveal), 13.f, 2.f);
+                accent.withAlpha(switchu::ui::chrome::kSelectionBar * reveal),
+                switchu::ui::chrome::kRadiusControl,
+                switchu::ui::chrome::kFocusRingWidth);
         }
         if (itemFont) {
             auto measured = m_measureCache.find(item.label);

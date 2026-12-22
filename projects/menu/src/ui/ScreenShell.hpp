@@ -101,10 +101,10 @@ inline void drawOverlayHeader(nxui::Renderer& ren,
                            34.f};
     if (!spec.description.empty()) {
         ren.drawRoundedRect(shelf,
-                            spec.theme->panelBase.withAlpha(0.18f * spec.opacity),
+                            spec.theme->panelBase.withAlpha(0.24f * spec.opacity),
                             chrome::kRadiusControl);
         ren.drawRoundedRectOutline(
-            shelf, spec.theme->panelBorder.withAlpha(0.10f * spec.opacity),
+            shelf, spec.theme->panelBorder.withAlpha(0.14f * spec.opacity),
             chrome::kRadiusControl, 1.f);
         ren.drawRoundedRect({shelf.x + 9.f, shelf.y + 9.f, 3.f, 16.f},
                             accent.withAlpha(0.82f * spec.opacity), 1.5f);
@@ -167,7 +167,7 @@ inline void drawOverlayFooter(nxui::Renderer& ren,
         ren.drawText(spec.note,
                      {spec.panel.right() - spec.pad - noteWidth, top + 7.f},
                      spec.font,
-                     spec.theme->textSecondary.withAlpha(0.52f * spec.opacity),
+                     spec.theme->textSecondary.withAlpha(0.62f * spec.opacity),
                      chrome::kTypeSection);
     }
 }

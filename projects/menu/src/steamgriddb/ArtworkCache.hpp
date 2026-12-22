@@ -21,7 +21,8 @@ struct DecodedImage {
 // on the SD card.
 DecodedImage decode(const std::string& source, int outputWidth, int outputHeight,
                     bool fill, const std::atomic<bool>* cancel = nullptr,
-                    bool useCache = true);
+                    bool useCache = true, float focusX = 0.5f, float focusY = 0.5f,
+                    float zoom = 1.f);
 bool prepare(const std::string& source, int outputWidth, int outputHeight, bool fill);
 void remove(const std::string& source, int outputWidth, int outputHeight);
 

@@ -97,6 +97,8 @@ typedef enum SwitubePlaybackState {
     SwitubePlaybackState_Buffering = 1,
     SwitubePlaybackState_Playing = 2,
     SwitubePlaybackState_Paused = 3,
+    // The current song could not be played after several tries.
+    SwitubePlaybackState_Error = 4,
 } SwitubePlaybackState;
 
 typedef enum SwitubeRepeatMode {

@@ -23,6 +23,7 @@ public:
     // HOME bar rather than text floating on it.
     void setCellDividers(bool on) { m_cellDividers = on; }
     void setShowDate(bool on) { m_showDate = on; }
+    const std::string& timeText() const { return m_timeStr; }
 
 protected:
     void onContentUpdate(float dt) override;

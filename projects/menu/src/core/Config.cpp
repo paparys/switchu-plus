@@ -324,6 +324,7 @@ bool AppConfig::load() {
     readJsonOpt(j, "iconAspect", iconAspect);
     readJsonOpt(j, "iconCorners", iconCorners);
     readJsonOpt(j, "iconCornerPct", iconCornerPct);
+    readJsonOpt(j, "cartridgeIcons", cartridgeIcons);
     readJsonOpt(j, "iconScale", iconScale);
     readJsonOpt(j, "sidebarScale", sidebarScale);
     readJsonOpt(j, "shortcutEdge", shortcutEdge);
@@ -342,6 +343,16 @@ bool AppConfig::load() {
     shortcutGradientB = std::clamp(shortcutGradientB, 1, switchu::ui::accent::count());
     readJsonOpt(j, "shortcutFlushTop", shortcutFlushTop);
     readJsonOpt(j, "shortcutNudgeY", shortcutNudgeY);
+    // Older builds stored showYouTubeShortcut/showDiscordShortcut, which only
+    // hid the icon. Keep those values when the new enable keys are absent.
+    if (j.find("ytMusicEnabled") == j.end())
+        readJsonOpt(j, "showYouTubeShortcut", ytMusicEnabled);
+    else
+        readJsonOpt(j, "ytMusicEnabled", ytMusicEnabled);
+    if (j.find("discordEnabled") == j.end())
+        readJsonOpt(j, "showDiscordShortcut", discordEnabled);
+    else
+        readJsonOpt(j, "discordEnabled", discordEnabled);
     readJsonOpt(j, "iconSpacing", iconSpacing);
     // Distance shrink replaced the old signed carousel depth. Map an existing
     // value so the row keeps the same look (depth 0 -> shrink 50).
@@ -536,6 +547,17 @@ bool AppConfig::load() {
     lockScreenZoomDir = std::clamp(lockScreenZoomDir, 0, 1);
     readJsonOpt(j, "lockScreenWipeDir", lockScreenWipeDir);
     readJsonOpt(j, "heroBackdropResolution", heroBackdropResolution);
+    // Older configs had a second hero-quality selector that fought this one.
+    // Fold a non-default legacy choice into the one resolution setting.
+    {
+        int legacyQuality = 0;
+        readJsonOpt(j, "steamGridDbHeroQuality", legacyQuality);
+        if (legacyQuality > 0) {
+            // High was 1280, Medium 640 and Low 320; the merged selector has
+            // Full 1280, Balanced 960 and Fast 640, so Low/Medium map to Fast.
+            heroBackdropResolution = legacyQuality >= 3 ? 0 : 2;
+        }
+    }
     heroBackdropResolution = std::clamp(heroBackdropResolution, 0, 2);
     readJsonOpt(j, "heroBackdropBlur", heroBackdropBlur);
     heroBackdropBlur = std::clamp(heroBackdropBlur, 0, 100);
@@ -548,12 +570,7 @@ bool AppConfig::load() {
     readJsonOpt(j, "refreshRate", refreshRate);
     if (refreshRate != 0 && (refreshRate < 30 || refreshRate > 240))
         refreshRate = 0;
-    readJsonOpt(j, "steamGridDbHeroQuality", steamGridDbHeroQuality);
     readJsonOpt(j, "steamGridDbHeroBlur", steamGridDbHeroBlur);
-    readJsonOpt(j, "steamGridDbScanHeroes", steamGridDbScanHeroes);
-    readJsonOpt(j, "steamGridDbScanLogos", steamGridDbScanLogos);
-    readJsonOpt(j, "steamGridDbScanPosters", steamGridDbScanPosters);
-    readJsonOpt(j, "steamGridDbScanGridWide", steamGridDbScanGridWide);
     readJsonOpt(j, "separatePortraitLayout", separatePortraitLayout);
     readJsonOpt(j, "lockPadCode", lockPadCode);
     lockPadCodes.clear();
@@ -714,6 +731,10 @@ bool AppConfig::load() {
     if (!defaultProfileEnabled) defaultProfileUid.clear();
     accessibilitySpeechRate = std::clamp(accessibilitySpeechRate, 120, 320);
     sortMode = std::clamp(sortMode, 0, 2);
+    // Older builds used alphaOrder for the whole HOME order. It now only sorts
+    // inside folders, so carry an old A-Z HOME order over to Game order.
+    if (alphaOrder && sortMode == 0)
+        sortMode = 1;
     steamGridDbAspect = std::clamp(steamGridDbAspect, 0, 3);
     opacityTint = std::clamp(opacityTint, 0, switchu::ui::accent::count());
     highlightTint = std::clamp(highlightTint, 0, switchu::ui::accent::gradientOption());
@@ -833,7 +854,7 @@ bool AppConfig::load() {
     backgroundGradientSpeckSpeed = std::clamp(backgroundGradientSpeckSpeed, 1, 100);
     backgroundGradientSpeckSize = std::clamp(backgroundGradientSpeckSize, 25, 200);
     backgroundGradientSpeckDirection = std::clamp(backgroundGradientSpeckDirection, 0, 4);
-    launchAnimationStyle = std::clamp(launchAnimationStyle, 0, 3);
+    launchAnimationStyle = std::clamp(launchAnimationStyle, 0, 5);
     launchAnimationSpeed = std::clamp(launchAnimationSpeed, 50, 150);
     launchAnimationIntensity = std::clamp(launchAnimationIntensity, 0, 100);
     launchAnimationFadeMs = std::clamp(launchAnimationFadeMs, 80, 800);
@@ -952,6 +973,7 @@ bool AppConfig::save(bool writeUserSettings) const {
     j["iconAspect"] = std::clamp(iconAspect, 0, 2);
     j["iconCorners"] = std::clamp(iconCorners, 0, 1);
     j["iconCornerPct"] = std::clamp(iconCornerPct, 0, 100);
+    j["cartridgeIcons"] = cartridgeIcons;
     j["iconScale"] = std::clamp(iconScale, 70, 130);
     j["sidebarScale"] = std::clamp(sidebarScale, 70, 150);
     j["shortcutEdge"] = std::clamp(shortcutEdge, 0, 1);
@@ -965,6 +987,8 @@ bool AppConfig::save(bool writeUserSettings) const {
     j["shortcutGradientB"] = std::clamp(shortcutGradientB, 1, switchu::ui::accent::count());
     j["shortcutFlushTop"] = shortcutFlushTop;
     j["shortcutNudgeY"] = std::clamp(shortcutNudgeY, -24, 24);
+    j["ytMusicEnabled"] = ytMusicEnabled;
+    j["discordEnabled"] = discordEnabled;
     j["iconSpacing"] = std::clamp(iconSpacing, -50, 100);
     j["carouselShrink"] = std::clamp(carouselShrink, 0, 100);
     j["carouselFade"] = std::clamp(carouselFade, 0, 100);
@@ -1111,7 +1135,7 @@ bool AppConfig::save(bool writeUserSettings) const {
     j["backgroundGradientSpeckDirection"] = std::clamp(backgroundGradientSpeckDirection, 0, 4);
     j["backgroundGradientSpeckRandomSize"] = backgroundGradientSpeckRandomSize;
     j["backgroundGradientSpeckRandomGlow"] = backgroundGradientSpeckRandomGlow;
-    j["launchAnimationStyle"] = std::clamp(launchAnimationStyle, 0, 3);
+    j["launchAnimationStyle"] = std::clamp(launchAnimationStyle, 0, 5);
     j["launchAnimationSpeed"] = std::clamp(launchAnimationSpeed, 50, 150);
     j["launchAnimationIntensity"] = std::clamp(launchAnimationIntensity, 0, 100);
     j["launchAnimationFadeMs"] = std::clamp(launchAnimationFadeMs, 80, 800);
@@ -1137,12 +1161,7 @@ bool AppConfig::save(bool writeUserSettings) const {
     j["homeOrientationCycle"] = homeOrientationCycle;
     j["homeOrientationButton"] = homeOrientationButton;
     j["refreshRate"] = refreshRate;
-    j["steamGridDbHeroQuality"] = steamGridDbHeroQuality;
     j["steamGridDbHeroBlur"] = steamGridDbHeroBlur;
-    j["steamGridDbScanHeroes"] = steamGridDbScanHeroes;
-    j["steamGridDbScanLogos"] = steamGridDbScanLogos;
-    j["steamGridDbScanPosters"] = steamGridDbScanPosters;
-    j["steamGridDbScanGridWide"] = steamGridDbScanGridWide;
     j["separatePortraitLayout"] = separatePortraitLayout;
     j["lockPadCode"] = lockPadCode;
     {
