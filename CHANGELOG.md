@@ -8,6 +8,112 @@ All notable changes to **SwitchU Plus** (the `paparys/switchu-plus` fork of
 > broken — rails, chrome, overlays and tiles can be misaligned, overlapping or
 > clipped. Treat every non-landscape orientation as experimental.
 
+## 1.4.2-plus.6 — 2026-12-24
+
+This release adds the Wii U HOME layout and Wii channel layout, Wii-style hand
+pointers, Korean language support and a Wii U visual polish pass, plus layout,
+artwork and stability fixes.
+
+### Added
+
+- **Wii U HOME layout.** **Settings > Home Screen > Home layout** gains
+  **Wii U**: a wall of glossy pearly-white square tiles with inset art, cyan
+  page dots with a sliding active pill, frosted page arrows with touch and edge
+  paging, a white game-name bubble, a white profile card with an orange HOME
+  badge, and a bottom row of bare shortcuts. Folders use a white glass tile with
+  a 3×3 preview, empty slots keep the rounded tile shape, loading tiles show a
+  pale blue spinner, and missing icons show a GamePad placeholder with the
+  title's first letter. The focused tile gets an aqua body and a white **Start**
+  strip, and the Wii U wall keeps its own saved page size.
+- **Wii U stage and backdrop.** Wii U uses a pale grey-white wall with a soft
+  green tint, drifting light pools and diagonal rays, with a matching sidebar
+  mode. A user wallpaper or animated gradient still replaces the wall.
+- **Wii U grid controls.** **Wii U icons per row** (3–6) and **Wii U rows**
+  (2–4) set the Wii U tile wall separately from the normal grid size, and keep
+  widget and folder spans during reflow.
+- **Wii U-style battery.** A glossy white top-right battery capsule matches the
+  Wii U avatar card and chrome. It shows a slate-outlined shell, four aqua
+  charge cells, a percentage label, a red low-battery fill, an amber charging
+  bolt, and `--%` until the first battery update. Its position keeps a clear
+  gap from the centred page dots, and it follows **Show Battery**.
+- **Wii (channels) layout.** **Home layout** also gains **Wii**: a 4×3 wall of
+  wide 16:9 channels with peeking neighbouring page columns, glossy white
+  channel frames, a blue Wii banner fallback and a faint embossed mark on empty
+  channels. A curved Wii bottom bar carries the Wii button, SD icon, segmented
+  clock with date and AM/PM, mail button and page arrows, with shortcuts along
+  the top edge and a Wii-style backdrop.
+- **Wii-style hand pointer.** **Settings > Appearance** gains **Hand pointer**
+  (also saved as `Show Pointer`), on by default. Each connected controller, up
+  to four, gets its own pointer with hand textures, coloured numbered gloves
+  for players 2–4, gyro or right-stick aiming, edge scrolling and page flipping,
+  hover-to-select focus, and **A** to open the hovered tile or shortcut.
+- **Korean language support.** Complete Korean translations cover the menu,
+  settings, YouTube Music, lock screen and sign-in, quick settings, controller
+  test, Theme Shop, hints and errors, plus SwitchU Manager. Text entry adds a
+  Korean 2-beolsik keyboard with live Hangul composition, Shift double
+  consonants and ㅒ/ㅖ, and a ₩ key. Shared system font fallbacks render Korean
+  and other CJK text in the menu, tutorial, Manager and measured labels.
+- **Artwork search and picker.** SteamGridDB wide-grid searches now fetch all
+  wide resolutions instead of two fixed sizes, shaped Poster searches use wide
+  grid art, and the artwork picker footer shows **Y Shape**.
+
+### Changed
+
+- **Wii U and Wii presentation.** Both layouts hide the generic cursor ring,
+  title capsule, play-time badge and action hints. The Wii U layout hides the
+  menu clock in every path and every frame, including open folders and settings
+  re-applies. Wii U selected tiles and Wii channels grow more and settle
+  smoothly with plain flat motion, and page slides hide start prompts and focus
+  glints until the page settles.
+- **Wii U and Wii navigation.** Wii U shortcuts sit in a bottom row, Down from
+  the grid reaches the first shortcut and Up returns, and left/right edges flip
+  pages. Sort mode can now be cycled in single-row layouts too. Cartridge launch
+  styles fall back to **Zoom** with a matching settings update when cartridge
+  icons are off or blocked by poster artwork, and the Launch Animation help
+  text explains all styles.
+- **Layout and folder cleanup.** Automatic ordering now sorts every game and
+  folder while keeping widgets anchored. Trailing empty pages are trimmed,
+  pages pack without breaking multi-cell spans, open folders drop missing titles
+  and shrink to their contents, folder sorting follows the active sort, and new
+  folders start empty. Animated or GIF wallpapers are re-applied after a layout
+  switch.
+- **Artwork and card polish.** New tile art eases in instead of popping, Wii U
+  pages show only the current page, and a selected bottom-row tile can extend
+  below the grid band. Fast-scroll hero previews are smaller and start sooner,
+  and hero art uses the layout's own opacity so it stays visible on pale walls.
+
+### Fixed
+
+- **Focus, touch and pointers.** Wii U arrow touches are consumed and flip the
+  page on release instead of selecting a tile, and edge paging works in Wii U
+  and Wii layouts. Pointer clicks on players 2–4 no longer launch the focused
+  tile when their pointer is elsewhere, and right-stick pseudo-buttons no longer
+  move focus while a pointer uses the stick.
+- **Layout switches and reflow.** Changing to Wii U no longer overwrites the
+  normal grid column and row settings, widget artwork reloads for new tile
+  faces, and moving folders with Wii U rows uses the live row count instead of
+  placing them on the wrong page.
+- **Wii U and Wii detail fixes.** The **Start** strip no longer pops for one
+  frame and its cached label refreshes when the UI language changes. Wii
+  channel page slides move by exactly one page plus the gap so peeking columns
+  align, and the Wii U battery stays clear of the page dots.
+- **Artwork and hero fades.** Grid hero fades no longer flash white at the end,
+  preview-to-full-size upgrades crossfade instead of popping, the previous
+  title's logo no longer shows during a fade, and cleared or cancelled hero art
+  fades out smoothly. Shaped Poster searches now find and apply wide artwork
+  instead of returning empty results or tall posters.
+- **Focus rings and fonts.** Cartridge icons now fit a tight focus ring to the
+  card face. Shared fallback fonts load at the exact pixel size each label
+  needs, mixed-script labels measure with the faces that draw them, font
+  reloads release size-specific faces, and scaled memory fonts open at raster
+  size.
+
+### Performance and memory
+
+- **Lower backdrop cost.** Wii U and Wii walls drop fine dots and bands during
+  scroll while keeping the main light shapes, and fast-scroll hero previews use
+  a smaller 640×360 canvas.
+
 ## 1.4.2-plus.5 — 2026-12-22
 
 This release adds a Nintendo Switch-style HOME layout, Switch game-card icons

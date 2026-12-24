@@ -24,9 +24,11 @@ enum class HomeLayoutPreset : std::uint8_t {
     Fan,
     List,
     Switch,
+    WiiU,
+    Wii,
 };
 
-inline constexpr int kHomeLayoutPresetCount = 12;
+inline constexpr int kHomeLayoutPresetCount = 14;
 
 struct HomeLayoutGeometry {
     int columns;
@@ -46,6 +48,8 @@ inline HomeLayoutGeometry homeLayoutGeometry(HomeLayoutPreset preset) {
         case HomeLayoutPreset::Fan:        return {5, 3};
         case HomeLayoutPreset::List:       return {1, 5};
         case HomeLayoutPreset::Switch:     return {5, 3};
+        case HomeLayoutPreset::WiiU:       return {5, 3};
+        case HomeLayoutPreset::Wii:        return {4, 3};
         case HomeLayoutPreset::Carousel:
         default:                           return {5, 3};
     }
@@ -64,6 +68,8 @@ inline const char* homeLayoutKey(HomeLayoutPreset preset) {
         case HomeLayoutPreset::Fan:        return "fan";
         case HomeLayoutPreset::List:       return "list";
         case HomeLayoutPreset::Switch:     return "switch";
+        case HomeLayoutPreset::WiiU:       return "wiiu";
+        case HomeLayoutPreset::Wii:        return "wii";
         case HomeLayoutPreset::Carousel:
         default:                           return "carousel";
     }
@@ -81,6 +87,8 @@ inline HomeLayoutPreset homeLayoutFromKey(const std::string& key) {
     if (key == "fan" || key == "halo") return HomeLayoutPreset::Fan;
     if (key == "list") return HomeLayoutPreset::List;
     if (key == "switch") return HomeLayoutPreset::Switch;
+    if (key == "wiiu" || key == "wii_u") return HomeLayoutPreset::WiiU;
+    if (key == "wii") return HomeLayoutPreset::Wii;
     return HomeLayoutPreset::Carousel;
 }
 

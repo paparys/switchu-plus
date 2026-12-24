@@ -93,7 +93,7 @@ SettingsScreen::Tab settings::tabs::AppearanceTab::build(SettingsScreen& screen)
     homeLayout.label = i18n.tr("settings.appearance.home_layout", "Home layout");
     homeLayout.description = i18n.tr("settings.appearance.home_layout_desc",
         "How HOME arranges your games: Carousel, Shelf, Showcase, Poster Wall, "
-        "Deck, Cover, Metro, Grid, Flow, Fan, List or Switch.");
+        "Deck, Cover, Metro, Grid, Flow, Fan, List, Switch, Wii U or Wii.");
     homeLayout.options = {
         i18n.tr("settings.appearance.home_layout_carousel", "Carousel"),
         i18n.tr("settings.appearance.home_layout_shelf", "Shelf (5x2)"),
@@ -107,6 +107,8 @@ SettingsScreen::Tab settings::tabs::AppearanceTab::build(SettingsScreen& screen)
         i18n.tr("settings.appearance.home_layout_fan", "Fan (center stage)"),
         i18n.tr("settings.appearance.home_layout_list", "List (rows)"),
         i18n.tr("settings.appearance.home_layout_switch", "Switch"),
+        i18n.tr("settings.appearance.home_layout_wiiu", "Wii U"),
+        i18n.tr("settings.appearance.home_layout_wii", "Wii (channels)"),
     };
     homeLayout.intVal = std::clamp(static_cast<int>(screen.m_homeLayout), 0,
                                    kHomeLayoutPresetCount - 1);
@@ -120,6 +122,69 @@ SettingsScreen::Tab settings::tabs::AppearanceTab::build(SettingsScreen& screen)
             screen.m_homeLayoutCb(preset);
     };
     tab.items.push_back(std::move(homeLayout));
+
+    SettingItem wiiuCols;
+    wiiuCols.type = ItemType::Slider;
+    wiiuCols.tag = "wiiu_grid_cols";
+    wiiuCols.label = i18n.tr("settings.appearance.wiiu_columns",
+                             "Wii U icons per row");
+    wiiuCols.description = i18n.tr("settings.appearance.wiiu_columns_desc",
+        "How many game icons sit on each row of the Wii U layout. The tiles "
+        "resize to fit the screen.");
+    wiiuCols.sliderSteps = 3;
+    wiiuCols.valueBase = 3;
+    wiiuCols.valueSpan = 3;
+    wiiuCols.hasReset = true;
+    wiiuCols.resetValue = 2.f / 3.f;
+    wiiuCols.floatVal = (std::clamp(screen.m_wiiuGridColumns, 3, 6) - 3) / 3.f;
+    wiiuCols.anim01 = wiiuCols.floatVal;
+    wiiuCols.onChange = [&screen](SettingItem& self) {
+        const int cols = 3 + static_cast<int>(
+            std::lround(std::clamp(self.floatVal, 0.f, 1.f) * 3.f));
+        screen.m_wiiuGridColumns = cols;
+        if (screen.m_wiiuGridColumnsCb)
+            screen.m_wiiuGridColumnsCb(cols);
+    };
+    tab.items.push_back(std::move(wiiuCols));
+
+    SettingItem wiiuRows;
+    wiiuRows.type = ItemType::Slider;
+    wiiuRows.tag = "wiiu_grid_rows";
+    wiiuRows.label = i18n.tr("settings.appearance.wiiu_rows",
+                             "Wii U rows");
+    wiiuRows.description = i18n.tr("settings.appearance.wiiu_rows_desc",
+        "How many rows of game icons sit on each Wii U HOME page.");
+    wiiuRows.sliderSteps = 2;
+    wiiuRows.valueBase = 2;
+    wiiuRows.valueSpan = 2;
+    wiiuRows.hasReset = true;
+    wiiuRows.resetValue = 0.5f;
+    wiiuRows.floatVal = (std::clamp(screen.m_wiiuGridRows, 2, 4) - 2) / 2.f;
+    wiiuRows.anim01 = wiiuRows.floatVal;
+    wiiuRows.onChange = [&screen](SettingItem& self) {
+        const int rows = 2 + static_cast<int>(
+            std::lround(std::clamp(self.floatVal, 0.f, 1.f) * 2.f));
+        screen.m_wiiuGridRows = rows;
+        if (screen.m_wiiuGridRowsCb)
+            screen.m_wiiuGridRowsCb(rows);
+    };
+    tab.items.push_back(std::move(wiiuRows));
+
+    SettingItem handPointer;
+    handPointer.type = ItemType::Toggle;
+    handPointer.tag = "hand_pointer";
+    handPointer.label = i18n.tr("settings.appearance.hand_pointer", "Hand pointer");
+    handPointer.description = i18n.tr("settings.appearance.hand_pointer_desc",
+        "Shows the Wii-style hand pointer on HOME in every layout. Tilt the controller "
+        "or use the right stick to move it, and press A to select the tile under it. "
+        "Each connected controller gets its own pointer, up to four.");
+    handPointer.boolVal = screen.showPointer();
+    handPointer.anim01 = handPointer.boolVal ? 1.f : 0.f;
+    handPointer.onChange = [&screen](SettingItem& self) {
+        screen.m_showPointer = self.boolVal;
+        screen.notifyShowPointer(self.boolVal);
+    };
+    tab.items.push_back(std::move(handPointer));
 
     SettingItem cartridge;
     cartridge.type = ItemType::Toggle;
@@ -337,7 +402,8 @@ SettingsScreen::Tab settings::tabs::AppearanceTab::build(SettingsScreen& screen)
                 const bool organize = item.tag == "game_order"
                     || item.tag == "folder_order"
                     || item.tag == "recent_first"
-                    || item.tag == "home_layout";
+                    || item.tag == "home_layout"
+                    || item.tag == "hand_pointer";
                 item.enabled = !sw || organize;
                 continue;
             }

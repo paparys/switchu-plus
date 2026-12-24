@@ -35,6 +35,12 @@ public:
     // Slow horizontal pan of the hero. The art is overscanned while drifting
     // so the pan never exposes an edge.
     void setDrift(bool enabled, int speedPercent);
+    // Opacity of the dimmed grid hero. Grid layouts draw it as a wash over the
+    // wallpaper; the pale Wii U and Wii walls need a little more so the
+    // focused game's hero still reads.
+    void setGridHeroAlpha(float alpha) {
+        m_gridHeroAlpha = alpha < 0.f ? 0.f : (alpha > 1.f ? 1.f : alpha);
+    }
     // Per-game hero fade-in, seconds. 0 makes the art appear on the frame its
     // upload completes.
     void setHeroFadeIn(float seconds);
@@ -211,6 +217,7 @@ private:
     int m_heroCanvasW = 1280;
     int m_heroCanvasH = 720;
     float m_heroBlur = 0.f;
+    float m_gridHeroAlpha = 0.24f;
     float m_heroFadeInSec = 3.0f;
     int m_heroOffsetX = 0;
     int m_heroOffsetY = 0;

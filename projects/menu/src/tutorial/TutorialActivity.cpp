@@ -6,6 +6,7 @@
 #include <nxui/core/I18n.hpp>
 #include <nxui/core/Input.hpp>
 #include <nxui/core/Renderer.hpp>
+#include <nxui/core/SharedFonts.hpp>
 #include <nxui/widgets/Box.hpp>
 #include <nxui/widgets/GlassPanel.hpp>
 #include <algorithm>
@@ -114,9 +115,12 @@ bool TutorialActivity::onCreate() {
     m_accessibility.setSpeechRate(savedConfig.accessibilitySpeechRate);
 
     const std::string fontPath = std::string(TUTORIAL_ASSETS) + "/fonts/DejaVuSans.ttf";
-    m_fontTitle.load(app().gpu(), app().renderer(), fontPath, 34);
-    m_fontBody.load(app().gpu(), app().renderer(), fontPath, 25);
-    m_fontSmall.load(app().gpu(), app().renderer(), fontPath, 18);
+    if (m_fontTitle.load(app().gpu(), app().renderer(), fontPath, 34))
+        nxui::shared_fonts::attachFallbacks(m_fontTitle);
+    if (m_fontBody.load(app().gpu(), app().renderer(), fontPath, 25))
+        nxui::shared_fonts::attachFallbacks(m_fontBody);
+    if (m_fontSmall.load(app().gpu(), app().renderer(), fontPath, 18))
+        nxui::shared_fonts::attachFallbacks(m_fontSmall);
     m_fontIcons.load(app().gpu(), app().renderer(), std::string(TUTORIAL_ASSETS) + "/fonts/switch_icons.ttf", 24);
 
     m_audio.initialize();

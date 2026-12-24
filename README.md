@@ -8,7 +8,7 @@
     <img src="https://img.shields.io/static/v1?label=license&message=GPLV3&labelColor=111111&color=0057da&style=for-the-badge" alt="License">
   </a>
   <a rel="VERSION" href="https://github.com/paparys/switchu-plus/releases">
-    <img src="https://img.shields.io/static/v1?label=version&message=1.4.2--plus.5&labelColor=111111&color=06f&style=for-the-badge" alt="Version">
+    <img src="https://img.shields.io/static/v1?label=version&message=1.4.2--plus.6&labelColor=111111&color=06f&style=for-the-badge" alt="Version">
   </a>
   <a rel="BUILD" href="https://github.com/paparys/switchu-plus/actions">
       <img src="https://img.shields.io/github/actions/workflow/status/paparys/switchu-plus/switch.yml?branch=master&labelColor=111111&color=06f&style=for-the-badge" alt="Build">
@@ -26,7 +26,7 @@ included manager.
 > [SwitchU by PoloNX](https://github.com/PoloNX/SwitchU), published as
 > **SwitchU Plus** in [`paparys/switchu-plus`](https://github.com/paparys/switchu-plus)
 > and based on upstream v1.4.2. Fork work lives on the `master` branch and is
-> released as `1.4.2-plus.5`. The original project, design and code remain
+> released as `1.4.2-plus.6`. The original project, design and code remain
 > credited to PoloNX and the upstream contributors. Fork-specific changes are
 > maintained by [@paparys](https://github.com/paparys) under the same GPLv3
 > license. This is not an official upstream release.
@@ -143,6 +143,10 @@ card.
 - **B** goes back or closes an overlay.
 - **+** on a game opens its per-game options.
 - **Touch** works throughout the UI, including scrolling and sliders.
+- **Hand pointer** (on by default) follows controller tilt or the right stick.
+  Each connected controller gets its own hand, up to four; hover a tile or
+  shortcut and press **A** to open it. Turn it off under **Settings >
+  Appearance > Hand pointer**.
 - **Minus** cycles the HOME layouts. On an empty HOME page, hold **Minus** to
   remove that page.
 - **All Apps:** **A** launches, **X** opens game options, **Y** opens the sort
@@ -152,8 +156,9 @@ card.
 - **Minus** or **Change View** cycles **Carousel**, **Shelf (5x2)**,
   **Showcase (3x2)**, **Poster Wall (6x2)**, **Deck (3x2 wide)**, **Cover
   (2x2)**, **Metro (4x3)**, **Grid (5x3)**, **Flow (poster coverflow)**, **Fan
-  (center stage)**, **List (rows)** and **Switch**. Inside a folder it toggles
-  the folder's grid and single-row views.
+  (center stage)**, **List (rows)**, **Switch**, **Wii U** and **Wii
+  (channels)**. Inside a folder it toggles the folder's grid and single-row
+  views.
 - **Quick Settings** opens from the battery widget and provides brightness,
   volume, network, music and power controls.
 - **Theme Shop** in the sidebar opens the installed and community theme store.
@@ -166,7 +171,41 @@ card.
 This fork is now **SwitchU Plus** and is based on upstream SwitchU v1.4.2.
 Full release notes for every build live in [CHANGELOG.md](CHANGELOG.md).
 
-**Latest release (`1.4.2-plus.5`, 2026-12-22)**
+**Latest release (`1.4.2-plus.6`, 2026-12-24)**
+
+- **Wii U HOME layout.** **Settings > Home Screen > Home layout** gains
+  **Wii U**: a wall of glossy white square tiles with inset art, cyan page dots
+  with a sliding active pill, frosted page arrows with touch and edge paging, a
+  white game-name bubble, a white profile card with an orange HOME badge, a
+  bottom row of bare shortcuts and a matching pale wall. The focused tile turns
+  aqua and shows a white **Start** strip. **Wii U icons per row** (3–6) and
+  **Wii U rows** (2–4) set the wall separately from the normal grid size, and a
+  white glossy top-right battery capsule shows charge cells, percentage and a
+  charging bolt while staying clear of the page dots.
+- **Wii (channels) layout.** **Home layout** also gains **Wii**: a 4×3 wall of
+  wide 16:9 channels with peeking side columns, glossy channel frames, a curved
+  Wii bottom bar with the Wii button, SD card, clock and date, mail and page
+  arrows, a top shortcut row and a light Wii wall.
+- **Hand pointer.** **Settings > Appearance > Hand pointer** adds a Wii-style
+  hand on HOME for up to four controllers. Aim with controller tilt or the
+  right stick, hover to select a tile or shortcut, and press **A** to open it.
+  Players 2–4 get coloured, numbered hands.
+- **Korean language support.** Complete Korean text for the menu and SwitchU
+  Manager, a Korean 2-beolsik on-screen keyboard with live Hangul composition
+  and a ₩ key, and shared system font fallbacks that render Korean and other
+  CJK text in the menu, tutorial and Manager.
+- **Wii U and Wii polish.** Both layouts use their own backgrounds and chrome
+  and hide the generic cursor ring, title capsule, play-time badge and action
+  hints. The menu clock is always hidden in the Wii U layout. Selected tiles
+  grow and settle smoothly, page slides hide prompts and glints, and folders
+  show Wii U white tiles with a 3×3 preview.
+- **Layout, artwork and stability fixes.** Automatic sort now moves every game
+  and folder, empty pages and folders are trimmed, animated wallpapers survive
+  layout changes, wide SteamGridDB searches fetch more resolutions, hero
+  crossfades no longer flash, cartridge focus rings fit the card, and touches
+  on Wii U arrows or extra-controller pointers no longer open the wrong tile.
+
+**Previous update (`1.4.2-plus.5`, 2026-12-22)**
 
 - **Switch HOME layout.** A single row of square tiles with empty placeholders,
   Switch-style top and bottom chrome, round shortcut buttons without labels, a
@@ -544,8 +583,8 @@ themes and icon packs are kept on the SD card.
 ### Personalization
 
 - **Home layouts:** Carousel, Shelf, Showcase, Poster Wall, Deck, Cover,
-  Metro, Grid, Flow, Fan and List. **Minus** or **Change View** cycles them;
-  folders keep their own grid/single-row layout.
+  Metro, Grid, Flow, Fan, List, Switch, Wii U and Wii (channels). **Minus** or
+  **Change View** cycles them; folders keep their own grid/single-row layout.
 - **Icons & Wallpaper:** game order, HOME layout, icon corners, corner
   roundness, icon size, spacing, vignette, highlight and horizontal nudges.
   The bottom of the tab contains three save/load layout preset slots, a reset
@@ -556,8 +595,9 @@ themes and icon packs are kept on the SD card.
   background colour and per-style tuning; adjust floating specks' density,
   speed, size, direction and random size/glow; and tune per-game background
   resolution, blur, fade-in, slow drift, drift speed and drifting shapes.
-- **Launch Animations:** pick Zoom, Fade, Slide or Pulse for a cold launch and
-  tune its speed, motion amount and fade-to-black time.
+- **Launch Animations:** pick Zoom, Fade, Slide, Pulse, Cartridge Flip or
+  Cartridge Insert for a cold launch and tune its speed, motion amount and
+  fade-to-black time.
 - **Style:** panel tint mix, border and rim, panel grain and shadow; focus ring
   thickness, glow, lift and overshoot; title-capsule text scale, corner style
   and strength; top-bar gap and clock/date/battery/profile visibility;
@@ -635,8 +675,8 @@ User music is read from `sdmc:/switch/SwitchU/music/`.
 | **SteamGridDB** | Enable artwork, grid/single-row/folder display, poster/logo options, API key and missing-artwork scan. |
 | **About** | SwitchU version, author, license, source code and acknowledgements. |
 | **Backgrounds** | Preview-before-apply wallpaper picker (PNG, JPEG, WebP, GIF, Motion-JPEG MP4/MOV/M4V), animated-wallpaper toggle and 5–30 fps cap; animated gradient with nine styles, one to five colours, main-colour strength and per-style tuning; floating specks with density, speed, size, direction and random size/glow; per-game background resolution, blur, fade-in, drift, drift speed and shapes. |
-| **Launch Animations** | Cold-launch transition (Zoom/Fade/Slide/Pulse), animation speed, motion amount and fade-to-black time. |
-| **Icons & Wallpaper** | Game order (My order/A-Z/Recent), Recent games first, HOME layout (Carousel/Shelf/Showcase/Poster Wall/Deck/Cover/Metro/Grid/Flow/Fan/List), icon corners, roundness, size, spacing, vignette, highlight and nudges; three layout preset slots with reset; All Apps columns (3–8) and rows (2–5). |
+| **Launch Animations** | Cold-launch transition (Zoom/Fade/Slide/Pulse/Cartridge Flip/Cartridge Insert), animation speed, motion amount and fade-to-black time. |
+| **Icons & Wallpaper** | Game order (My order/A-Z/Recent), Recent games first, HOME layout (Carousel/Shelf/Showcase/Poster Wall/Deck/Cover/Metro/Grid/Flow/Fan/List/Switch/Wii U/Wii), icon corners, roundness, size, spacing, vignette, highlight and nudges; three layout preset slots with reset; All Apps columns (3–8) and rows (2–5). |
 | **Carousel settings** | Scroll speed, icon shrink, fade-out, vertical position and motion preset. |
 | **Screen treatment** | Menu roundness, screen dim, vignette, tile shadow, action hints, clock position, game-name visibility and title position. |
 | **Style** | Panel tint, border/rim, grain and shadow; focus ring, glow, lift and overshoot; title capsule; top bar; **Home card** toggle; wallpaper soften/saturation/sharpness/vibrance/noise/tint; page slide; three Look presets. |

@@ -177,6 +177,22 @@ void IconGrid::setSwitchPreset(bool on) {
     invalidateLineLayout();
 }
 
+void IconGrid::setWiiPreset(bool on) {
+    if (m_wiiPreset == on)
+        return;
+    m_wiiPreset = on;
+    if (m_layoutMode == AppLayoutMode::Grid)
+        reconfigureLayout(m_cols, m_rows, m_cellW, m_cellH, m_padX, m_padY);
+}
+
+void IconGrid::setWiiUPreset(bool on) {
+    if (m_wiiuPreset == on)
+        return;
+    m_wiiuPreset = on;
+    if (m_layoutMode == AppLayoutMode::Grid)
+        reconfigureLayout(m_cols, m_rows, m_cellW, m_cellH, m_padX, m_padY);
+}
+
 void IconGrid::setRowLayout(bool row) {
     if (m_rowLayout == row)
         return;
@@ -455,13 +471,21 @@ void IconGrid::setDynamicLineUpTarget(nxui::Widget* target) {
 }
 
 void IconGrid::setDynamicLineDownTarget(nxui::Widget* target) {
-    m_lineDownTarget = target;
-    if (m_layoutMode != AppLayoutMode::DynamicLine)
+    if (m_lineDownTarget == target)
         return;
-    for (auto& icon : m_allIcons) {
-        if (icon)
-            icon->setCustomNavigation(nxui::FocusDirection::DOWN, m_lineDownTarget);
+    m_lineDownTarget = target;
+    if (m_layoutMode == AppLayoutMode::DynamicLine) {
+        for (auto& icon : m_allIcons) {
+            if (icon)
+                icon->setCustomNavigation(nxui::FocusDirection::DOWN,
+                                          m_lineDownTarget);
+        }
+        return;
     }
+    // Grid layouts also use this target for DOWN from the last row (for
+    // example Wii U HOME drops from the bottom tiles into the shortcut row).
+    if (m_layoutMode == AppLayoutMode::Grid && !m_allIcons.empty())
+        layoutPage();
 }
 
 void IconGrid::reconfigureLayout(int cols, int rows,
@@ -489,9 +513,20 @@ void IconGrid::reconfigureLayout(int cols, int rows,
 
     float gridW = m_cols * m_cellW + (m_cols - 1) * m_padX;
     float gridH = m_rows * m_cellH + (m_rows - 1) * m_padY;
-    m_originX = (m_rect.width  - gridW) * 0.5f + m_rect.x;
-    const float availH = std::max(0.f, m_rect.height - m_insetTop - m_insetBottom);
-    m_originY = m_rect.y + m_insetTop + (availH - gridH) * 0.5f;
+    const bool wiiLandscape = m_wiiPreset && m_rect.width > m_rect.height * 1.5f;
+    if (wiiLandscape) {
+        // Wii Menu: 4 x 3 channel wall sits slightly left of centre so the
+        // cut-off next-page column peeks at the right edge, with the rows
+        // sitting just above the curved bottom bar.
+        m_originX = m_rect.x + (m_rect.width - gridW) * 0.5f
+            - m_rect.width * 0.04f;
+        m_originY = m_rect.y + m_insetTop
+            + std::max(0.f, (m_rect.height - m_insetTop - m_insetBottom - gridH) * 0.68f);
+    } else {
+        m_originX = (m_rect.width  - gridW) * 0.5f + m_rect.x;
+        const float availH = std::max(0.f, m_rect.height - m_insetTop - m_insetBottom);
+        m_originY = m_rect.y + m_insetTop + (availH - gridH) * 0.5f;
+    }
 
     if (m_layoutMode == AppLayoutMode::DynamicLine)
         layoutLine();
@@ -776,7 +811,7 @@ void IconGrid::positionPage(int page, float dx) {
     // as a cascade instead of one rigid slab. Only during a slide, so the edge
     // bump and static layout are untouched.
     float stagger = 0.f;
-    if (m_sliding) {
+    if (m_sliding && !channelWallPreset()) {
         const float t = std::clamp(m_slideT / motion::scaled(slideDuration(), m_motionStyle),
                                    0.f, 1.f);
         const float trail = (1.f - t) * (1.f - t);
@@ -800,7 +835,20 @@ void IconGrid::positionPage(int page, float dx) {
     }
 }
 
+float IconGrid::peekGap() const {
+    if (m_wiiuPreset)
+        return 44.f;
+    if (m_wiiPreset)
+        return 78.f;
+    return 0.f;
+}
+
 float IconGrid::pageStride() const {
+    if (channelWallPreset())
+        // The wall is one continuous strip: a page turn moves exactly one
+        // page of columns plus the page-break gap, so the peeking edge column
+        // lands on the page edge.
+        return static_cast<float>(m_cols) * (m_cellW + m_padX) + peekGap();
     const float gridW = m_cols * m_cellW + (m_cols - 1) * m_padX;
     return std::max(m_rect.width, (m_originX - m_rect.x) + gridW + m_padX);
 }
@@ -2044,7 +2092,9 @@ void IconGrid::renderPageAt(nxui::Renderer& ren, int page, float dx) {
         };
         const nxui::Rect r = fitGridRect(i, slot);
         // Skip the whole tile when it is outside the screen: no rect swap and
-        // no widget render for a page that is sliding in from far away.
+        // no widget render for a page that is sliding in from far away. Peek
+        // columns on the Wii U and Wii walls are drawn by renderWiiPeekColumns,
+        // so channel-wall pages do not need to draw off-screen tiles either.
         constexpr float kCullMargin = 32.f;
         if (r.right() < -kCullMargin || r.x > viewW + kCullMargin
             || r.bottom() < -kCullMargin || r.y > viewH + kCullMargin)
@@ -2053,8 +2103,12 @@ void IconGrid::renderPageAt(nxui::Renderer& ren, int page, float dx) {
         // Page slides draw two full grids at once. Use the same motion-only tile
         // treatment as the carousel so the incoming page does not pay for the
         // stepped overlays, captions and shadows on every tile in one frame.
-        if (m_sliding || m_bumping)
+        const bool slidingNow = m_sliding || m_bumping;
+        if (slidingNow) {
             icon->setScrollLowDetail(true);
+            // Never leave a Start prompt or focus glint on a moving page.
+            icon->setPromptSuppressed(true);
+        }
         // The page being slid out is mostly off-panel and moving: its tile is
         // artwork over one flat quad instead of a full glass face. Only the
         // outgoing page pays this, and the flag is dropped immediately after
@@ -2063,18 +2117,77 @@ void IconGrid::renderPageAt(nxui::Renderer& ren, int page, float dx) {
             icon->setSlideFlatFace(true);
         // The grid itself is the authority for which cell is focused; pass it
         // to the tile so the Start prompt cannot miss because the two focus
-        // managers disagreed.
+        // managers disagreed. During a slide the prompt stays hidden and
+        // returns after the page settles, so it cannot slide off with a tile.
         const float savedOpacity = icon->opacity();
-        icon->setRenderFocusHint(focusedIndex == i);
+        icon->setRenderFocusHint(!slidingNow && focusedIndex == i);
         icon->setOpacity(savedOpacity * outgoingDim);
         icon->render(ren);
         icon->setOpacity(savedOpacity);
         icon->setRenderFocusHint(false);
         if (m_sliding)
             icon->setSlideFlatFace(false);
-        if (m_sliding || m_bumping)
+        if (slidingNow) {
             icon->setScrollLowDetail(false);
+            icon->setPromptSuppressed(false);
+        }
         icon->setRect(saved);
+    }
+}
+
+void IconGrid::renderWiiPeekColumns(nxui::Renderer& ren, int page, float dx,
+                                   bool includePrev, bool includeNext,
+                                   float opacity, bool lowDetail) {
+    const int perPage = std::max(1, iconsPerPage());
+    const int count = static_cast<int>(m_allIcons.size());
+    const float pitch = m_cellW + m_padX;
+    auto drawColumn = [&](int baseIndex, float x) {
+        const float viewW = ren.layoutWidth();
+        if (x + m_cellW < -32.f || x > viewW + 32.f)
+            return;
+        for (int row = 0; row < m_rows; ++row) {
+            const int index = baseIndex + row * m_cols;
+            if (index < 0 || index >= count)
+                continue;
+            auto& icon = m_allIcons[static_cast<std::size_t>(index)];
+            if (!icon)
+                continue;
+            const nxui::Rect slot{x,
+                                  m_originY + row * (m_cellH + m_padY),
+                                  m_cellW, m_cellH};
+            const nxui::Rect r = fitGridRect(index, slot);
+            const nxui::Rect saved = icon->rect();
+            const float savedOpacity = icon->opacity();
+            icon->forceVisible();
+            icon->forceArtVisible();
+            icon->setRect(r);
+            const bool fast = lowDetail || m_sliding || m_bumping;
+            if (fast) {
+                icon->setScrollLowDetail(true);
+                icon->setSlideFlatFace(true);
+                icon->setPromptSuppressed(true);
+            }
+            icon->setRenderFocusHint(false);
+            icon->setOpacity(savedOpacity * opacity);
+            icon->render(ren);
+            icon->setOpacity(savedOpacity);
+            if (fast) {
+                icon->setSlideFlatFace(false);
+                icon->setScrollLowDetail(false);
+                icon->setPromptSuppressed(false);
+            }
+            icon->setRect(saved);
+        }
+    };
+    const float gap = peekGap();
+    if (includePrev && page > 0) {
+        const int base = (page - 1) * perPage + (m_cols - 1);
+        drawColumn(base, m_originX + m_gridNudgeX - pitch - gap + dx);
+    }
+    if (includeNext && page + 1 < m_totalPages) {
+        const int base = (page + 1) * perPage;
+        drawColumn(base, m_originX + m_gridNudgeX
+                            + static_cast<float>(m_cols) * pitch + gap + dx);
     }
 }
 
@@ -2403,15 +2516,49 @@ void IconGrid::render(nxui::Renderer& ren) {
         // place HOME draws twice the tiles, so it is the first suspect when a
         // page change drops below 60 Hz.
         perf::ScopedPass pass("page-slide");
-        ren.pushClipRect(m_rect);
+        nxui::Rect slideClip = m_rect;
+        if (m_wiiuPreset) {
+            // Wii U HOME shows only the current page, and the grown focused
+            // tile on the bottom row may pass the grid band bottom while its
+            // Start prompt shows, so clip to the screen height instead.
+            slideClip.y = 0.f;
+            slideClip.height = ren.layoutHeight();
+        }
+        ren.pushClipRect(slideClip);
         if (m_sliding)
             renderPageAt(ren, m_slidePrevPage, m_slideOutDx);
+        if (channelWallPreset() && !m_wiiuPreset) {
+            if (m_sliding) {
+                const float slideT = slideDuration() > 0.f
+                    ? std::clamp(m_slideT / motion::scaled(slideDuration(),
+                                                           m_motionStyle),
+                                 0.f, 1.f)
+                    : 1.f;
+                const float outgoingDim =
+                    1.f - 0.38f * nxui::Easing::outCubic(slideT);
+                if (m_slideDir > 0) {
+                    renderWiiPeekColumns(ren, m_slidePrevPage, m_slideOutDx,
+                                         true, false, outgoingDim, true);
+                    renderWiiPeekColumns(ren, m_page, m_slideInDx,
+                                         false, true, 1.f, true);
+                } else {
+                    renderWiiPeekColumns(ren, m_slidePrevPage, m_slideOutDx,
+                                         false, true, outgoingDim, true);
+                    renderWiiPeekColumns(ren, m_page, m_slideInDx,
+                                         true, false, 1.f, true);
+                }
+            } else if (m_bumping) {
+                renderWiiPeekColumns(ren, m_page, m_edgeBump.value(),
+                                     true, true, 1.f, false);
+            }
+        }
         const int start = m_page * iconsPerPage();
         const int end = std::min(start + iconsPerPage(),
                                  static_cast<int>(m_allIcons.size()));
         for (int i = start; i < end; ++i) {
             if (auto& pageIcon = m_allIcons[static_cast<std::size_t>(i)]) {
                 pageIcon->setScrollLowDetail(true);
+                pageIcon->setPromptSuppressed(true);
                 // Both pages draw flat while sliding: the incoming page was still
                 // paying for a full glass face per tile on top of the outgoing
                 // page's pass.
@@ -2423,6 +2570,7 @@ void IconGrid::render(nxui::Renderer& ren) {
             if (auto& pageIcon = m_allIcons[static_cast<std::size_t>(i)]) {
                 pageIcon->setSlideFlatFace(false);
                 pageIcon->setScrollLowDetail(false);
+                pageIcon->setPromptSuppressed(false);
             }
         }
         if (m_bumping) {
@@ -2433,6 +2581,26 @@ void IconGrid::render(nxui::Renderer& ren) {
                            std::clamp(bump / kEdgeBumpDistance, 0.f, 1.f),
                            std::clamp(-bump / kEdgeBumpDistance, 0.f, 1.f));
         }
+        ren.popClipRect();
+        return;
+    }
+
+    if (channelWallPreset()) {
+        if (m_wiiuPreset) {
+            // Real Wii U HOME shows only the icons of the focused page, with no
+            // next/previous page columns peeking at the edges.
+            ren.pushClipRect({m_rect.x, 0.f, m_rect.width,
+                              ren.layoutHeight()});
+            for (auto& c : m_children) c->render(ren);
+            ren.popClipRect();
+            return;
+        }
+        // The wall clips at the screen edges only, so the peeking
+        // neighbouring columns stay partly visible beside the current page.
+        ren.pushClipRect(m_rect);
+        renderWiiPeekColumns(ren, m_page, m_edgeBump.value(),
+                             true, true, 1.f, false);
+        for (auto& c : m_children) c->render(ren);
         ren.popClipRect();
         return;
     }

@@ -20,9 +20,12 @@ extern "C" void userAppInit(void) {
     romfsInit();
     timeInitialize();
     setInitialize();
+    // pl:u shared fonts supply Korean and CJK glyphs for the Manager UI.
+    plInitialize(PlServiceType_User);
 }
 
 extern "C" void userAppExit(void) {
+    plExit();
     setExit();
     timeExit();
     romfsExit();

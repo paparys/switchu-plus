@@ -271,30 +271,32 @@ void SelectionCursor::onRender(nxui::Renderer& ren) {
 
     // Settle pulse: one ring expands and fades when the cursor lands, so each
     // navigation step ends with a small, satisfying stop.
+    const float expansion = m_tightFit ? 0.f : switchu::ui::chrome::kFocusExpansion;
     if (m_landingPulse > 0.001f) {
         const float prog = 1.f - m_landingPulse;
         const float ease = 1.f - std::pow(1.f - prog, 3.f);
         const float spread = 3.f + 15.f * ease;
         ren.drawRoundedRectOutline(
-            r.expanded(switchu::ui::chrome::kFocusExpansion + spread),
+            r.expanded(expansion + spread),
             ringColor.withAlpha(0.34f * m_landingPulse * m_landingPulse * m_opacity),
-            cr + switchu::ui::chrome::kFocusExpansion + spread,
+            cr + expansion + spread,
             std::max(1.4f, stroke * 0.72f));
     }
 
     if (arrival > 0.01f) {
         ren.drawRoundedRectOutline(
-            r.expanded(7.f * arrival),
+            r.expanded(expansion + 7.f * arrival),
             ringColor.withAlpha(0.28f * arrival * m_opacity),
-            cr + 7.f * arrival, 2.f);
+            cr + expansion + 7.f * arrival, 2.f);
     }
-    ren.drawRoundedRectOutline(r.expanded(switchu::ui::chrome::kFocusGlowSpread),
+    const float glowSpread = m_tightFit ? 1.5f : switchu::ui::chrome::kFocusGlowSpread;
+    ren.drawRoundedRectOutline(r.expanded(glowSpread),
                                ringColor.withAlpha(switchu::ui::chrome::kFocusGlowAlpha
                                                   * (0.55f + 0.45f * wave) * m_opacity),
-                               cr + switchu::ui::chrome::kFocusGlowSpread,
-                               stroke + 2.f);
-    const nxui::Rect ringRect = r.expanded(switchu::ui::chrome::kFocusExpansion);
-    const float ringRadius = cr + switchu::ui::chrome::kFocusExpansion;
+                               cr + glowSpread,
+                               stroke + (m_tightFit ? 1.f : 2.f));
+    const nxui::Rect ringRect = r.expanded(expansion);
+    const float ringRadius = cr + expansion;
     if (!gradient) {
         ren.drawRoundedRectOutline(ringRect, ringColor.withAlpha(innerAlpha),
                                    ringRadius, stroke);

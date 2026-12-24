@@ -70,8 +70,11 @@ private:
     Texture* getOrRender(GpuDevice& gpu, Renderer& ren, const std::string& text,
                          float scale);
     TTF_Font* fontForPixels(int pixelSize);
-    // Rasterize `text` with the fallback faces participating (CJK runs).
-    SDL_Surface* renderTextSurface(const std::string& text) const;
+    TTF_Font* fontForCodepointPixels(std::uint32_t cp, int pixelSize);
+    std::vector<TTF_Font*> fallbackFacesForPixels(int pixelSize);
+    void closeSizeFonts();
+    // Rasterize `text` with the fallback faces participating (CJK/Korean runs).
+    SDL_Surface* renderMixedSurface(const std::string& text, int pixelSize);
 
     struct AtlasGlyph {
         int page = -1;
@@ -96,13 +99,21 @@ private:
     void clearAtlases();
 
     TTF_Font* m_font = nullptr;
-    // Fallback faces (shared CJK fonts) at the same point size as the primary.
+    // Fallback faces (shared CJK/Korean fonts) at the same point size as the primary.
     std::vector<TTF_Font*> m_fallbacks;
+    struct MemoryFaceSource {
+        const void* data = nullptr;
+        std::size_t size = 0;
+    };
+    std::vector<MemoryFaceSource> m_fallbackSources;
     void closePrimary();
     std::string m_path;
+    const void* m_memoryData = nullptr;
+    std::size_t m_memorySize = 0;
     // Extra faces opened at the raster size a scaled label asks for. A handful
     // of sizes covers every scale the UI uses; the base face stays for measure().
     std::unordered_map<int, TTF_Font*> m_sizeFonts;
+    std::unordered_map<int, std::vector<TTF_Font*>> m_sizeFallbacks;
     struct MeasureEntry {
         Vec2 size{};
         std::uint64_t lastUse = 0;

@@ -41,6 +41,10 @@ struct AppConfig {
     std::vector<std::string> musicPlaylistOrder;
     int   gridColumns  = 5;
     int   gridRows     = 3;
+    // Wii U HOME page size. Kept separate from gridColumns/gridRows so the
+    // Wii U wall can have its own icon count without touching other layouts.
+    int   wiiuGridColumns = 5;
+    int   wiiuGridRows    = 3;
     // Current HOME presentation. homeLayout is the user-facing preset; the
     // appLayoutMode field stays as the derived renderer mode for compatibility.
     HomeLayoutPreset homeLayout = HomeLayoutPreset::Carousel;
@@ -48,6 +52,9 @@ struct AppConfig {
     std::string actionHintStyle = "capsules";
     // 0 = animated translation, 1 = immediate jump.
     int cursorMotionMode = 0;
+    // Toggleable Wii-style hand pointer on HOME. One pointer per connected
+    // controller (up to four).
+    bool showPointer = true;
     // 0 = pages slide sideways, 1 = pages swap instantly.
     int pageTransitionMode = 0;
     std::string uiLanguageOverride = "auto";

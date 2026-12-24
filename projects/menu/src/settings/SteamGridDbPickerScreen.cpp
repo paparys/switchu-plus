@@ -746,11 +746,11 @@ void SteamGridDbPickerScreen::onRender(nxui::Renderer& renderer) {
         const int pages = (count + pageSize - 1) / pageSize;
         const char* backHint = m_gameMatches.empty() ? "B Back" : "B Games";
         renderer.drawText(std::string("A Apply   ") + backHint
-                          + "   X Search   ZL/ZR Zoom "
+                          + "   X Search   Y Shape   ZL/ZR Zoom "
                           + std::to_string(m_zoomLevel + 1) + "/5   Page "
                           + std::to_string(page + 1) + "/" + std::to_string(pages),
                           {textX, footY}, bodyFont, m_theme->textSecondary,
-                          isPortraitCanvas() ? 0.82f : 0.95f);
+                          isPortraitCanvas() ? 0.78f : 0.95f);
     }
 }
 

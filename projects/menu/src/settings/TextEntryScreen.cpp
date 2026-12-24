@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 
 namespace {
@@ -44,6 +45,243 @@ std::size_t byteOffsetForCodepoint(const std::string& text, int codepointIndex) 
 
 std::string utf8Prefix(const std::string& text, int codepoints) {
     return text.substr(0, byteOffsetForCodepoint(text, std::max(0, codepoints)));
+}
+
+std::uint32_t decodeUtf8(const std::string& text, std::size_t pos, std::size_t end) {
+    if (pos >= end || pos >= text.size())
+        return 0;
+    const unsigned char c0 = static_cast<unsigned char>(text[pos]);
+    if (c0 < 0x80)
+        return c0;
+    if ((c0 & 0xE0) == 0xC0 && pos + 1 < end)
+        return (std::uint32_t(c0 & 0x1F) << 6) |
+               (std::uint32_t(static_cast<unsigned char>(text[pos + 1]) & 0x3F));
+    if ((c0 & 0xF0) == 0xE0 && pos + 2 < end)
+        return (std::uint32_t(c0 & 0x0F) << 12) |
+               (std::uint32_t(static_cast<unsigned char>(text[pos + 1]) & 0x3F) << 6) |
+               (std::uint32_t(static_cast<unsigned char>(text[pos + 2]) & 0x3F));
+    if ((c0 & 0xF8) == 0xF0 && pos + 3 < end)
+        return (std::uint32_t(c0 & 0x07) << 18) |
+               (std::uint32_t(static_cast<unsigned char>(text[pos + 1]) & 0x3F) << 12) |
+               (std::uint32_t(static_cast<unsigned char>(text[pos + 2]) & 0x3F) << 6) |
+               (std::uint32_t(static_cast<unsigned char>(text[pos + 3]) & 0x3F));
+    return 0;
+}
+
+std::string encodeUtf8(std::uint32_t cp) {
+    std::string out;
+    if (cp <= 0x7F) {
+        out.push_back(static_cast<char>(cp));
+    } else if (cp <= 0x7FF) {
+        out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else if (cp <= 0xFFFF) {
+        out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else {
+        out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    }
+    return out;
+}
+
+// Hangul compatibility jamo and syllable composition for the 2-beolsik layout.
+constexpr std::uint32_t kHangulCho[19] = {
+    0x3131, 0x3132, 0x3134, 0x3137, 0x3138, 0x3139, 0x3141, 0x3142, 0x3143, 0x3145,
+    0x3146, 0x3147, 0x3148, 0x3149, 0x314A, 0x314B, 0x314C, 0x314D, 0x314E};
+constexpr std::uint32_t kHangulJung[21] = {
+    0x314F, 0x3150, 0x3151, 0x3152, 0x3153, 0x3154, 0x3155, 0x3156, 0x3157, 0x3158,
+    0x3159, 0x315A, 0x315B, 0x315C, 0x315D, 0x315E, 0x315F, 0x3160, 0x3161, 0x3162,
+    0x3163};
+constexpr std::uint32_t kHangulJong[28] = {
+    0x0000, 0x3131, 0x3132, 0x3133, 0x3134, 0x3135, 0x3136, 0x3137, 0x3139, 0x313A,
+    0x313B, 0x313C, 0x313D, 0x313E, 0x313F, 0x3140, 0x3141, 0x3142, 0x3144, 0x3145,
+    0x3146, 0x3147, 0x3148, 0x314A, 0x314B, 0x314C, 0x314D, 0x314E};
+
+bool isHangulJamoString(const std::string& s) {
+    if (s.empty())
+        return false;
+    const std::uint32_t cp = decodeUtf8(s, 0, s.size());
+    return cp >= 0x3131 && cp <= 0x3163;
+}
+
+int choIndex(std::uint32_t cp) {
+    for (int i = 0; i < 19; ++i)
+        if (kHangulCho[i] == cp)
+            return i;
+    return -1;
+}
+
+int jungIndex(std::uint32_t cp) {
+    for (int i = 0; i < 21; ++i)
+        if (kHangulJung[i] == cp)
+            return i;
+    return -1;
+}
+
+int jongIndex(std::uint32_t cp) {
+    for (int i = 1; i < 28; ++i)
+        if (kHangulJong[i] == cp)
+            return i;
+    return -1;
+}
+
+std::uint32_t composeSyllable(int cho, int jung, int jong) {
+    if (cho < 0 || jung < 0 || jong < 0)
+        return 0;
+    return static_cast<std::uint32_t>(0xAC00 + (cho * 21 + jung) * 28 + jong);
+}
+
+int combineVowel(int first, int second) {
+    if (first == 8 && second == 0) return 9;    // ㅗ + ㅏ = ㅘ
+    if (first == 8 && second == 1) return 10;   // ㅗ + ㅐ = ㅙ
+    if (first == 8 && second == 20) return 11;  // ㅗ + ㅣ = ㅚ
+    if (first == 13 && second == 4) return 14;  // ㅜ + ㅓ = ㅝ
+    if (first == 13 && second == 5) return 15;  // ㅜ + ㅔ = ㅞ
+    if (first == 13 && second == 20) return 16; // ㅜ + ㅣ = ㅟ
+    if (first == 18 && second == 20) return 19; // ㅡ + ㅣ = ㅢ
+    return -1;
+}
+
+std::uint32_t combineInitial(std::uint32_t first, std::uint32_t second) {
+    if (first == 0x3131 && second == 0x3131) return 0x3132; // ㄱㄱ = ㄲ
+    if (first == 0x3137 && second == 0x3137) return 0x3138; // ㄷㄷ = ㄸ
+    if (first == 0x3142 && second == 0x3142) return 0x3143; // ㅂㅂ = ㅃ
+    if (first == 0x3145 && second == 0x3145) return 0x3146; // ㅅㅅ = ㅆ
+    if (first == 0x3148 && second == 0x3148) return 0x3149; // ㅈㅈ = ㅉ
+    return 0;
+}
+
+int combineFinal(int jong, std::uint32_t cp) {
+    if (jong == 1 && cp == 0x3145) return 3;  // ㄱ + ㅅ = ㄳ
+    if (jong == 4 && cp == 0x3148) return 5;  // ㄴ + ㅈ = ㄵ
+    if (jong == 4 && cp == 0x314E) return 6;  // ㄴ + ㅎ = ㄶ
+    if (jong == 8 && cp == 0x3131) return 9;  // ㄹ + ㄱ = ㄺ
+    if (jong == 8 && cp == 0x3141) return 10; // ㄹ + ㅁ = ㄻ
+    if (jong == 8 && cp == 0x3142) return 11; // ㄹ + ㅂ = ㄼ
+    if (jong == 8 && cp == 0x3145) return 12; // ㄹ + ㅅ = ㄽ
+    if (jong == 8 && cp == 0x314C) return 13; // ㄹ + ㅌ = ㄾ
+    if (jong == 8 && cp == 0x314D) return 14; // ㄹ + ㅍ = ㄿ
+    if (jong == 8 && cp == 0x314E) return 15; // ㄹ + ㅎ = ㅀ
+    if (jong == 17 && cp == 0x3145) return 18; // ㅂ + ㅅ = ㅄ
+    if (jong == 19 && cp == 0x3145) return 20; // ㅅ + ㅅ = ㅆ
+    return 0;
+}
+
+void splitFinal(int jong, int& keepJong, std::uint32_t& moveCp) {
+    keepJong = 0;
+    moveCp = kHangulJong[jong];
+    switch (jong) {
+        case 3:  keepJong = 1;  moveCp = 0x3145; break; // ㄳ -> ㄱ + ㅅ
+        case 5:  keepJong = 4;  moveCp = 0x3148; break; // ㄵ -> ㄴ + ㅈ
+        case 6:  keepJong = 4;  moveCp = 0x314E; break; // ㄶ -> ㄴ + ㅎ
+        case 9:  keepJong = 8;  moveCp = 0x3131; break; // ㄺ -> ㄹ + ㄱ
+        case 10: keepJong = 8;  moveCp = 0x3141; break; // ㄻ -> ㄹ + ㅁ
+        case 11: keepJong = 8;  moveCp = 0x3142; break; // ㄼ -> ㄹ + ㅂ
+        case 12: keepJong = 8;  moveCp = 0x3145; break; // ㄽ -> ㄹ + ㅅ
+        case 13: keepJong = 8;  moveCp = 0x314C; break; // ㄾ -> ㄹ + ㅌ
+        case 14: keepJong = 8;  moveCp = 0x314D; break; // ㄿ -> ㄹ + ㅍ
+        case 15: keepJong = 8;  moveCp = 0x314E; break; // ㅀ -> ㄹ + ㅎ
+        case 18: keepJong = 17; moveCp = 0x3145; break; // ㅄ -> ㅂ + ㅅ
+        default: break;
+    }
+}
+
+struct HangulEdit {
+    bool replacePrev = false;
+    std::uint32_t first = 0;
+    std::uint32_t second = 0;
+};
+
+HangulEdit composeHangul(std::uint32_t prev, std::uint32_t incoming) {
+    HangulEdit result;
+    const int incomingJung = jungIndex(incoming);
+
+    // Previous character is a standalone consonant.
+    int prevCho = choIndex(prev);
+    if (prevCho >= 0) {
+        if (incomingJung >= 0) {
+            result.replacePrev = true;
+            result.first = composeSyllable(prevCho, incomingJung, 0);
+            return result;
+        }
+        const std::uint32_t doubled = combineInitial(prev, incoming);
+        if (doubled) {
+            result.replacePrev = true;
+            result.first = doubled;
+            return result;
+        }
+        result.first = incoming;
+        return result;
+    }
+
+    // Previous character is a standalone vowel.
+    const int prevJung = jungIndex(prev);
+    if (prevJung >= 0) {
+        if (incomingJung >= 0) {
+            const int combined = combineVowel(prevJung, incomingJung);
+            if (combined >= 0) {
+                result.replacePrev = true;
+                result.first = kHangulJung[combined];
+                return result;
+            }
+        }
+        result.first = incoming;
+        return result;
+    }
+
+    // Previous character is a composed syllable.
+    if (prev >= 0xAC00 && prev <= 0xD7A3) {
+        const int syllable = static_cast<int>(prev - 0xAC00);
+        const int cho = syllable / (21 * 28);
+        const int jung = (syllable % (21 * 28)) / 28;
+        const int jong = syllable % 28;
+        if (incomingJung >= 0) {
+            if (jong == 0) {
+                const int combined = combineVowel(jung, incomingJung);
+                if (combined >= 0) {
+                    result.replacePrev = true;
+                    result.first = composeSyllable(cho, combined, 0);
+                } else {
+                    result.first = composeSyllable(choIndex(0x3147), incomingJung, 0);
+                }
+                return result;
+            }
+            int keepJong = 0;
+            std::uint32_t moveCp = 0;
+            splitFinal(jong, keepJong, moveCp);
+            const int moveCho = choIndex(moveCp);
+            result.replacePrev = true;
+            result.first = composeSyllable(cho, jung, keepJong);
+            if (moveCho >= 0)
+                result.second = composeSyllable(moveCho, incomingJung, 0);
+            return result;
+        }
+        if (jong == 0) {
+            const int ji = jongIndex(incoming);
+            if (ji > 0) {
+                result.replacePrev = true;
+                result.first = composeSyllable(cho, jung, ji);
+                return result;
+            }
+            result.first = incoming;
+            return result;
+        }
+        const int combinedFinal = combineFinal(jong, incoming);
+        if (combinedFinal > 0) {
+            result.replacePrev = true;
+            result.first = composeSyllable(cho, jung, combinedFinal);
+            return result;
+        }
+        result.first = incoming;
+        return result;
+    }
+
+    result.first = incoming;
+    return result;
 }
 
 } // namespace
@@ -196,6 +434,8 @@ void TextEntryScreen::buildLayout() {
         letter("5", "5"), letter("6", "6"), letter("7", "7"), letter("8", "8"),
         letter("9", "9"), letter("0", "0")};
     const std::string language = nxui::I18n::instance().activeLanguageTag();
+    const bool korean = language.rfind("ko", 0) == 0;
+    m_korean = korean;
     const bool french = language.rfind("fr", 0) == 0;
     const bool german = language.rfind("de", 0) == 0;
     const bool russian = language.rfind("ru", 0) == 0;
@@ -205,7 +445,19 @@ void TextEntryScreen::buildLayout() {
 
     m_letters.clear();
     m_letters.push_back(numberRow);
-    if (russian) {
+    if (korean) {
+        // 2-beolsik: Shift gives the double consonants and ㅒ/ㅖ.
+        m_letters.push_back({letter("ㅂ", "ㅃ"), letter("ㅈ", "ㅉ"), letter("ㄷ", "ㄸ"),
+                             letter("ㄱ", "ㄲ"), letter("ㅅ", "ㅆ"), letter("ㅛ", "ㅛ"),
+                             letter("ㅕ", "ㅕ"), letter("ㅑ", "ㅑ"), letter("ㅐ", "ㅒ"),
+                             letter("ㅔ", "ㅖ")});
+        m_letters.push_back({letter("ㅁ", "ㅁ"), letter("ㄴ", "ㄴ"), letter("ㅇ", "ㅇ"),
+                             letter("ㄹ", "ㄹ"), letter("ㅎ", "ㅎ"), letter("ㅗ", "ㅗ"),
+                             letter("ㅓ", "ㅓ"), letter("ㅏ", "ㅏ"), letter("ㅣ", "ㅣ")});
+        m_letters.push_back({letter("ㅋ", "ㅋ"), letter("ㅌ", "ㅌ"), letter("ㅊ", "ㅊ"),
+                             letter("ㅍ", "ㅍ"), letter("ㅠ", "ㅠ"), letter("ㅜ", "ㅜ"),
+                             letter("ㅡ", "ㅡ")});
+    } else if (russian) {
         m_letters.push_back({letter("й", "Й"), letter("ц", "Ц"), letter("у", "У"), letter("к", "К"),
                              letter("е", "Е"), letter("н", "Н"), letter("г", "Г"), letter("ш", "Ш"),
                              letter("щ", "Щ"), letter("з", "З")});
@@ -278,7 +530,7 @@ void TextEntryScreen::buildLayout() {
                                    letter("ê", "Ê"), letter("ô", "Ô")}
                 : std::vector<Key>{letter(",", ";"), letter(".", ":"), letter("-", "_"), letter("'", "\""),
                                    letter("@", "@"), letter("&", "&"), letter("/", "\\"), letter("?", "?"),
-                                   letter("!", "!"), letter("€", "€")},
+                                   letter("!", "!"), letter(korean ? "₩" : "€", korean ? "₩" : "€")},
     };
 
     // Space and backspace get the wide slots; OK stays reachable on the right.
@@ -589,9 +841,70 @@ void TextEntryScreen::pressKey(const Key& key) {
         case Action::None:
             break;
     }
-    appendText(m_shift ? key.upper : key.lower);
+    const std::string value = m_shift ? key.upper : key.lower;
+    if (m_korean && isHangulJamoString(value))
+        appendHangul(value);
+    else
+        appendText(value);
     if (m_shift && !m_shiftLock)
         m_shift = false;
+}
+
+void TextEntryScreen::appendHangul(const std::string& jamo) {
+    if (jamo.empty())
+        return;
+    if (hasSelection())
+        deleteSelection();
+
+    const std::uint32_t incoming = decodeUtf8(jamo, 0, jamo.size());
+    if (incoming == 0)
+        return;
+
+    std::uint32_t prev = 0;
+    bool hasPrev = false;
+    if (m_caret > 0 && !m_text.empty()) {
+        const std::size_t end = byteOffsetForCodepoint(m_text, m_caret);
+        const std::size_t begin = byteOffsetForCodepoint(m_text, m_caret - 1);
+        prev = decodeUtf8(m_text, begin, end);
+        hasPrev = true;
+    }
+
+    const HangulEdit edit = composeHangul(hasPrev ? prev : 0, incoming);
+    const int maxLen = std::max(1, m_request.maxLength);
+
+    if (edit.replacePrev && hasPrev) {
+        const bool addSecond = edit.second != 0 && textLength() < maxLen;
+        const std::size_t begin = byteOffsetForCodepoint(m_text, m_caret - 1);
+        const std::size_t end = byteOffsetForCodepoint(m_text, m_caret);
+        std::string replacement = encodeUtf8(edit.first);
+        if (addSecond)
+            replacement += encodeUtf8(edit.second);
+        m_text.replace(begin, end - begin, replacement);
+        if (addSecond)
+            ++m_caret;
+        m_caret = std::clamp(m_caret, 0, textLength());
+    } else {
+        const int room = maxLen - textLength();
+        if (room <= 0) {
+            if (m_accessibilityCb)
+                m_accessibilityCb(nxui::I18n::instance().tr("text_entry.full",
+                                                            "Maximum length reached"));
+            return;
+        }
+        std::string inserted = encodeUtf8(edit.first);
+        int added = 1;
+        if (edit.second != 0 && room >= 2) {
+            inserted += encodeUtf8(edit.second);
+            added = 2;
+        }
+        const std::size_t at = byteOffsetForCodepoint(m_text, m_caret);
+        m_text.insert(at, inserted);
+        m_caret += added;
+        m_caret = std::clamp(m_caret, 0, textLength());
+    }
+    clearSelection();
+    m_caretTime = 0.f;
+    if (m_keySfxCb) m_keySfxCb();
 }
 
 void TextEntryScreen::appendText(const std::string& utf8) {

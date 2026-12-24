@@ -31,7 +31,17 @@ public:
     const std::string& title() const    { return m_title; }
 
     void setTexture(nxui::Texture* tex) {
+        const bool hadValid = m_tex && m_tex->valid();
+        const bool hasValid = tex && tex->valid();
         m_tex = tex;
+        // New artwork eases in over the clean placeholder instead of popping.
+        if (!hadValid && hasValid) {
+            m_hadArtTexture = true;
+            m_artReveal = 0.f;
+        } else if (!hasValid) {
+            m_hadArtTexture = false;
+            m_artReveal = 0.f;
+        }
         // The texture object can keep its address while its image is replaced
         // (fresh-texture move-assign). Mark the cached frosted strip dirty so
         // the next Start prompt capture reads the new pixels.
@@ -154,6 +164,12 @@ public:
     // Switch HOME: square art-filled game tile with Switch-style corners.
     void setSwitchTile(bool on) { m_switchTile = on; }
     bool switchTile() const { return m_switchTile; }
+    // Wii U HOME: glossy white rounded frame around inset art, flat Start strip.
+    void setWiiUTile(bool on) { m_wiiuTile = on; }
+    bool wiiUTile() const { return m_wiiuTile; }
+    // Wii HOME: glossy white channel tile; wide SteamGridDB art fills the face.
+    void setWiiChannel(bool on) { m_wiiChannel = on; }
+    bool wiiChannel() const { return m_wiiChannel; }
     void setEntryKind(GridEntryKind kind) { m_entryKind = kind; }
     GridEntryKind entryKind() const { return m_entryKind; }
     void setFolderPreviewCount(int count) { m_folderPreviewCount = count; }
@@ -281,6 +297,9 @@ public:
     // other left behind.
     void startGlideFrom(const nxui::Rect& from, float dur);
     void forceVisible();
+    // Show loaded art now. Peek columns draw adjacent-page tiles that are not
+    // in the widget tree, so they never receive update ticks to fade art in.
+    void forceArtVisible();
 
     void setAppearOrigin(const nxui::Rect& origin) {
         m_appearOrigin = origin; m_hasAppearOrigin = true;
@@ -344,6 +363,8 @@ private:
     bool        m_titleOverlay = false;
     bool        m_innerHairline = false;
     bool        m_switchTile = false;
+    bool        m_wiiuTile = false;
+    bool        m_wiiChannel = false;
     bool        m_listRow = false;
     bool        m_artworkSquash = false;
     float       m_flowTurn = 0.f;
@@ -355,6 +376,9 @@ private:
     float       m_gradientTime = 0.f;
     // Seconds spent without artwork; drives the short loading shimmer.
     float       m_skeletonT = 0.f;
+    // Artwork cross-fade: 0 right after a texture arrives, 1 when settled.
+    bool        m_hadArtTexture = false;
+    float       m_artReveal = 0.f;
     int         m_consoleBatteryPercent = 0;
     bool        m_consoleBatteryCharging = false;
     std::vector<ControllerBattery> m_controllerBatteries;
@@ -390,6 +414,7 @@ private:
     bool          m_promptBlurRectValid = false;
     // Cached Start label and glyph measurements to keep the frame path flat.
     std::string   m_startLabelCache;
+    std::string   m_startLabelLang;
     nxui::Vec2    m_startLabelCacheSize{};
     nxui::Font*   m_startLabelCacheFont = nullptr;
     nxui::Font*   m_startGlyphCacheFont = nullptr;

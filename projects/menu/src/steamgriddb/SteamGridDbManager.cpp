@@ -100,10 +100,13 @@ ArtworkKindInfo kindInfo(SteamGridDbManager::ArtworkKind kind) {
                 "&mimes=image/png,image/jpeg",
                 true, false, true, true, 320, 480};
     case Kind::GridWide:
-        // Landscape SGDB grids for 2x1 / 4x2 HOME tiles (separate from Hero+Logo).
+        // Landscape SGDB grids for 2x1 / 4x2 HOME tiles and wide channel art.
+        // Fetch all grids instead of filtering by the fixed 460x215 / 920x430
+        // dimensions enum: requireLandscape below keeps every wide upload,
+        // and no wide poster is hidden if SGDB adds another wide size.
         return {"/grids", "Poster wide", "gridWide", "selectedGridWideId",
                 "selectedGridWideIndex",
-                "&mimes=image/png,image/jpeg&dimensions=460x215,920x430",
+                "&mimes=image/png,image/jpeg",
                 true, true, false, true, 460, 215};
     case Kind::GridSquare:
         // Square SGDB grids for 1x1 / 2x2 when Replacement icon is missing or weak.
@@ -681,6 +684,14 @@ SteamGridDbManager::BrowseResult SteamGridDbManager::browse(
                             return probeGameHasArtwork(apiKey, id, ArtworkKind::GridWide)
                                 || probeGameHasArtwork(apiKey, id, ArtworkKind::Icon);
                         }
+                        if (aspect != ArtworkAspect::Any
+                            && kind == ArtworkKind::Poster) {
+                            // Shaped poster searches switch to wide grids so the
+                            // picker can show wide poster icons; keep games that
+                            // have either kind.
+                            return probeGameHasArtwork(apiKey, id, ArtworkKind::GridWide)
+                                || probeGameHasArtwork(apiKey, id, ArtworkKind::Poster);
+                        }
                         return probeGameHasArtwork(apiKey, id, kind);
                     }));
             }
@@ -759,9 +770,16 @@ SteamGridDbManager::BrowseResult SteamGridDbManager::browseGame(
         // has no landscape uploads, so filtering it by shape always came back empty.
         const bool shaped = aspect != ArtworkAspect::Any;
         const bool shapedIcon = shaped && kind == ArtworkKind::Icon;
-        const auto info = shapedIcon ? kindInfo(ArtworkKind::GridWide) : kindInfo(kind);
+        const bool shapedPoster = shaped && kind == ArtworkKind::Poster;
+        const bool useWideGrid = shapedIcon || shapedPoster;
+        const auto info = useWideGrid ? kindInfo(ArtworkKind::GridWide) : kindInfo(kind);
         const ArtworkAspect effectiveAspect =
-            (kind == ArtworkKind::GridWide || shapedIcon) ? aspect : ArtworkAspect::Any;
+            (kind == ArtworkKind::GridWide || useWideGrid) ? aspect : ArtworkAspect::Any;
+        if (shapedPoster) {
+            // A shaped Poster search is a wide poster search: store and apply
+            // the result as wide grid art instead of a tall poster.
+            result.kind = ArtworkKind::GridWide;
+        }
         std::string url = std::string(kApiBase) + info.endpoint + "/game/"
                         + std::to_string(gameId) + "?nsfw=false&humor=false";
         if (info.useStaticTypes) url += "&types=static";

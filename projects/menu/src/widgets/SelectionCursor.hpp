@@ -25,6 +25,9 @@ public:
     void setMotionPaused(bool paused);
     bool motionPaused() const { return m_motionPaused; }
     void setInstantMotion(bool instant);
+    // Cartridge icons: keep the ring on the exact card silhouette instead of
+    // expanding it outward like a full tile.
+    void setTightFit(bool tight) { m_tightFit = tight; }
     bool instantMotion() const { return m_instantMotion; }
     // 0 = Crisp, 1 = Smooth, 2 = Springy.
     void setMotionStyle(int style) { m_motionStyle = motion::clampStyle(style); }
@@ -50,6 +53,7 @@ private:
     bool  m_initialized = false;
     bool  m_motionPaused = false;
     bool  m_instantMotion = false;
+    bool  m_tightFit = false;
     float m_teleportPulse = 0.f;
     // Motion tracking for the travel echo and the settle pulse.
     float m_prevCx = 0.f, m_prevCy = 0.f;

@@ -127,7 +127,14 @@ void applyLaunchAnimationSettings(const std::shared_ptr<LaunchAnimation>& animat
                                   const AppConfig& config) {
     if (!animation)
         return;
-    animation->setStyle(config.launchAnimationStyle);
+    int style = config.launchAnimationStyle;
+    const bool cartridgeAllowed = config.cartridgeIcons
+        && !(config.steamGridDbEnabled
+             && (config.steamGridDbShowPosterInDynamicLine
+                 || config.fanPosterCards));
+    if (!cartridgeAllowed && style >= 4)
+        style = 0;
+    animation->setStyle(style);
     animation->setSpeedPct(config.launchAnimationSpeed);
     animation->setIntensityPct(config.launchAnimationIntensity);
     animation->setFadeMs(config.launchAnimationFadeMs);
@@ -442,8 +449,61 @@ void WiiUMenuApp::createSettings() {
     });
     m_settings->setHomeLayoutState(m_config.homeLayout);
     m_settings->setGridLayoutState(m_config.gridColumns, m_config.gridRows);
+    m_settings->setWiiUGridState(m_config.wiiuGridColumns, m_config.wiiuGridRows);
     m_settings->onHomeLayoutChange([this](HomeLayoutPreset preset) {
         setHomeLayoutPreset(preset);
+    });
+    // Repack the saved Wii U root order into the new page size, in reading
+    // order, so changing the icon count keeps relative positions and spans.
+    auto repackWiiURootSlots = [this]() {
+        std::vector<std::uint64_t> old = mutableLayoutSlots();
+        std::vector<std::uint64_t> compact;
+        compact.reserve(old.size());
+        for (std::uint64_t id : old)
+            if (id != 0)
+                compact.push_back(id);
+        std::vector<std::uint64_t> remapped(
+            std::max<std::size_t>(old.size(), compact.size()), 0);
+        for (std::uint64_t id : compact) {
+            const auto span = layoutSlotSpan(id);
+            int cand = 0;
+            for (; cand < 4096; ++cand) {
+                const int need = cand + std::max(1, span.columns * span.rows) + 4;
+                if (cand >= static_cast<int>(remapped.size()))
+                    remapped.resize(static_cast<std::size_t>(need), 0);
+                if (layoutFitsAt(remapped, cand, span)) {
+                    remapped[static_cast<std::size_t>(cand)] = id;
+                    break;
+                }
+            }
+        }
+        while (!remapped.empty() && remapped.back() == 0)
+            remapped.pop_back();
+        mutableLayoutSlots() = std::move(remapped);
+    };
+    m_settings->onWiiUGridColumnsChange([this, repackWiiURootSlots](int cols) {
+        cols = std::clamp(cols, 3, 6);
+        if (m_config.wiiuGridColumns == cols)
+            return;
+        const bool repack = wiiuHomeLayoutActive() && m_openFolderId == 0
+            && !m_layoutMetrics.isPortrait();
+        m_config.wiiuGridColumns = cols;
+        if (repack)
+            repackWiiURootSlots();
+        requestConfigSave();
+        reflowHomeGrid();
+    });
+    m_settings->onWiiUGridRowsChange([this, repackWiiURootSlots](int rows) {
+        rows = std::clamp(rows, 2, 4);
+        if (m_config.wiiuGridRows == rows)
+            return;
+        const bool repack = wiiuHomeLayoutActive() && m_openFolderId == 0
+            && !m_layoutMetrics.isPortrait();
+        m_config.wiiuGridRows = rows;
+        if (repack)
+            repackWiiURootSlots();
+        requestConfigSave();
+        reflowHomeGrid();
     });
     m_settings->setAllAppsLayoutState(m_config.allAppsColumns, m_config.allAppsRows);
     m_settings->onAllAppsColumnsChange([this](int columns) {
@@ -617,6 +677,7 @@ void WiiUMenuApp::createSettings() {
     m_settings->setOptionalShortcutsState(m_config.ytMusicEnabled,
                                           m_config.discordEnabled);
     m_settings->setHudChromeState(m_config.hideActionHints, m_config.hudScale);
+    m_settings->setPointerState(m_config.showPointer);
     m_settings->setClockLayoutState(m_config.clockNudgeX, m_config.clockScale);
     m_settings->setClockVerticalState(m_config.clockNudgeY);
     m_settings->setVisualTreatmentState(m_config.wallpaperDim, m_config.vignetteStrength, m_config.uiRadiusPct);
@@ -670,6 +731,11 @@ void WiiUMenuApp::createSettings() {
                                                  m_config.backgroundGradientSpeckRandomSize,
                                                  m_config.backgroundGradientSpeckRandomGlow,
                                                  m_config.backgroundGradientSpeckSize);
+    if ((!m_config.cartridgeIcons || posterIconsEnabled())
+        && m_config.launchAnimationStyle >= 4) {
+        m_config.launchAnimationStyle = 0;
+        requestConfigSave();
+    }
     m_settings->setLaunchAnimationState(m_config.launchAnimationStyle,
                                         m_config.launchAnimationSpeed,
                                         m_config.launchAnimationIntensity,
@@ -751,11 +817,14 @@ void WiiUMenuApp::createSettings() {
         // Never allow the card look while SteamGridDB posters are active.
         if (posterIconsEnabled())
             on = false;
-        if (m_config.cartridgeIcons == on)
-            return;
-        m_config.cartridgeIcons = on;
-        requestConfigSave();
-        applyIconPresentation();
+        if (m_settings)
+            m_settings->setCartridgeIconsState(on);
+        if (m_config.cartridgeIcons != on) {
+            m_config.cartridgeIcons = on;
+            requestConfigSave();
+            applyIconPresentation();
+        }
+        enforceCartridgeLaunchConstraints();
     });
     m_settings->onWallpaperDimChange([this](int pct) {
         m_config.wallpaperDim = std::clamp(pct, 0, 100);
@@ -1103,6 +1172,7 @@ void WiiUMenuApp::createSettings() {
         if (m_settings) {
             m_settings->setSidebarScaleState(m_config.sidebarScale);
             m_settings->setHudChromeState(m_config.hideActionHints, m_config.hudScale);
+            m_settings->setPointerState(m_config.showPointer);
             m_settings->setClockLayoutState(m_config.clockNudgeX, m_config.clockScale);
         }
         applySidebarPresentation();
@@ -1237,6 +1307,13 @@ void WiiUMenuApp::createSettings() {
             return;
         m_config.hideActionHints = hide;
         requestConfigSave();
+    });
+    m_settings->onShowPointerChange([this](bool on) {
+        if (m_config.showPointer == on)
+            return;
+        m_config.showPointer = on;
+        requestConfigSave();
+        updateCursor();
     });
     m_settings->onHudScaleChange([this](int scale) {
         scale = std::clamp(scale, 70, 160);
@@ -1755,6 +1832,7 @@ void WiiUMenuApp::createSettings() {
         }
         syncSteamGridDbLogoArea();
         syncSingleRowPosterPresentation(true);
+        enforceCartridgeLaunchConstraints();
     });
     m_settings->onSteamGridDbShowHeroesChange([this](bool enabled) {
         if (m_config.steamGridDbShowHeroes == enabled)
@@ -1802,6 +1880,7 @@ void WiiUMenuApp::createSettings() {
         m_config.steamGridDbShowPosterInDynamicLine = enabled;
         requestConfigSave();
         syncSingleRowPosterPresentation(true);
+        enforceCartridgeLaunchConstraints();
     });
     m_settings->onFanPosterChange([this](bool enabled) {
         if (m_config.fanPosterCards == enabled)
@@ -1810,6 +1889,7 @@ void WiiUMenuApp::createSettings() {
         requestConfigSave();
         if (fanHomeActive())
             syncSingleRowPosterPresentation(true);
+        enforceCartridgeLaunchConstraints();
     });
     m_settings->onSteamGridDbLogoInLineChange([this](bool enabled) {
         m_config.steamGridDbShowLogoInDynamicLine = enabled;
@@ -5494,12 +5574,16 @@ void WiiUMenuApp::applyStyleSettings() {
         m_topHud->setGap(static_cast<float>(m_config.hudGapPx));
         m_topHud->layout();
     }
+    const bool wiiuPreset = m_homeLayout == HomeLayoutPreset::WiiU;
+    const bool alternateChrome = switchHomeLayoutActive() || wiiHomeLayoutActive();
     if (m_clock) {
-        m_clock->setVisible(m_config.showHudClock);
+        m_clock->setVisible(m_config.showHudClock && !wiiuPreset
+                            && !alternateChrome);
         m_clock->setShowDate(m_config.showHudDate);
     }
     if (m_battery)
-        m_battery->setVisible(m_config.showHudBattery);
+        m_battery->setVisible(m_config.showHudBattery && !wiiuPreset
+                              && !alternateChrome);
     if (m_profileLock)
         m_profileLock->setVisible(m_config.showHudProfile);
     if (m_grid)
@@ -6540,6 +6624,21 @@ void WiiUMenuApp::updateHeroAwareChrome(bool force) {
     applyHomeChrome();
 }
 
+void WiiUMenuApp::enforceCartridgeLaunchConstraints() {
+    const bool allowed = m_config.cartridgeIcons && !posterIconsEnabled();
+    if (allowed || m_config.launchAnimationStyle < 4)
+        return;
+    m_config.launchAnimationStyle = 0;
+    requestConfigSave();
+    if (m_settings) {
+        m_settings->setLaunchAnimationState(m_config.launchAnimationStyle,
+                                            m_config.launchAnimationSpeed,
+                                            m_config.launchAnimationIntensity,
+                                            m_config.launchAnimationFadeMs);
+    }
+    applyLaunchAnimationSettings(m_launchAnim, m_config);
+}
+
 void WiiUMenuApp::syncHeroBackdropPresentation() {
     if (!m_steamGridDbBackdrop)
         return;
@@ -6606,26 +6705,51 @@ bool WiiUMenuApp::switchHomeLayoutActive() const {
     return m_homeLayout == HomeLayoutPreset::Switch && m_openFolderId == 0;
 }
 
+bool WiiUMenuApp::wiiuHomeLayoutActive() const {
+    return m_homeLayout == HomeLayoutPreset::WiiU && m_openFolderId == 0;
+}
+
+bool WiiUMenuApp::wiiHomeLayoutActive() const {
+    return m_homeLayout == HomeLayoutPreset::Wii && m_openFolderId == 0;
+}
+
 void WiiUMenuApp::syncSwitchPresentation() {
     const bool sw = switchHomeLayoutActive();
-    if (m_background)
+    const bool wiiu = wiiuHomeLayoutActive();
+    const bool wii = wiiHomeLayoutActive();
+    if (m_background) {
         m_background->setSwitchHomeMode(sw);
+        m_background->setWiiUHomeMode(wiiu);
+        m_background->setWiiHomeMode(wii);
+    }
+    if (m_steamGridDbBackdrop)
+        m_steamGridDbBackdrop->setGridHeroAlpha((wiiu || wii) ? 0.46f : 0.24f);
     if (m_grid && m_appLayoutMode == AppLayoutMode::DynamicLine)
         m_grid->setSwitchPreset(sw);
     m_sidebar.setSwitchMode(sw);
+    m_sidebar.setWiiUMode(wiiu);
+    m_sidebar.setWiiMode(wii);
     if (m_switchHomeChrome) {
         m_switchHomeChrome->setRect(m_layoutMetrics.contentCanvas());
         m_switchHomeChrome->setVisible(sw);
     }
     if (m_profileLock) {
         m_profileLock->setSwitchStyle(sw);
-        if (sw) m_profileLock->setVisible(m_config.showHudProfile);
+        m_profileLock->setWiiUStyle(wiiu);
+        if (wii) {
+            m_profileLock->setVisible(false);
+        } else if (sw || wiiu) {
+            m_profileLock->setVisible(m_config.showHudProfile);
+        }
     }
+    const bool wiiuPreset = m_homeLayout == HomeLayoutPreset::WiiU;
     if (m_clock)
-        m_clock->setVisible(sw ? false : m_config.showHudClock);
+        m_clock->setVisible(wiiuPreset || sw || wiiu || wii
+                                ? false : m_config.showHudClock);
     if (m_battery)
-        m_battery->setVisible(sw ? false : m_config.showHudBattery);
-    if (sw) {
+        m_battery->setVisible(wiiuPreset || sw || wiiu || wii
+                                  ? false : m_config.showHudBattery);
+    if (sw || wiiu || wii) {
         if (m_layoutFlip) m_layoutFlip->setVisible(false);
         if (m_orientationBtn) m_orientationBtn->setVisible(false);
         if (m_titlePill) m_titlePill->setVisible(false);
@@ -6634,10 +6758,13 @@ void WiiUMenuApp::syncSwitchPresentation() {
             m_infoCard->setFocusable(false);
         }
         if (m_topHud) {
-            m_topHud->setRect({0.f, 0.f, m_layoutMetrics.logicalW(), 82.f});
+            m_topHud->setRect({0.f, 0.f, m_layoutMetrics.logicalW(),
+                               wii ? 1.f : (wiiu ? 170.f : 82.f)});
             m_topHud->layout();
             if (m_profileLock)
-                m_profileLock->setRect({22.f, 16.f, 50.f, 50.f});
+                m_profileLock->setRect(wii ? nxui::Rect{0.f, 0.f, 1.f, 1.f}
+                    : (wiiu ? nxui::Rect{48.f, 38.f, 94.f, 94.f}
+                            : nxui::Rect{22.f, 16.f, 50.f, 50.f}));
         }
     } else {
         if (m_steamGridDbBackdrop)
@@ -6648,8 +6775,10 @@ void WiiUMenuApp::syncSwitchPresentation() {
             applyClockLayout();
         }
         if (m_profileLock) m_profileLock->setVisible(m_config.showHudProfile);
-        if (m_clock) m_clock->setVisible(m_config.showHudClock);
-        if (m_battery) m_battery->setVisible(m_config.showHudBattery);
+        if (m_clock)
+            m_clock->setVisible(!wiiuPreset && m_config.showHudClock);
+        if (m_battery)
+            m_battery->setVisible(!wiiuPreset && m_config.showHudBattery);
         applyTitlePillVisibility();
         if (m_layoutFlip)
             placeLayoutFlipButton();
@@ -6659,8 +6788,13 @@ void WiiUMenuApp::syncSwitchPresentation() {
 }
 
 void WiiUMenuApp::applyCursorHighlight() {
-    if (switchHomeLayoutActive()) {
-        const nxui::Color teal(0.07f, 0.72f, 0.67f, 1.f);
+    if (switchHomeLayoutActive() || wiiuHomeLayoutActive()
+        || wiiHomeLayoutActive()) {
+        const nxui::Color teal = switchHomeLayoutActive()
+            ? nxui::Color(0.07f, 0.72f, 0.67f, 1.f)
+            : (wiiHomeLayoutActive()
+                ? nxui::Color(0.32f, 0.66f, 0.86f, 1.f)
+                : nxui::Color(0.10f, 0.66f, 0.84f, 1.f));
         switchu::ui::highlight::configure(false, teal, teal, 3.f);
         if (m_cursor) {
             m_cursor->setColor(teal);
@@ -6695,8 +6829,11 @@ void WiiUMenuApp::applyTheme() {
     applyAccentColor();
     m_homeChrome = m_theme;
     m_heroChromeAdapt = HeroChromeAdapt::Off;
-    if (m_background)
+    if (m_background) {
         m_background->setSwitchHomeMode(switchHome);
+        m_background->setWiiUHomeMode(wiiuHomeLayoutActive());
+        m_background->setWiiHomeMode(wiiHomeLayoutActive());
+    }
     m_background->setAccentColor(m_theme.backgroundAccent);
     m_background->setSecondaryColor(m_theme.background);
     m_background->setShapeColor(m_theme.shapeColor);
@@ -7581,9 +7718,19 @@ void WiiUMenuApp::applyIconPresentation() {
     applyIconShadows();
     if (!m_grid)
         return;
-    const bool cardOnHome = m_config.showInfoCard && m_openFolderId == 0;
+    const bool cardOnHome = m_config.showInfoCard && m_openFolderId == 0
+        && !wiiHomeLayoutActive();
+    const bool wiiuHome = wiiuHomeLayoutActive();
+    const bool wiiHome = wiiHomeLayoutActive();
+    if (m_grid) {
+        m_grid->setWiiPreset(m_appLayoutMode == AppLayoutMode::Grid
+                             && wiiHome);
+        m_grid->setWiiUPreset(m_appLayoutMode == AppLayoutMode::Grid
+                              && wiiuHome);
+    }
     const int cartridgeSizePct = std::clamp(m_config.iconScale, 70, 130);
-    float iconScale = static_cast<float>(cartridgeSizePct) / 100.f;
+    float iconScale = (wiiuHome || wiiHome) ? 1.f
+        : static_cast<float>(cartridgeSizePct) / 100.f;
     // The bottom card takes the strip the title capsule used to occupy. On the
     // single-row presets the row is lifted toward the shortcuts bar to clear
     // it, so the cover only needs a light cap: keep the focused 2:3 poster below
@@ -7643,6 +7790,17 @@ void WiiUMenuApp::applyIconPresentation() {
             && m_appLayoutMode == AppLayoutMode::Grid
             && m_homeLayout == HomeLayoutPreset::List
             && !m_layoutMetrics.isPortrait();
+        if (wiiuHome) {
+            icon->setGridSpan(1, 1);
+            icon->setPosterFrame(false);
+            icon->setAspectRatio(1.f);
+            icon->setTitleOverlay(false);
+        } else if (wiiHome) {
+            icon->setGridSpan(1, 1);
+            icon->setPosterFrame(false);
+            icon->setAspectRatio(254.f / 144.f);
+            icon->setTitleOverlay(false);
+        }
         icon->setListRow(listRow);
         icon->setInnerHairline(listRow);
         const bool lineHome = m_openFolderId == 0
@@ -7675,11 +7833,20 @@ void WiiUMenuApp::applyIconPresentation() {
         const bool switchHome = m_openFolderId == 0
             && m_homeLayout == HomeLayoutPreset::Switch;
         const bool cartridge = cartridgeIconsActive() && app && !listRow
+            && !wiiuHome && !wiiHome
             && (flowHome || fanHome || !icon->usesPosterFrame());
         const bool switchTile = switchHome && app && !fanHome
             && !icon->usesPosterFrame() && !cartridge;
         icon->setSwitchTile(switchTile);
-        if (switchTile)
+        const bool wiiuTile = wiiuHome
+            && (app || folder || widget
+                || icon->entryKind() == GridEntryKind::Empty);
+        icon->setWiiUTile(wiiuTile);
+        // Empty slots use the same grey Wii channel plate as empty Wii Menu
+        // spaces, so they must carry the channel flag too.
+        const bool wiiChannel = wiiHome;
+        icon->setWiiChannel(wiiChannel);
+        if (switchTile || wiiuTile || wiiChannel)
             icon->setArtworkFullBleed(true);
         icon->setCartridgeStyle(cartridge);
         icon->setCornerRadius(radius);
@@ -7687,7 +7854,7 @@ void WiiUMenuApp::applyIconPresentation() {
         icon->setHighlight(highlight);
         // The card owns the play-time readout while it is on HOME; the tile
         // keeps a clean cover instead of showing the same number twice.
-        icon->setShowPlaytimeBadge(!cardOnHome);
+        icon->setShowPlaytimeBadge(!cardOnHome && !wiiHome && !wiiuHome);
     }
     m_grid->invalidateLineLayout();
     // Nudges and scale change existing tile rects; without this the grid keeps
@@ -8620,9 +8787,10 @@ void WiiUMenuApp::applyTitlePillVisibility() {
         return;
     // The bottom card carries the game name, so the capsule must not float
     // over it (or over the tiles above it) while the card is enabled.
-    // Switch HOME puts the name over the tile instead.
+    // Switch/Wii U/Wii HOME suppress the capsule.
     const bool cardOwnsTitle = m_config.showInfoCard;
-    const bool switchHome = switchHomeLayoutActive();
+    const bool switchHome = switchHomeLayoutActive() || wiiuHomeLayoutActive()
+        || wiiHomeLayoutActive();
     m_titlePill->setSuppressed(m_config.hideGameTitle || cardOwnsTitle
                                || switchHome);
     if (m_config.hideGameTitle || cardOwnsTitle || switchHome || !m_grid)

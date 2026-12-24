@@ -66,6 +66,17 @@ public:
     // row, with coloured glyphs and a focused label under the selected icon.
     void setSwitchMode(bool enabled);
     bool switchMode() const { return m_switchMode; }
+    // Wii U HOME layout: icon-only shortcut row centred along the bottom edge.
+    void setWiiUMode(bool enabled);
+    bool wiiUMode() const { return m_wiiuMode; }
+    // Wii HOME: compact shortcut groups sit beside the clock on the bottom bar.
+    void setWiiMode(bool enabled);
+    bool wiiMode() const { return m_wiiMode; }
+    // Draws the Wii shortcut buttons again on top of the bottom bar overlay.
+    void renderWiiShortcuts(nxui::Renderer& ren);
+    // Pointer hit-testing for the visible shortcut buttons.
+    AppletButton* shortcutAt(float x, float y) const;
+    bool activateShortcutAt(float x, float y);
     // Re-place the live arrangement (pinned sockets come and go).
     void refreshLayout() { setDynamicLineLayout(m_dynamicLine); }
     // Shortcut size and chrome come from the same settings as the tiles, so
@@ -310,6 +321,8 @@ private:
     // Which arrangement is live, so a size change can re-run the right one.
     bool  m_dynamicLine   = false;
     bool  m_switchMode    = false;
+    bool  m_wiiuMode      = false;
+    bool  m_wiiMode       = false;
     int   m_stripEdge     = 0;
     float m_stripNudgeX   = 0.f;
     float m_stripNudgeRight = 0.f;

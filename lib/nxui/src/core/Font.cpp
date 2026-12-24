@@ -73,13 +73,24 @@ TTF_Font* openMemoryFace(const void* data, std::size_t size, int ptSize) {
 
 Font::~Font() {
     clearAtlases();
+    closeSizeFonts();
     clearFallbacks();
+    if (m_font) TTF_CloseFont(m_font);
+}
+
+void Font::closeSizeFonts() {
     for (auto& entry : m_sizeFonts) {
         if (entry.second && entry.second != m_font)
             TTF_CloseFont(entry.second);
     }
     m_sizeFonts.clear();
-    if (m_font) TTF_CloseFont(m_font);
+    for (auto& entry : m_sizeFallbacks) {
+        for (TTF_Font* face : entry.second) {
+            if (face)
+                TTF_CloseFont(face);
+        }
+    }
+    m_sizeFallbacks.clear();
 }
 
 void Font::clearFallbacks() {
@@ -88,6 +99,14 @@ void Font::clearFallbacks() {
             TTF_CloseFont(face);
     }
     m_fallbacks.clear();
+    for (auto& entry : m_sizeFallbacks) {
+        for (TTF_Font* face : entry.second) {
+            if (face)
+                TTF_CloseFont(face);
+        }
+    }
+    m_sizeFallbacks.clear();
+    m_fallbackSources.clear();
 }
 
 void Font::closePrimary() {
@@ -106,11 +125,8 @@ bool Font::load(GpuDevice& gpu, Renderer& ren,
         return false;
     }
 
-    for (auto& entry : m_sizeFonts) {
-        if (entry.second && entry.second != newFont)
-            TTF_CloseFont(entry.second);
-    }
-    m_sizeFonts.clear();
+    closeSizeFonts();
+    clearFallbacks();
     m_measureCache.clear();
 
     if (m_font)
@@ -118,6 +134,8 @@ bool Font::load(GpuDevice& gpu, Renderer& ren,
 
     m_font = newFont;
     m_path = path;
+    m_memoryData = nullptr;
+    m_memorySize = 0;
     m_gpu = &gpu;
     m_ren = &ren;
     m_ptSize = ptSize;
@@ -133,12 +151,17 @@ bool Font::loadFromMemory(GpuDevice& gpu, Renderer& ren,
     if (!newFont)
         return false;
 
+    closeSizeFonts();
     clearFallbacks();
     closePrimary();
     m_font = newFont;
+    m_path.clear();
+    m_memoryData = data;
+    m_memorySize = size;
     m_gpu = &gpu;
     m_ren = &ren;
     m_ptSize = ptSize;
+    m_measureCache.clear();
     ++m_revision;
     clearCache();
     return true;
@@ -151,9 +174,39 @@ bool Font::addFallbackFromMemory(const void* data, std::size_t size) {
     if (!face)
         return false;
     m_fallbacks.push_back(face);
+    m_fallbackSources.push_back(MemoryFaceSource{data, size});
     ++m_revision;
     clearCache();
     return true;
+}
+
+std::vector<TTF_Font*> Font::fallbackFacesForPixels(int pixelSize) {
+    if (pixelSize == m_ptSize)
+        return m_fallbacks;
+    auto cached = m_sizeFallbacks.find(pixelSize);
+    if (cached != m_sizeFallbacks.end())
+        return cached->second;
+    std::vector<TTF_Font*> faces;
+    faces.reserve(m_fallbackSources.size());
+    for (const MemoryFaceSource& source : m_fallbackSources) {
+        TTF_Font* face = openMemoryFace(source.data, source.size, pixelSize);
+        if (face)
+            faces.push_back(face);
+    }
+    m_sizeFallbacks[pixelSize] = faces;
+    return faces;
+}
+
+TTF_Font* Font::fontForCodepointPixels(std::uint32_t cp, int pixelSize) {
+    TTF_Font* primary = fontForPixels(pixelSize);
+    if (primary && TTF_GlyphIsProvided32(primary, cp))
+        return primary;
+    const std::vector<TTF_Font*> faces = fallbackFacesForPixels(pixelSize);
+    for (TTF_Font* face : faces) {
+        if (face && TTF_GlyphIsProvided32(face, cp))
+            return face;
+    }
+    return primary ? primary : m_font;
 }
 
 TTF_Font* Font::fontForCodepoint(std::uint32_t cp) const {
@@ -193,13 +246,11 @@ bool Font::hasGlyph(std::uint32_t cp) const {
     return false;
 }
 
-SDL_Surface* Font::renderTextSurface(const std::string& text) const {
+SDL_Surface* Font::renderMixedSurface(const std::string& text, int pixelSize) {
     if (!m_font || text.empty())
         return nullptr;
 
     SDL_Color white = {255, 255, 255, 255};
-    if (primaryCovers(text))
-        return TTF_RenderUTF8_Blended(m_font, text.c_str(), white);
 
     // Mixed-script path: render each glyph with the first face that provides it.
     struct GlyphBlit {
@@ -220,7 +271,7 @@ SDL_Surface* Font::renderTextSurface(const std::string& text) const {
     while (nextUtf8(p, end, cp)) {
         if (cp == 0)
             continue;
-        TTF_Font* face = fontForCodepoint(cp);
+        TTF_Font* face = fontForCodepointPixels(cp, pixelSize);
         if (!face)
             face = m_font;
         int minx = 0, maxx = 0, miny = 0, maxy = 0, advance = 0;
@@ -282,7 +333,35 @@ Vec2 Font::measure(const std::string& text) const {
         return cached->second.size;
     }
     int w = 0, h = 0;
-    TTF_SizeUTF8(m_font, text.c_str(), &w, &h);
+    if (primaryCovers(text)) {
+        TTF_SizeUTF8(m_font, text.c_str(), &w, &h);
+    } else {
+        // Mixed-script strings: sum advances from the first face that owns each
+        // glyph so Korean/CJK labels get the same width they render with.
+        int totalAdvance = 0;
+        int maxAscent = 0;
+        int maxDescent = 0;
+        const char* p = text.data();
+        const char* end = p + text.size();
+        std::uint32_t cp = 0;
+        while (nextUtf8(p, end, cp)) {
+            if (cp == 0)
+                continue;
+            TTF_Font* face = fontForCodepoint(cp);
+            if (!face)
+                face = m_font;
+            int minx = 0, maxx = 0, miny = 0, maxy = 0, advance = 0;
+            if (TTF_GlyphMetrics32(face, cp, &minx, &maxx, &miny, &maxy, &advance) != 0)
+                advance = TTF_FontHeight(face) / 2;
+            totalAdvance += advance > 0 ? advance : 0;
+            maxAscent = std::max(maxAscent, TTF_FontAscent(face));
+            maxDescent = std::max(maxDescent, -TTF_FontDescent(face));
+        }
+        w = totalAdvance + 2;
+        h = maxAscent + maxDescent + 2;
+        if (w <= 2 || h <= 2)
+            TTF_SizeUTF8(m_font, text.c_str(), &w, &h);
+    }
     const Vec2 size{(float)w, (float)h};
     constexpr std::size_t kMeasureCacheMax = 1024;
     if (m_measureCache.size() >= kMeasureCacheMax) {
@@ -349,10 +428,21 @@ Texture* Font::getOrRender(GpuDevice& gpu, Renderer& ren, const std::string& tex
         return &it->second->tex;
     }
 
-    // Render the string via SDL_ttf at the size it will be drawn.
+    // Render the string via SDL_ttf at the size it will be drawn. Strings the
+    // primary face cannot fully draw (Korean/CJK) take the per-glyph fallback
+    // path so shared system fonts contribute the missing syllables.
     SDL_Color white = {255, 255, 255, 255};
-    SDL_Surface* surface = TTF_RenderUTF8_Blended(fontForPixels(pixelSize),
-                                                  text.c_str(), white);
+    SDL_Surface* surface = nullptr;
+    if (primaryCovers(text)) {
+        TTF_Font* face = fontForPixels(pixelSize);
+        surface = TTF_RenderUTF8_Blended(face ? face : m_font, text.c_str(), white);
+    } else {
+        surface = renderMixedSurface(text, pixelSize);
+        if (!surface) {
+            TTF_Font* face = fontForPixels(pixelSize);
+            surface = TTF_RenderUTF8_Blended(face ? face : m_font, text.c_str(), white);
+        }
+    }
     if (!surface) return nullptr;
 
     SDL_Surface* rgba = SDL_ConvertSurfaceFormat(surface, SDL_PIXELFORMAT_ABGR8888, 0);
@@ -416,9 +506,12 @@ TTF_Font* Font::fontForPixels(int pixelSize) {
     const auto cached = m_sizeFonts.find(pixelSize);
     if (cached != m_sizeFonts.end())
         return cached->second;
-    if (m_path.empty())
-        return m_font;
-    TTF_Font* font = TTF_OpenFont(m_path.c_str(), pixelSize);
+    TTF_Font* font = nullptr;
+    if (!m_path.empty()) {
+        font = TTF_OpenFont(m_path.c_str(), pixelSize);
+    } else if (m_memoryData && m_memorySize > 0) {
+        font = openMemoryFace(m_memoryData, m_memorySize, pixelSize);
+    }
     if (!font)
         return m_font;
     m_sizeFonts[pixelSize] = font;

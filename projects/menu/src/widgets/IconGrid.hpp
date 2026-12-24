@@ -5,6 +5,7 @@
 #include <nxui/core/Types.hpp>
 #include <nxui/core/Animation.hpp>
 #include "core/AppLayoutMode.hpp"
+#include <algorithm>
 #include <cmath>
 #include <vector>
 #include <memory>
@@ -50,6 +51,15 @@ public:
     // scrolls one slot at a time when focus leaves the visible window.
     void setSwitchPreset(bool on);
     bool isSwitchPreset() const { return m_switchPreset; }
+    // Wii channel preset: 4x3 page wall that keeps the neighbouring page
+    // columns peeking (clipped) at the screen edges and never culls tiles.
+    void setWiiPreset(bool on);
+    bool isWiiPreset() const { return m_wiiPreset; }
+    // Wii U HOME preset: 5x3 glossy tile wall with the next page's first
+    // column peeking at the right edge (and the previous page's last column
+    // clipped at the left on later pages).
+    void setWiiUPreset(bool on);
+    bool isWiiUPreset() const { return m_wiiuPreset; }
     // Switch HOME empty tile slots follow the chrome contrast (light or dark).
     void setSwitchSlotStyle(const nxui::Color& fill, const nxui::Color& outline) {
         m_switchSlotFill = fill;
@@ -226,6 +236,15 @@ public:
 
     void startPageTransition(int targetPage);
     bool isTransitioning() const { return m_sliding; }
+    // 0..1 page-slide progress, used by overlay page dots and arrows to move
+    // with the grid instead of snapping after it finishes. 1 when at rest.
+    float slideProgress() const {
+        if (!m_sliding || slideDuration() <= 0.f)
+            return 1.f;
+        return std::clamp(m_slideT / motion::scaled(slideDuration(), m_motionStyle),
+                          0.f, 1.f);
+    }
+    int slideDirection() const { return m_slideDir; }
     // Edge bump animates the page every frame, so it counts as motion for the
     // streamer/wallpaper budget even though it is not a page change.
     bool isEdgeBumping() const { return m_bumping; }
@@ -274,6 +293,11 @@ private:
     void clearLineEdgeArrival();
     void positionPage(int page, float dx);
     void renderPageAt(nxui::Renderer& ren, int page, float dx);
+    // Wii channel wall: draw the clipped edge columns from the pages before
+    // and after page, offset by dx.
+    void renderWiiPeekColumns(nxui::Renderer& ren, int page, float dx,
+                              bool includePrev, bool includeNext,
+                              float opacity, bool lowDetail);
     void renderDynamicLine(nxui::Renderer& ren);
     void renderLayoutMorph(nxui::Renderer& ren);
     nxui::Rect gridSlotRect(int globalIndex) const;
@@ -438,7 +462,14 @@ private:
     bool m_linePosterAspect = false;
     bool m_flowPreset = false;
     bool m_fanPreset = false;
+    bool channelWallPreset() const { return m_wiiPreset || m_wiiuPreset; }
+    // Gap between the last column of a page and the peeking next-page column.
+    // Real Wii U and Wii walls leave a wider page break before the cut-off
+    // column at the screen edge.
+    float peekGap() const;
     bool m_switchPreset = false;
+    bool m_wiiPreset = false;
+    bool m_wiiuPreset = false;
     nxui::Color m_switchSlotFill{0.885f, 0.885f, 0.880f, 0.92f};
     nxui::Color m_switchSlotOutline{0.f, 0.f, 0.f, 0.055f};
     float m_flowCardBottom = 0.f;

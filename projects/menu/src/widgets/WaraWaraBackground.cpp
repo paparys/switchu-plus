@@ -965,6 +965,13 @@ void WaraWaraBackground::onUpdate(float dt) {
         if (m_driftPhase > 6.2831853f)
             m_driftPhase -= 6.2831853f;
     }
+    // Wii and Wii U HOME walls have their own light motion. Advance it before
+    // the shape-field early return so it also runs when shapes are disabled.
+    if (!m_motionPaused && (m_wiiuHomeMode || m_wiiHomeMode)) {
+        m_wiiAmbientTime += std::max(0.f, dt);
+        if (m_wiiAmbientTime > 1000.f)
+            m_wiiAmbientTime = std::fmod(m_wiiAmbientTime, 1000.f);
+    }
     if (m_heroCover || m_motionPaused || !m_shapesEnabled)
         return;
     m_time += dt;
@@ -2431,7 +2438,21 @@ bool WaraWaraBackground::wallpaperVisible() const {
     return hasAnimatedWallpaper() || m_config.imageOpacity > 0.002f;
 }
 
+bool WaraWaraBackground::hasCustomBackground() const {
+    // Theme stills and GIF wallpapers may be present before the first frame is
+    // uploaded (or with a theme opacity that hides the image); either way the
+    // normal background stack owns the screen instead of the default wall. The
+    // animated gradient is the shader-based background and always counts.
+    return activeWallpaperTexture() != nullptr || !m_imagePath.empty()
+        || m_gradientAnimated;
+}
+
 float WaraWaraBackground::backdropLuminance() const {
+    // The default Wii U and Wii walls are pale, so chrome on them needs dark
+    // text unless the user's own background overrides the wall.
+    if ((m_wiiHomeMode || m_wiiuHomeMode) && !hasCustomBackground()) {
+        return 0.84f;
+    }
     // Field brightness the gradient stack paints after its depth grade.
     const float depth = wallpaperVisible() ? 0.30f : 0.56f;
     float gradLum = 0.f;
@@ -2480,8 +2501,157 @@ void WaraWaraBackground::drawHeroCoverBase(nxui::Renderer& ren) const {
 
 void WaraWaraBackground::onRender(nxui::Renderer& ren) {
     perf::ScopedPass profile("bg-total");
+    // A full-opacity single-row hero hides almost the whole wall. Draw one flat
+    // base behind it for the slight show-through, in every layout mode.
     if (m_heroCover) {
         drawHeroCoverBase(ren);
+        return;
+    }
+    // The Wii U and Wii walls are the default look for those layouts. When the
+    // user has a wallpaper or an animated gradient, use the normal background
+    // stack so the chosen background keeps working there too. Dimmed grid
+    // heroes draw above the wall in their own widget.
+    const bool customBackground = hasCustomBackground();
+    if (m_wiiHomeMode && !customBackground) {
+        const float w = ren.layoutWidth();
+        const float h = ren.layoutHeight();
+        const float t = m_wiiAmbientTime;
+        // Page slides and edge bumps use the LOD path: keep the wall and its
+        // main light swath, drop the dot lattice and fine bands. The Wii wall
+        // used to draw 340 tiny circles every frame, even during a slide.
+        const bool lod = m_scrollActive || m_scrollLodLatched;
+        // Wii Menu backdrop (matching the 4.3 home screen): a soft neutral
+        // grey-white wall with a gentle centre light, faint brushed bands and
+        // a cool blue-grey haze behind the bottom wave bar.
+        ren.drawGradientRect({0.f, 0.f, w, h},
+                             nxui::Color(0.972f, 0.972f, 0.975f, 1.f),
+                             nxui::Color(0.925f, 0.932f, 0.944f, 1.f));
+        // Slightly darker gutters, brighter centre.
+        ren.drawGradientRectH({0.f, 0.f, w * 0.5f, h},
+                              nxui::Color(0.78f, 0.80f, 0.83f, 0.07f),
+                              nxui::Color(0.80f, 0.82f, 0.84f, 0.f));
+        ren.drawGradientRectH({w * 0.5f, 0.f, w * 0.5f, h},
+                              nxui::Color(0.80f, 0.82f, 0.84f, 0.f),
+                              nxui::Color(0.78f, 0.80f, 0.83f, 0.07f));
+        // Soft centre-top bloom and cool lower-left reflection, breathing
+        // very slowly so the wall is never completely frozen.
+        const float breathe = std::sin(t * 0.22f);
+        ren.drawCircle({w * (0.50f + 0.008f * breathe), h * 0.12f},
+                       w * (0.46f + 0.006f * breathe),
+                       nxui::Color(1.f, 1.f, 1.f, 0.26f + 0.02f * breathe), 40);
+        ren.drawCircle({w * 0.08f, h * 0.90f}, w * 0.36f,
+                       nxui::Color(0.78f, 0.87f, 0.96f, 0.26f), 36);
+        ren.drawCircle({w * 0.94f, h * 0.78f}, w * 0.30f,
+                       nxui::Color(0.80f, 0.88f, 0.96f, 0.18f), 36);
+        // Faint horizontal brushed gloss bands, like the Wii wall sheen.
+        const int bandCount = lod ? 3 : 6;
+        for (int i = 0; i < bandCount; ++i) {
+            const float y = h * (0.035f + 0.155f * static_cast<float>(i));
+            ren.drawGradientRect({0.f, y, w, 5.f},
+                                 nxui::Color(1.f, 1.f, 1.f, 0.07f),
+                                 nxui::Color(1.f, 1.f, 1.f, 0.f));
+        }
+        // One broad diagonal light swath from the lower left, drifting a few
+        // pixels with the ambient clock.
+        const float swath = w * 0.010f * std::sin(t * 0.10f);
+        ren.drawLine({-w * 0.05f + swath, h * 1.05f}, {w * 0.62f + swath, -h * 0.05f},
+                     nxui::Color(1.f, 1.f, 1.f, 0.11f), 150.f);
+        if (!lod) {
+            ren.drawLine({w * 0.22f - swath, h * 1.02f}, {w * 0.92f - swath, -h * 0.02f},
+                         nxui::Color(1.f, 1.f, 1.f, 0.06f), 70.f);
+            // Soft gloss sweep across the middle of the wall.
+            const float sweep = w * (0.5f + 0.5f * std::sin(t * 0.16f));
+            const float sweepW = w * 0.18f;
+            const float sweepY = h * 0.36f;
+            ren.drawGradientRectH({sweep - sweepW, sweepY, sweepW, 5.f},
+                                  nxui::Color(1.f, 1.f, 1.f, 0.f),
+                                  nxui::Color(1.f, 1.f, 1.f, 0.09f));
+            ren.drawGradientRectH({sweep, sweepY, sweepW, 5.f},
+                                  nxui::Color(1.f, 1.f, 1.f, 0.09f),
+                                  nxui::Color(1.f, 1.f, 1.f, 0.f));
+        }
+        // Sparse Wii Menu dot lattice across the upper wall. Fewer dots and
+        // skipped during scroll keeps the wall clean and cheap.
+        if (!lod) {
+            for (int row = 0; row < 5; ++row) {
+                for (int col = 0; col < 20; ++col) {
+                    const float dx = w * (0.022f + 0.049f * static_cast<float>(col));
+                    const float dy = h * (0.068f + 0.105f * static_cast<float>(row));
+                    if (dy > h * 0.58f) continue;
+                    const float tw = 0.7f + 0.3f * std::sin(t * 0.7f
+                        + static_cast<float>(row * 20 + col) * 0.45f);
+                    ren.drawCircle({dx, dy}, 1.2f,
+                                   nxui::Color(1.f, 1.f, 1.f, 0.05f * tw), 8);
+                }
+            }
+        }
+        // Top light bloom and cool haze under the bottom bar.
+        ren.drawGradientRect({0.f, 0.f, w, h * 0.30f},
+                             nxui::Color(1.f, 1.f, 1.f, 0.22f),
+                             nxui::Color(1.f, 1.f, 1.f, 0.f));
+        ren.drawGradientRect({0.f, h * 0.62f, w, h * 0.38f},
+                             nxui::Color(0.72f, 0.78f, 0.86f, 0.f),
+                             nxui::Color(0.62f, 0.70f, 0.80f, 0.34f));
+        ren.flush();
+        return;
+    }
+    if (m_wiiuHomeMode && !customBackground) {
+        const float w = ren.layoutWidth();
+        const float h = ren.layoutHeight();
+        const float t = m_wiiAmbientTime;
+        // Wii U HOME backdrop: pale grey-white wall with soft pale-green cool
+        // tint, diagonal white light rays from the lower left and a bright
+        // central pool behind the tile wall. No blue tiled pattern.
+        ren.drawGradientRect({0.f, 0.f, w, h},
+                             nxui::Color(0.895f, 0.915f, 0.900f, 1.f),
+                             nxui::Color(0.800f, 0.838f, 0.818f, 1.f));
+        ren.drawGradientRectH({0.f, 0.f, w, h},
+                              nxui::Color(0.858f, 0.892f, 0.868f, 0.45f),
+                              nxui::Color(0.842f, 0.864f, 0.858f, 0.25f));
+        // Bright white pools behind the tile wall, drifting slowly so the
+        // soft light feels alive without distracting from the icons.
+        const float driftA = std::sin(t * 0.15f);
+        const float driftB = std::cos(t * 0.11f);
+        ren.drawCircle({w * (0.55f + 0.015f * driftA), h * 0.44f}, w * 0.42f,
+                       nxui::Color(1.f, 1.f, 1.f, 0.30f), 40);
+        ren.drawCircle({w * (0.62f - 0.012f * driftB), h * 0.36f}, w * 0.28f,
+                       nxui::Color(1.f, 1.f, 1.f, 0.24f), 36);
+        ren.drawCircle({w * 0.20f, h * (0.18f + 0.02f * driftB)}, w * 0.24f,
+                       nxui::Color(1.f, 1.f, 1.f, 0.18f), 32);
+        // Broad diagonal glossy light rays, strongest toward the left. They
+        // sway a little with the ambient clock. The same set is drawn while
+        // scrolling and at rest, so the white haze never changes in one frame.
+        for (int i = 0; i < 4; ++i) {
+            const float f = static_cast<float>(i);
+            const float sway = 0.006f * std::sin(t * 0.09f + f * 0.9f);
+            const float x0 = w * (-0.12f + 0.155f * f + sway);
+            const float width = 46.f + 28.f * static_cast<float>(i % 3);
+            const float alpha = (i < 3 ? 0.18f : 0.10f) * (1.f - 0.10f * f)
+                * (0.92f + 0.08f * std::sin(t * 0.20f + f * 1.3f));
+            ren.drawLine({x0, h * 1.08f}, {x0 + w * 0.52f, -h * 0.08f},
+                         nxui::Color(1.f, 1.f, 1.f, alpha), width);
+        }
+        // Fine horizontal sheen near the top, constant in every state.
+        for (int i = 0; i < 4; ++i) {
+            const float y = h * (0.025f + 0.105f * static_cast<float>(i));
+            ren.drawGradientRect({0.f, y, w, 5.f},
+                                 nxui::Color(1.f, 1.f, 1.f, 0.075f),
+                                 nxui::Color(1.f, 1.f, 1.f, 0.f));
+        }
+        ren.drawGradientRect({0.f, 0.f, w, h * 0.20f},
+                             nxui::Color(1.f, 1.f, 1.f, 0.16f),
+                             nxui::Color(1.f, 1.f, 1.f, 0.f));
+        ren.drawGradientRect({0.f, h * 0.78f, w, h * 0.22f},
+                             nxui::Color(0.55f, 0.62f, 0.60f, 0.f),
+                             nxui::Color(0.50f, 0.58f, 0.56f, 0.16f));
+        // Subtle side edge shading keeps the center airy.
+        ren.drawGradientRectH({0.f, 0.f, w * 0.10f, h},
+                              nxui::Color(0.64f, 0.70f, 0.68f, 0.16f),
+                              nxui::Color(0.64f, 0.70f, 0.68f, 0.f));
+        ren.drawGradientRectH({w * 0.90f, 0.f, w * 0.10f, h},
+                              nxui::Color(0.64f, 0.70f, 0.68f, 0.f),
+                              nxui::Color(0.64f, 0.70f, 0.68f, 0.14f));
+        ren.flush();
         return;
     }
     // Keep the first fullscreen draw on the basic renderer path. The animated

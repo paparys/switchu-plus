@@ -139,6 +139,19 @@ SettingsScreen::Tab settings::tabs::LaunchTab::build(SettingsScreen& screen) {
         auto& owner = static_cast<SettingsScreen&>(base);
         const bool cartridgeOn =
             owner.cartridgeIcons() && !owner.posterIconsEnabled();
+        const auto& i18n = nxui::I18n::instance();
+        const std::string baseDesc = i18n.tr("settings.launch.style_desc",
+            "How a game tile hands off to the title. Zoom pushes the tile toward "
+            "you, Fade dissolves it in place, Slide brings it to the centre, "
+            "Pulse breathes with soft rings before the screen goes black, "
+            "Cartridge Flip turns a Switch game card over to show its back, and "
+            "Cartridge Insert pops in a Switch console and slides the game card "
+            "into its real slot on the top-right edge until it clicks.");
+        const std::string disabledDesc = i18n.tr("settings.launch.style_desc_cartridge_off",
+            "How a game tile hands off to the title. Zoom pushes the tile toward "
+            "you, Fade dissolves it in place, Slide brings it to the centre and "
+            "Pulse breathes with soft rings. Cartridge Flip and Cartridge Insert "
+            "are disabled while Cartridge icons are off in Appearance.");
         for (auto& item : current.items) {
             if (item.tag != "launch_style")
                 continue;
@@ -148,6 +161,11 @@ SettingsScreen::Tab settings::tabs::LaunchTab::build(SettingsScreen& screen) {
                 item.optionDisabled[4] = !cartridgeOn;
             if (item.options.size() > 5)
                 item.optionDisabled[5] = !cartridgeOn;
+            if (!cartridgeOn && item.intVal >= 4)
+                item.intVal = 0;
+            const std::string& desc = cartridgeOn ? baseDesc : disabledDesc;
+            if (item.description != desc)
+                item.description = desc;
         }
     };
 

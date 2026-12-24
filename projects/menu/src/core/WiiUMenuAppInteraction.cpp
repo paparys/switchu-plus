@@ -659,8 +659,8 @@ void WiiUMenuApp::bindEditActions(GlossyIcon* icon) {
 }
 
 void WiiUMenuApp::enterEditMode() {
-    // Switch HOME layout keeps the tile row fixed: icons cannot be moved by
-    // hand. Organizing stays available through System Settings > Home Screen.
+    // Switch HOME keeps its tile layout fixed. Wii U and Wii HOME allow
+    // organizing with the hand pointer, so folders and games can be moved.
     if (switchHomeLayoutActive())
         return;
     // A panel closing over HOME must not turn the first stray Y into edit mode.
@@ -860,7 +860,9 @@ bool WiiUMenuApp::commitEditModePlacement() {
 
         const auto heldSize = layoutSlotSpan(m_editHeldTitleId);
         const int columns = std::max(1, m_grid->columns());
-        const int rowsPerPage = std::clamp(m_config.gridRows, 1, 5);
+        // Follow the live grid shape so Wii U's custom row count (2..4)
+        // swaps folders on the right page.
+        const int rowsPerPage = std::clamp(m_grid->rowsPerPage(), 1, 8);
         const int perPage = std::max(1, columns * rowsPerPage);
 
         // Resolve on a copy so a refused placement leaves the layout untouched.
@@ -1943,10 +1945,21 @@ void WiiUMenuApp::tryActivateFocusedHomeIcon() {
         || m_folderCaptureRequested || m_folderClosing;
     if (modalActive)
         return;
+    const auto& input = app().input();
+    // Extra-controller pointers own A while their hand is engaged over a tile.
+    for (int slot = 1; slot < 4; ++slot) {
+        if (input.controllerConnected(slot)
+            && input.controllerButtonDown(slot, nxui::Button::A)
+            && pointerEngagedAt(slot))
+            return;
+    }
+    // Player 1 hand pointer: A clicks the tile under the glove.
+    if (m_config.showPointer && input.controllerButtonDown(0, nxui::Button::A)
+        && (activatePointerShortcut(0) || activatePointerHoveredTile(0)))
+        return;
     auto* cur = focusManager().current();
     if (!cur || cur->tag() != "glossy_icon")
         return;
-    const auto& input = app().input();
     if (input.isHeld(nxui::Button::R) || input.isDown(nxui::Button::R))
         DebugLog::log("[launch] title override (R held)");
     cur->activate();
@@ -3184,6 +3197,7 @@ void WiiUMenuApp::handleTouch(float dt) {
         float ty = input.touchY();
 
         m_touchDeletePage = false;
+        m_touchWiiUArrow = 0;
         m_touchBattery = false;
         m_touchInfoCard = false;
         m_touchInfoCardMore = false;
@@ -3237,6 +3251,34 @@ void WiiUMenuApp::handleTouch(float dt) {
             m_touchOrientationBtn = true;
             m_touchHitIndex = -1;
             return;
+        }
+
+        if (wiiuHomeLayoutActive() && m_grid && !m_grid->isTransitioning()
+            && m_navigator.route() == switchu::navigation::Route::Home
+            && !(m_settings && m_settings->isActive())
+            && !(m_themeShop && m_themeShop->isActive())
+            && !(m_gameOptions && m_gameOptions->isActive())
+            && !(m_folderOptions && m_folderOptions->isActive())
+            && !(m_quickSettings && m_quickSettings->isActive())
+            && !(m_dialog && m_dialog->isActive())
+            && !(m_contextMenu && m_contextMenu->isActive())
+            && !(m_profileCarousel && m_profileCarousel->isActive())
+            && !(m_userSelect && m_userSelect->isActive())
+            && !(m_allAppsScreen && m_allAppsScreen->isActive())
+            && !(m_lockViewActive)) {
+            const int page = m_grid->currentPage();
+            const int totalPages = std::max(1, m_grid->totalPages());
+            for (int dir : {-1, 1}) {
+                const bool available = dir < 0 ? page > 0 : page + 1 < totalPages;
+                if (available && wiiuPageArrowRect(dir).contains(tx, ty)) {
+                    m_touchWiiUArrow = dir;
+                    m_touchHitIndex = -1;
+                    m_touchOnFocused = false;
+                    m_touchEditDragActive = false;
+                    m_editGhostTouchFollow = false;
+                    return;
+                }
+            }
         }
 
         m_touchProfileLock = hitProfileLock(tx, ty);
@@ -3336,6 +3378,16 @@ void WiiUMenuApp::handleTouch(float dt) {
     }
 
     if (input.touchUp()) {
+        if (m_touchWiiUArrow != 0) {
+            const int dir = m_touchWiiUArrow;
+            m_touchWiiUArrow = 0;
+            if (wiiuHomeLayoutActive() && m_grid
+                && wiiuPageArrowRect(dir).contains(input.touchX(), input.touchY()))
+                flipPageFromEdge(dir);
+            m_touchHitIndex = -1;
+            m_touchOnFocused = false;
+            return;
+        }
         if (m_touchDeletePage) {
             m_touchDeletePage = false;
             if (deletePageAvailable() &&
@@ -3619,6 +3671,11 @@ void WiiUMenuApp::updateCursor() {
         (m_progressDialog && m_progressDialog->isActive()) ||
         (m_userSelect && m_userSelect->isActive()))
         return;
+    // The Wii channel layout uses the hand pointer as its cursor.
+    if (wiiHomeLayoutActive() && m_config.showPointer && !m_editMode) {
+        m_cursor->setVisible(false);
+        return;
+    }
 
     // The info card draws its own panel outline while focused; the tile ring
     // would frame the whole bar and read as a second selection.
@@ -3627,6 +3684,13 @@ void WiiUMenuApp::updateCursor() {
         return;
     }
 
+    // Real Wii U selection: the tile grows into the aqua focus body with the
+    // Start prompt, and no thin cursor ring is drawn anywhere in the Wii U
+    // layout. Move/edit mode keeps the ring so the drop target stays visible.
+    if (wiiuHomeLayoutActive() && !m_editMode) {
+        m_cursor->setVisible(false);
+        return;
+    }
     auto* cur = focusManager().current();
     if (cur) {
         const bool morphing = m_grid && m_grid->isLayoutMorphing();
@@ -3652,6 +3716,7 @@ void WiiUMenuApp::updateCursor() {
                 corner = focusedIcon->cornerRadius();
         }
         bool outsideFitCursor = movingLineFocus;
+        bool tightCursor = false;
         if (!outsideFitCursor && glossyFocus && !m_editMode) {
             auto* icon = static_cast<GlossyIcon*>(cur);
             const int cols = icon->gridSpanColumns();
@@ -3715,6 +3780,7 @@ void WiiUMenuApp::updateCursor() {
                 fr = icon->cartridgeFaceRect(fr);
                 corner = icon->cartridgeFaceRadius(fr);
                 outsideFitCursor = true;
+                tightCursor = true;
             }
         }
         // The app carousel already owns the motion curve; attaching the ring
@@ -3729,6 +3795,7 @@ void WiiUMenuApp::updateCursor() {
         // Just under the icon's 0.20 s focus pop so the ring and the tile
         // settle together instead of the ring arriving a beat late.
         const float dur = snap ? 0.f : 0.18f;
+        m_cursor->setTightFit(tightCursor);
         if (outsideFitCursor) {
             // Card rect only — SelectionCursor expands outward like the green
             // suspended ring (no pre-pad that insets into poster/wide art).
@@ -3743,6 +3810,7 @@ void WiiUMenuApp::updateCursor() {
             syncSteamGridDbLogoArea();
     } else {
         m_wasLayoutMorphing = false;
+        m_cursor->setTightFit(false);
         m_cursor->setVisible(false);
         m_snapHomeFocus = false;
     }

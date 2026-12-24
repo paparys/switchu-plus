@@ -358,6 +358,33 @@ void SidebarManager::updateButtonGlides(float dt) {
     }
 }
 
+static nxui::Color wiiShortcutAccent(const std::string& label, int index) {
+    std::string l;
+    l.reserve(label.size());
+    for (char c : label) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        l.push_back(c);
+    }
+    // Muted Wii remote-era palette: blue, silver, amber and red marks on the
+    // glossy white corner buttons.
+    if (l.find("album") != std::string::npos)       return {0.18f, 0.52f, 0.86f, 1.f};
+    if (l.find("setting") != std::string::npos)     return {0.40f, 0.46f, 0.53f, 1.f};
+    if (l.find("sleep") != std::string::npos
+        || l.find("power") != std::string::npos)   return {0.34f, 0.40f, 0.48f, 1.f};
+    if (l.find("controller") != std::string::npos) return {0.50f, 0.55f, 0.62f, 1.f};
+    if (l.find("theme") != std::string::npos)      return {0.93f, 0.62f, 0.18f, 1.f};
+    if (l.find("mii") != std::string::npos)        return {0.95f, 0.56f, 0.18f, 1.f};
+    if (l.find("youtube") != std::string::npos)    return {0.92f, 0.22f, 0.22f, 1.f};
+    if (l.find("discord") != std::string::npos)    return {0.34f, 0.38f, 0.86f, 1.f};
+    if (l.find("all apps") != std::string::npos)   return {0.22f, 0.50f, 0.84f, 1.f};
+    if (l.find("search") != std::string::npos)     return {0.18f, 0.52f, 0.86f, 1.f};
+    static const nxui::Color kPalette[] = {
+        {0.22f, 0.50f, 0.84f, 1.f}, {0.93f, 0.62f, 0.18f, 1.f},
+        {0.20f, 0.62f, 0.58f, 1.f}, {0.86f, 0.28f, 0.28f, 1.f},
+    };
+    return kPalette[static_cast<std::size_t>(index < 0 ? 0 : index) % 4];
+}
+
 static nxui::Color switchShortcutAccent(const std::string& label, int index) {
     std::string l;
     l.reserve(label.size());
@@ -392,6 +419,67 @@ void SidebarManager::setSwitchMode(bool enabled) {
     if (m_layoutArranged && (!m_leftButtons.empty() || !m_rightButtons.empty()))
         setDynamicLineLayout(m_dynamicLine, false);
     syncStripPlateGeometry();
+}
+
+void SidebarManager::setWiiUMode(bool enabled) {
+    if (m_wiiuMode == enabled)
+        return;
+    m_wiiuMode = enabled;
+    applyChromeToButtons();
+    applyPaddingToButtons();
+    if (m_layoutArranged && (!m_leftButtons.empty() || !m_rightButtons.empty()))
+        setDynamicLineLayout(m_dynamicLine, false);
+    syncStripPlateGeometry();
+}
+
+void SidebarManager::setWiiMode(bool enabled) {
+    if (m_wiiMode == enabled)
+        return;
+    m_wiiMode = enabled;
+    // Keep the shortcuts visible in Wii mode too. They sit in two small
+    // groups on the bottom bar, beside the clock.
+    updateOptionalButtons();
+    refreshActiveButtons();
+    applyChromeToButtons();
+    applyPaddingToButtons();
+    if (m_layoutArranged && (!m_leftButtons.empty() || !m_rightButtons.empty()))
+        setDynamicLineLayout(m_dynamicLine, false);
+    syncStripPlateGeometry();
+}
+
+void SidebarManager::renderWiiShortcuts(nxui::Renderer& ren) {
+    if (!m_wiiMode)
+        return;
+    for (auto& btn : m_leftButtons)
+        if (btn && btn->isVisible()) btn->render(ren);
+    for (auto& btn : m_rightButtons)
+        if (btn && btn->isVisible()) btn->render(ren);
+    for (auto& btn : m_pinButtons)
+        if (btn && btn->isVisible()) btn->render(ren);
+}
+
+AppletButton* SidebarManager::shortcutAt(float x, float y) const {
+    auto hit = [&](const std::vector<std::shared_ptr<AppletButton>>& list) -> AppletButton* {
+        for (const auto& btn : list) {
+            if (!btn || !btn->isVisible())
+                continue;
+            const nxui::Rect r = btn->rect();
+            if (r.width > 1.f && r.height > 1.f && r.contains(x, y))
+                return btn.get();
+        }
+        return nullptr;
+    };
+    if (auto* b = hit(m_leftButtons)) return b;
+    if (auto* b = hit(m_rightButtons)) return b;
+    if (auto* b = hit(m_pinButtons)) return b;
+    return nullptr;
+}
+
+bool SidebarManager::activateShortcutAt(float x, float y) {
+    AppletButton* btn = shortcutAt(x, y);
+    if (!btn)
+        return false;
+    return btn->activate();
 }
 
 void SidebarManager::setDynamicLineLayout(bool enabled, bool animate) {
@@ -441,6 +529,134 @@ void SidebarManager::setDynamicLineLayout(bool enabled, bool animate) {
     // Portrait single-row: own row under the HUD — 3 left + 3 right groups
     // (avoids colliding with clock / orientation / battery).
     const bool portrait = m_canvasH > m_canvasW + 0.5f;
+    if (m_wiiMode) {
+        // Wii bottom bar: two compact groups beside the centred clock. The
+        // SD card and Wii buttons stay clear at the outer corners.
+        std::vector<AppletButton*> left;
+        std::vector<AppletButton*> right;
+        for (auto& btn : m_leftButtons) if (btn) left.push_back(btn.get());
+        for (auto& btn : m_rightButtons) if (btn) right.push_back(btn.get());
+        m_visiblePins = 0;
+        for (int slot = 0; slot < kPinnedSlotCount; ++slot) {
+            if (slot >= static_cast<int>(m_pinButtons.size())) break;
+            auto& btn = m_pinButtons[static_cast<std::size_t>(slot)];
+            if (!btn || !btn->isVisible()) continue;
+            ++m_visiblePins;
+            (gameShortcutSide(slot) == 0 ? left : right).push_back(btn.get());
+        }
+        if (m_searchBar) {
+            m_searchBar->setVisible(false);
+            m_searchBar->setRect({0.f, 0.f, 0.f, 0.f});
+        }
+        if (left.empty() && right.empty()) {
+            syncStripPlateGeometry();
+            return;
+        }
+        // Wii Menu shortcuts sit on the top edge of the screen in one larger
+        // centred row, like the Wii Menu top strip.
+        std::vector<AppletButton*> chain = left;
+        chain.insert(chain.end(), right.begin(), right.end());
+        const bool wideLayout = !portrait;
+        float size = wideLayout
+            ? std::clamp(m_canvasH * 0.084f, 50.f, 62.f)
+            : 54.f;
+        float gap = wideLayout ? 14.f : 10.f;
+        const float avail = std::max(100.f, m_canvasW - 48.f);
+        auto spanOf = [&]() {
+            return static_cast<float>(chain.size()) * size
+                + std::max(0.f, static_cast<float>(chain.size()) - 1.f) * gap;
+        };
+        float span = spanOf();
+        if (span > avail) {
+            const float fit = avail / span;
+            size = std::max(28.f, size * fit);
+            gap = std::max(5.f, gap * fit);
+            span = spanOf();
+        }
+        float x = (m_canvasW - span) * 0.5f;
+        const float y = wideLayout ? 8.f : 16.f;
+        int order = 0;
+        for (auto* button : chain) {
+            place(button, {x, y, size, size}, order++);
+            button->setCornerRadius(size * 0.30f);
+            button->setPadding(size * 0.15f);
+            x += size + gap;
+        }
+        for (std::size_t i = 0; i < chain.size(); ++i) {
+            nxui::Widget* l = i == 0 ? chain[i] : chain[i - 1];
+            nxui::Widget* r = i + 1 == chain.size() ? chain[i] : chain[i + 1];
+            chain[i]->setCustomNavigation(nxui::FocusDirection::LEFT, l);
+            chain[i]->setCustomNavigation(nxui::FocusDirection::RIGHT, r);
+            chain[i]->setCustomNavigation(nxui::FocusDirection::UP, nullptr);
+            chain[i]->setCustomNavigation(nxui::FocusDirection::DOWN, nullptr);
+        }
+        syncStripPlateGeometry();
+        return;
+    }
+    if (m_wiiuMode) {
+        std::vector<AppletButton*> chain;
+        chain.reserve(ordered.size() + m_pinButtons.size());
+        for (auto* button : ordered)
+            if (button) chain.push_back(button);
+        for (auto& btn : m_pinButtons)
+            if (btn && btn->isVisible()) chain.push_back(btn.get());
+        if (m_searchBar) {
+            m_searchBar->setVisible(false);
+            m_searchBar->setRect({0.f, 0.f, 0.f, 0.f});
+        }
+        m_visiblePins = 0;
+        for (auto& btn : m_pinButtons)
+            if (btn && btn->isVisible()) ++m_visiblePins;
+        if (chain.empty()) {
+            syncStripPlateGeometry();
+            return;
+        }
+        // Real Wii U applet row: full-width evenly spaced glossy colour icons
+        // (TV, Mii, group, bag, globe, monitor, chat, download, power), with
+        // pinned game shortcuts appended after them.
+        float size = portrait ? 52.f
+            : std::clamp(m_canvasH * 0.118f, 60.f, 92.f);
+        const float margin = portrait ? 24.f : 20.f;
+        const float maxW = std::max(1.f, m_canvasW - margin * 2.f);
+        if (chain.size() > 1) {
+            const float availStep = (maxW - size)
+                / static_cast<float>(chain.size() - 1);
+            if (availStep < size * 0.55f) {
+                const float total = size + (static_cast<float>(chain.size()) - 1.f)
+                    * size * 0.55f;
+                if (total > maxW) {
+                    size = std::max(24.f, size * (maxW / total));
+                }
+            }
+        }
+        const float step = chain.size() > 1
+            ? (maxW - size) / static_cast<float>(chain.size() - 1) : 0.f;
+        float x = chain.size() > 1 ? margin : (m_canvasW - size) * 0.5f;
+        const float y = portrait ? (m_canvasH * 0.84f)
+                                 : (m_canvasH - size - 14.f);
+        int order = 0;
+        int appletGlyph = 0;
+        for (auto* button : chain) {
+            const bool pinned =
+                button->tag().rfind("pinnedShortcut", 0) == 0;
+            button->setWiiUIconIndex(pinned ? -1 : appletGlyph++);
+            place(button, {x, y, size, size}, order++);
+            button->setCornerRadius(size * 0.24f);
+            button->setPadding(size * 0.08f);
+            x += step;
+        }
+        for (std::size_t i = 0; i < chain.size(); ++i) {
+            nxui::Widget* left = i == 0 ? chain[i]
+                : chain[i - 1];
+            nxui::Widget* right = (i + 1 == chain.size()) ? chain[i]
+                : chain[i + 1];
+            chain[i]->setCustomNavigation(nxui::FocusDirection::LEFT, left);
+            chain[i]->setCustomNavigation(nxui::FocusDirection::RIGHT, right);
+            chain[i]->setCustomNavigation(nxui::FocusDirection::DOWN, nullptr);
+        }
+        syncStripPlateGeometry();
+        return;
+    }
     if (enabled && m_switchMode) {
         std::vector<AppletButton*> chain;
         chain.reserve(ordered.size() + m_pinButtons.size());
@@ -974,6 +1190,7 @@ void SidebarManager::setDynamicLineDownAction(std::function<void()> action) {
     };
     for (auto& button : m_leftButtons) configure(button.get());
     for (auto& button : m_rightButtons) configure(button.get());
+    for (auto& button : m_pinButtons) configure(button.get());
     configure(m_searchBar.get());
 }
 
@@ -990,6 +1207,7 @@ void SidebarManager::setDynamicLineUpAction(std::function<void()> action) {
     };
     for (auto& button : m_leftButtons) configure(button.get());
     for (auto& button : m_rightButtons) configure(button.get());
+    for (auto& button : m_pinButtons) configure(button.get());
     configure(m_searchBar.get());
 }
 
@@ -1727,10 +1945,67 @@ void SidebarManager::setChromeStyle(float cornerRadius, float borderWidth) {
 }
 
 void SidebarManager::applyChromeToButtons() {
+    if (m_wiiuMode) {
+        int index = 0;
+        auto applyWiiU = [&](std::shared_ptr<AppletButton>& btn) {
+            if (!btn) return;
+            btn->setSwitchStyle(false);
+            btn->setWiiStyle(false);
+            btn->setWiiUStyle(true);
+            btn->setCornerRadius(12.f);
+            btn->setBorderWidth(0.f);
+            btn->setBaseColor(nxui::Color(0.f, 0.f, 0.f, 0.f));
+            btn->setBorderColor(nxui::Color(0.f, 0.f, 0.f, 0.f));
+            btn->setHighlightColor(nxui::Color(1.f, 1.f, 1.f, 0.f));
+            btn->setBlurEnabled(false);
+            btn->setCardStyle(false);
+            btn->setHaloStyle(false);
+            btn->setLabelFont(m_labelFont);
+            btn->setIconChromeTint(switchShortcutAccent(btn->label(), index));
+            if (btn->tag().rfind("pinnedShortcut", 0) == 0)
+                btn->setWiiUIconIndex(-1);
+            ++index;
+        };
+        for (auto& btn : m_allLeftButtons)  applyWiiU(btn);
+        for (auto& btn : m_allRightButtons) applyWiiU(btn);
+        for (auto& btn : m_pinButtons)      applyWiiU(btn);
+        if (m_searchBar)
+            m_searchBar->setChromeVisible(false);
+        return;
+    }
+    if (m_wiiMode) {
+        int index = 0;
+        auto applyWiiStyle = [&](std::shared_ptr<AppletButton>& btn) {
+            if (!btn) return;
+            btn->setWiiUIconIndex(-1);
+            btn->setWiiUStyle(false);
+            btn->setSwitchStyle(false);
+            btn->setWiiStyle(true);
+            btn->setCornerRadius(12.f);
+            btn->setBorderWidth(0.f);
+            btn->setBaseColor(nxui::Color(0.f, 0.f, 0.f, 0.f));
+            btn->setBorderColor(nxui::Color(0.f, 0.f, 0.f, 0.f));
+            btn->setHighlightColor(nxui::Color(1.f, 1.f, 1.f, 0.f));
+            btn->setBlurEnabled(false);
+            btn->setCardStyle(false);
+            btn->setHaloStyle(false);
+            btn->setLabelFont(m_labelFont);
+            btn->setIconChromeTint(wiiShortcutAccent(btn->label(), index));
+            ++index;
+        };
+        for (auto& btn : m_allLeftButtons)  applyWiiStyle(btn);
+        for (auto& btn : m_allRightButtons) applyWiiStyle(btn);
+        for (auto& btn : m_pinButtons)      applyWiiStyle(btn);
+        if (m_searchBar)
+            m_searchBar->setChromeVisible(false);
+        return;
+    }
     if (m_switchMode) {
         int index = 0;
         auto applySwitch = [&](std::shared_ptr<AppletButton>& btn) {
             if (!btn) return;
+            btn->setWiiUIconIndex(-1);
+            btn->setWiiStyle(false);
             btn->setSwitchStyle(true);
             btn->setCornerRadius(33.f);
             btn->setBorderWidth(1.5f);
@@ -1762,6 +2037,9 @@ void SidebarManager::applyChromeToButtons() {
     const bool plate = m_stripPlate && m_dynamicLine && m_shortcutLayout == 0;
     auto apply = [&](std::shared_ptr<AppletButton>& btn) {
         if (!btn) return;
+        btn->setWiiUIconIndex(-1);
+        btn->setWiiUStyle(false);
+        btn->setWiiStyle(false);
         btn->setSwitchStyle(false);
         btn->setCornerRadius(m_chromeRadius);
         btn->setBorderWidth(plate ? 0.f : m_chromeBorder);
@@ -1789,7 +2067,10 @@ void SidebarManager::applyPaddingToButtons() {
     const float padding = std::max(2.f, kSidebarButtonPadding * m_buttonScale);
     auto apply = [&](std::shared_ptr<AppletButton>& btn) {
         if (!btn) return;
-        if (m_switchMode) {
+        if (m_wiiuMode) {
+            const float side = std::max(btn->rect().width, btn->rect().height);
+            btn->setPadding(side > 1.f ? side * 0.08f : 4.f);
+        } else if (m_switchMode || m_wiiMode) {
             const float side = std::max(btn->rect().width, btn->rect().height);
             btn->setPadding(side > 1.f ? side * 0.16f : 11.f);
         } else {
@@ -1845,7 +2126,7 @@ float SidebarManager::stripReserve() const {
 }
 
 float SidebarManager::reservedTop() const {
-    if (m_switchMode)
+    if (m_switchMode || m_wiiuMode || m_wiiMode)
         return 0.f;
     // Portrait already reserves the strip row inside HomeLayoutMetrics::gridBand;
     // insetting again would push the first tile row out of the band.
@@ -1855,7 +2136,7 @@ float SidebarManager::reservedTop() const {
 }
 
 float SidebarManager::reservedBottom() const {
-    if (m_switchMode)
+    if (m_switchMode || m_wiiuMode || m_wiiMode)
         return 0.f;
     // Pinned sockets ride beside the applet clusters in both layouts now, so
     // the grid only clears a strip that is actually at the bottom edge.
@@ -1915,7 +2196,8 @@ void SidebarManager::setOpacityTint(bool enabled, const nxui::Color& tint) {
 
 void SidebarManager::syncStripPlateGeometry() {
     if (m_searchBar) {
-        const bool show = m_dynamicLine && !m_plateSuppressed && !m_switchMode
+        const bool show = m_dynamicLine && !m_plateSuppressed
+            && !m_switchMode && !m_wiiuMode && !m_wiiMode
             && m_searchBar->rect().width > 0.f;
         m_searchBar->setVisible(show);
     }
@@ -1924,7 +2206,7 @@ void SidebarManager::syncStripPlateGeometry() {
     // Sync runs from update(), so the plate follows the buttons through a
     // layout morph instead of blinking out and back.
     if (!m_stripPlate || !m_dynamicLine || m_shortcutLayout != 0
-        || m_plateSuppressed || m_switchMode
+        || m_plateSuppressed || m_switchMode || m_wiiuMode || m_wiiMode
         || m_leftButtons.empty() || m_rightButtons.empty()) {
         m_stripPlateWidget->setVisible(false);
         m_plateCacheValid = false;

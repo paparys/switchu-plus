@@ -241,6 +241,9 @@ std::uint32_t FolderStore::create(std::string name) {
     Folder folder;
     folder.id = id;
     folder.name = std::move(name);
+    // A new folder starts empty. Games never join it because their name
+    // matches the folder name; only an explicit add/place puts them inside.
+    folder.titleIds.clear();
     folder.colorIndex = static_cast<int>(id % kFolderDefaultColorCount);
     folder.sizeIndex = 1;
     m_folders.push_back(std::move(folder));

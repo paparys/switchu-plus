@@ -258,6 +258,8 @@ bool AppConfig::load() {
     }
     readJsonOpt(j, "gridColumns", gridColumns);
     readJsonOpt(j, "gridRows", gridRows);
+    readJsonOpt(j, "wiiuGridColumns", wiiuGridColumns);
+    readJsonOpt(j, "wiiuGridRows", wiiuGridRows);
     readJsonOpt(j, "allAppsColumns", allAppsColumns);
     readJsonOpt(j, "allAppsRows", allAppsRows);
     // 6x4 was the old default. Move it once to the larger 6x3 grid; a later
@@ -288,6 +290,7 @@ bool AppConfig::load() {
                                                  : AppLayoutMode::DynamicLine;
     readJsonOpt(j, "actionHintStyle", actionHintStyle);
     readJsonOpt(j, "cursorMotionMode", cursorMotionMode);
+    readJsonOpt(j, "showPointer", showPointer);
     readJsonOpt(j, "pageTransitionMode", pageTransitionMode);
     readJsonOpt(j, "uiLanguageOverride", uiLanguageOverride);
     readJsonOpt(j, "uiFontId", uiFontId);
@@ -718,6 +721,8 @@ bool AppConfig::load() {
     if (sfxVolume   > 1.f) sfxVolume   = 1.f;
     gridColumns = std::clamp(gridColumns, 1, 8);
     gridRows = std::clamp(gridRows, 1, 5);
+    wiiuGridColumns = std::clamp(wiiuGridColumns, 3, 6);
+    wiiuGridRows = std::clamp(wiiuGridRows, 2, 4);
     allAppsColumns = std::clamp(allAppsColumns, 3, 8);
     allAppsRows = std::clamp(allAppsRows, 2, 5);
     allAppsSort = std::clamp(allAppsSort, 0, 2);
@@ -927,6 +932,8 @@ bool AppConfig::save(bool writeUserSettings) const {
     j["musicPlaylistOrder"] = musicPlaylistOrder;
     j["gridColumns"] = std::clamp(gridColumns, 1, 8);
     j["gridRows"] = std::clamp(gridRows, 1, 5);
+    j["wiiuGridColumns"] = std::clamp(wiiuGridColumns, 3, 6);
+    j["wiiuGridRows"] = std::clamp(wiiuGridRows, 2, 4);
     j["allAppsColumns"] = std::clamp(allAppsColumns, 3, 8);
     j["allAppsRows"] = std::clamp(allAppsRows, 2, 5);
     j["allAppsGridRevision"] = 1;
@@ -938,6 +945,7 @@ bool AppConfig::save(bool writeUserSettings) const {
         ? "grid" : "dynamic_line";
     j["actionHintStyle"] = actionHintStyle == "panel" ? "panel" : "capsules";
     j["cursorMotionMode"] = std::clamp(cursorMotionMode, 0, 1);
+    j["showPointer"] = showPointer;
     j["pageTransitionMode"] = std::clamp(pageTransitionMode, 0, 1);
     j["uiLanguageOverride"] = uiLanguageOverride;
     j["uiFontId"] = uiFontId;

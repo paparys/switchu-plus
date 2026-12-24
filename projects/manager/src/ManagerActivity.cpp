@@ -5,6 +5,7 @@
 #include <nxui/core/I18n.hpp>
 #include <nxui/core/Input.hpp>
 #include <nxui/core/Renderer.hpp>
+#include <nxui/core/SharedFonts.hpp>
 #include <nxui/widgets/Box.hpp>
 #include <switchu/file_log.hpp>
 #include <switchu/sd_commit.hpp>
@@ -108,6 +109,10 @@ bool ManagerActivity::onCreate() {
         switchu::FileLog::log("[ui] font loading failed");
         return false;
     }
+    // DejaVu has no Hangul; attach shared system faces for Korean/CJK labels.
+    nxui::shared_fonts::attachFallbacks(m_titleFont);
+    nxui::shared_fonts::attachFallbacks(m_bodyFont);
+    nxui::shared_fonts::attachFallbacks(m_smallFont);
 
     m_backdrop = std::make_shared<ManagerBackdrop>();
     m_backdrop->setRect({0.f, 0.f, 1280.f, 720.f});

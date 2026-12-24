@@ -359,6 +359,9 @@ private:
     // Pushes Settings → Backgrounds resolution onto the SGDB backdrop canvas.
     void applyHeroBackdropResolution();
     void applyHeroBackdropBlur();
+    // Drops a saved Cartridge Flip/Insert launch style back to Zoom when
+    // cartridge icons are off or blocked by poster artwork.
+    void enforceCartridgeLaunchConstraints();
     void showFocusedSteamGridDbArtwork(bool forceReload = false);
     bool steamGridDbArtworkAllowedHere() const;
     void applySteamGridDbHeroPresentation();
@@ -737,8 +740,49 @@ private:
     HomeLayoutPreset homeLayoutPreset() const { return m_homeLayout; }
     // Switch HOME look: true when the Switch preset owns the root HOME screen.
     bool switchHomeLayoutActive() const;
-    // Applies/removes the Switch background, sidebar, HUD and overlay theme.
+    // Wii U HOME look: true when the Wii U preset owns the root HOME screen.
+    bool wiiuHomeLayoutActive() const;
+    // Wii channel layout: true when the Wii preset owns the root HOME screen.
+    bool wiiHomeLayoutActive() const;
+    // Applies/removes the Switch/Wii U/Wii background, sidebar, HUD and theme.
     void syncSwitchPresentation();
+    // Wii U page dots, page arrows, focused-name bubble and avatar badge.
+    void renderWiiUHomeOverlay(nxui::Renderer& ren);
+    // Wii curved bottom bar with Wii button, SD icon, clock/date and mail.
+    void renderWiiHomeOverlay(nxui::Renderer& ren);
+    nxui::Rect wiiuPageArrowRect(int dir) const;
+    // Toggleable Wii-style hand pointers, one per connected controller.
+    struct HomePointerState {
+        nxui::Vec2 pos{0.f, 0.f};
+        nxui::Vec2 vel{0.f, 0.f};
+        float age = 99.f;
+        float pulse = 0.f;
+        bool initialized = false;
+        // Gyro aiming state: gravity direction in sensor space and rest drift.
+        float downX = 0.f, downY = 0.f, downZ = 1.f;
+        float gyroBiasX = 0.f, gyroBiasY = 0.f, gyroBiasZ = 0.f;
+        float gyroRestSec = 0.f;
+        bool downReady = false;
+        // Wii-style pointing: focus follows the icon under the hand when the
+        // pointer moves onto a new icon. The initial resting position waits
+        // for the first real pointer movement before it takes focus.
+        int lastHoveredGlobal = -1;
+        bool everMoved = false;
+    };
+    HomePointerState m_homePointers[4];
+    float m_pointerEdgeHold = 0.f;
+    float m_pointerEdgeCooldown = 0.f;
+    float m_pointerLineStep = 0.f;
+    int m_pointerEdgeDir = 0;
+    bool homePointerAllowed() const;
+    void updateHomePointers(float dt);
+    void renderHomePointers(nxui::Renderer& ren);
+    int pointerHoverGlobalIndex(int slot) const;
+    AppletButton* pointerShortcutAt(int slot) const;
+    bool pointerEngagedAt(int slot) const;
+    bool activatePointerShortcut(int slot);
+    bool activatePointerHoveredTile(int slot);
+    void updatePointerEdgeScroll(float dt);
     void applyHomeLayoutTilePresentation();
     // Flip-Grip portrait: swap the logical canvas, projection and grid packing.
     void applyHomeOrientation(HomeOrientation orientation, bool persist = false);
@@ -747,9 +791,15 @@ private:
     void cycleHomeOrientation();
     HomeOrientation homeOrientation() const { return m_layoutMetrics.orientation; }
     int effectiveGridColumns() const {
+        if (m_homeLayout == HomeLayoutPreset::WiiU && m_openFolderId == 0
+            && !m_layoutMetrics.isPortrait())
+            return std::clamp(m_config.wiiuGridColumns, 3, 6);
         return m_layoutMetrics.gridColumns(m_config.gridColumns);
     }
     int effectiveGridRows() const {
+        if (m_homeLayout == HomeLayoutPreset::WiiU && m_openFolderId == 0
+            && !m_layoutMetrics.isPortrait())
+            return std::clamp(m_config.wiiuGridRows, 2, 4);
         return m_layoutMetrics.gridRows(m_config.gridRows);
     }
     // Saved tile spans that cannot pack the active grid shrink (4x2 -> 2x2 on
@@ -1002,6 +1052,11 @@ private:
     std::shared_ptr<TextEntryScreen>      m_textEntry;
 
     nxui::Texture m_gameCardTex;
+    nxui::Texture m_pointerTex;
+    nxui::Texture m_pointerPlayerTex[3];
+    nxui::Texture m_pointerShadowTex;
+    bool m_pointerTexturesLoaded = false;
+    void loadPointerTextures();
     nxui::Texture m_batteryConsoleTex;
     nxui::Texture m_batteryJoyconLeftTex;
     nxui::Texture m_batteryJoyconRightTex;
@@ -1224,6 +1279,7 @@ private:
     std::vector<std::uint8_t> m_widgetAssetKeepScratch;
     int m_consoleBatteryPercent = 0;
     bool m_consoleBatteryCharging = false;
+    bool m_consoleBatteryKnown = false;
     std::vector<GlossyIcon::ControllerBattery> m_controllerBatteries;
     float m_controllerBatteryAge = 8.f;
     std::vector<AppEntry> m_allApps;
@@ -1318,6 +1374,7 @@ private:
     int  m_touchHitIndex     = -1;
     bool m_touchInfoCard     = false;
     bool m_touchInfoCardMore = false;
+    int  m_touchWiiUArrow    = 0;
     bool m_touchOnFocused    = false;
     bool m_touchEditDragActive = false;
     bool m_touchProfileLock = false;
@@ -1579,6 +1636,8 @@ private:
 #endif
 
     float m_returnFadeTimer = 0.f;
+    // Ambient clock for Wii U / Wii HOME overlay motion (arrows, dots).
+    float m_homeUiTime = 0.f;
     float m_tutorialStartupFadeTimer = 0.f;
     std::uint64_t m_tutorialStartupFadeDeadlineTick = 0;
     bool  m_tutorialStartupFade = false;

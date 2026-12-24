@@ -66,6 +66,13 @@ public:
     // Switch HOME bottom row: round white shortcut plate with a coloured glyph
     // and a label under the focused button.
     void setSwitchStyle(bool enabled)      { m_switchStyle = enabled; invalidateLabelCache(); }
+    void setWiiUStyle(bool enabled)        { m_wiiuStyle = enabled; invalidateLabelCache(); }
+    // Wii HOME corner shortcuts: glossy white rounded buttons with grey lip.
+    void setWiiStyle(bool enabled)         { m_wiiStyle = enabled; invalidateLabelCache(); }
+    // 0..8 selects a Wii U applet glyph (TV, Mii, group, bag, globe, monitor,
+    // chat, download, power); -1 draws the shortcut's own game artwork.
+    void setWiiUIconIndex(int index)       { m_wiiuIconIndex = index; }
+    int  wiiUIconIndex() const             { return m_wiiuIconIndex; }
     void setLabelFont(nxui::Font* font)    { m_labelFont = font; invalidateLabelCache(); }
     void setLabelColor(const nxui::Color& c)     { m_labelColor = c; }
     void setLabelPlateColor(const nxui::Color& c) { m_labelPlateColor = c; }
@@ -99,6 +106,9 @@ private:
     bool           m_cardStyle = false;
     bool           m_haloStyle = false;
     bool           m_switchStyle = false;
+    bool           m_wiiuStyle = false;
+    bool           m_wiiStyle = false;
+    int            m_wiiuIconIndex = -1;
     nxui::Font*    m_labelFont = nullptr;
     nxui::Color    m_labelColor {1.f, 1.f, 1.f, 1.f};
     nxui::Color    m_labelPlateColor {1.f, 1.f, 1.f, 0.10f};

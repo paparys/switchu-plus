@@ -18,6 +18,9 @@ public:
     // Switch HOME layout: bare circular avatar at the top-left, no capsule.
     void setSwitchStyle(bool enabled);
     bool switchStyle() const { return m_switchStyle; }
+    // Wii U HOME layout: rounded-square avatar card with a white rim.
+    void setWiiUStyle(bool enabled);
+    bool wiiUStyle() const { return m_wiiuStyle; }
     void setLockedProfile(std::shared_ptr<nxui::Texture> avatar, const std::string& nickname);
     void clearLockedProfile();
 
@@ -37,4 +40,5 @@ private:
     std::string m_statusText;
     bool m_locked = false;
     bool m_switchStyle = false;
+    bool m_wiiuStyle = false;
 };

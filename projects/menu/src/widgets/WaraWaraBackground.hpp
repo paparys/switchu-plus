@@ -148,6 +148,12 @@ public:
     // wallpaper, gradient, shapes or specks.
     void setSwitchHomeMode(bool enabled) { m_switchHomeMode = enabled; }
     bool switchHomeMode() const { return m_switchHomeMode; }
+    // Wii U HOME: pale patterned backdrop with no wallpaper or shapes.
+    void setWiiUHomeMode(bool enabled) { m_wiiuHomeMode = enabled; }
+    bool wiiUHomeMode() const { return m_wiiuHomeMode; }
+    // Wii HOME: pale blue-white glossy wave backdrop, no wallpaper or shapes.
+    void setWiiHomeMode(bool enabled) { m_wiiHomeMode = enabled; }
+    bool wiiHomeMode() const { return m_wiiHomeMode; }
     // Motion LOD for any scrolling surface: keep the shape bodies (rounded
     // squares drop to a quad after sustained motion), skip the translucent
     // highlight and edge passes, skip wallpaper blur taps after sustained
@@ -215,6 +221,10 @@ private:
     // image can exist while imageOpacity keeps it invisible; that must not force
     // the animated gradient into its 55% wallpaper-tint mode.
     bool wallpaperVisible() const;
+    // True when the user or theme supplied a background that must replace the
+    // default Wii U / Wii HOME wall: a loaded wallpaper (GIF, video or image),
+    // a theme background image path, or the animated gradient shader.
+    bool hasCustomBackground() const;
     // Cycles the harmonised palette. `offset` lets the moving pattern skip a
     // colour the main backdrop owns (Auto) so it does not travel with it.
     nxui::Color gradientColorAt(float t, int offset = 0) const;
@@ -255,6 +265,9 @@ private:
     std::string m_imagePath;
     std::unique_ptr<class AnimatedWallpaper> m_animWallpaper;
     float m_time = 0.f;
+    // Ambient clock for the Wii and Wii U HOME walls. Runs even when the
+    // drifting shape field is off, so those backdrops stay alive on their own.
+    float m_wiiAmbientTime = 0.f;
     bool m_driftEnabled = false;
     int  m_driftSpeed = 35;
     bool m_gradientAnimated = false;
@@ -300,6 +313,8 @@ private:
     bool m_motionPaused = false;
     bool m_heroCover = false;
     bool m_switchHomeMode = false;
+    bool m_wiiuHomeMode = false;
+    bool m_wiiHomeMode = false;
     // Overlay scrolling holds the animated field; HOME carousel motion keeps
     // it live. LOD (blur/shapes) still uses scrollActive for both.
     bool fieldHoldActive() const { return m_scrollActive && !m_carouselActive; }

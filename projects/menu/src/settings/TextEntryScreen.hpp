@@ -118,6 +118,7 @@ private:
     void pressSelected();
     void pressKey(const Key& key);
     void appendText(const std::string& utf8);
+    void appendHangul(const std::string& jamo);
     void backspace();
     void clearText();
     void deleteSelection();
@@ -157,6 +158,7 @@ private:
 
     Request m_request;
     std::string m_text;
+    bool m_korean = false;
     bool m_shift = false;
     bool m_shiftLock = false;
     bool m_passwordRevealed = false;

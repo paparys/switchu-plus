@@ -621,6 +621,7 @@ void GlossyIcon::copyWidgetPresentationFrom(GlossyIcon& source) {
     m_widgetGameIcon = source.m_widgetGameIcon;
     m_wideGameHero = source.m_wideGameHero;
     m_wideGameLogo = source.m_wideGameLogo;
+    m_wiiChannel = source.m_wiiChannel;
     m_tallGamePoster = source.m_tallGamePoster;
     m_widgetExternalTexture = source.    m_widgetAnimation.hasFrames()
         ? source.m_widgetAnimation.currentFrame()
@@ -628,6 +629,8 @@ void GlossyIcon::copyWidgetPresentationFrom(GlossyIcon& source) {
     m_font = source.m_font;
     m_loadingColor = source.m_loadingColor;
     m_tex = source.m_tex;
+    m_hadArtTexture = m_tex && m_tex->valid();
+    m_artReveal = m_hadArtTexture ? 1.f : 0.f;
     m_posterFrame = source.m_posterFrame;
     m_cartridge = source.m_cartridge;
     m_artworkFullBleed = source.m_artworkFullBleed;
@@ -651,10 +654,16 @@ void GlossyIcon::onFocusGained() {
     }
     float lift = 0.075f * std::clamp(switchu::ui::style::focusLiftPct, 0, 150) / 100.f;
     const int overshoot = std::clamp(switchu::ui::style::focusOvershootPct, 0, 100);
-    lift *= 1.f + 0.08f * static_cast<float>(overshoot) / 100.f;
-    m_focusScale.set(1.f + lift, 0.20f,
-                     overshoot > 0 ? nxui::Easing::outBack : nxui::Easing::outCubic);
-    m_focusGlow.set(1.f, 0.16f, nxui::Easing::outCubic);
+    const bool wiiTile = m_wiiuTile || m_wiiChannel;
+    // Wii U and Wii tiles grow cleanly and a little faster; the generic
+    // overshoot spring reads as a bounce on the flat icon wall.
+    if (!wiiTile)
+        lift *= 1.f + 0.08f * static_cast<float>(overshoot) / 100.f;
+    const float focusDur = wiiTile ? 0.17f : 0.20f;
+    m_focusScale.set(1.f + lift, focusDur,
+                     (overshoot > 0 && !wiiTile)
+                         ? nxui::Easing::outBack : nxui::Easing::outCubic);
+    m_focusGlow.set(1.f, wiiTile ? 0.14f : 0.16f, nxui::Easing::outCubic);
     if (!m_motionPaused) {
         m_shineT = 0.f;
         m_focusPopT = 0.f;
@@ -664,8 +673,9 @@ void GlossyIcon::onFocusGained() {
 void GlossyIcon::onFocusLost() {
     m_focused = false;
     m_focusPopT = 1.f;
-    m_focusScale.set(1.f, 0.20f, nxui::Easing::outCubic);
-    m_focusGlow.set(0.f, 0.16f, nxui::Easing::outCubic);
+    const bool wiiTile = m_wiiuTile || m_wiiChannel;
+    m_focusScale.set(1.f, wiiTile ? 0.15f : 0.20f, nxui::Easing::outCubic);
+    m_focusGlow.set(0.f, wiiTile ? 0.14f : 0.16f, nxui::Easing::outCubic);
     m_startPromptFrost.setImmediate(0.f);
     m_promptBlurRectValid = false;
     m_renderFocusHint = false;
@@ -720,6 +730,11 @@ void GlossyIcon::forceVisible() {
     m_appearOpacity.setImmediate(1.f);
 }
 
+void GlossyIcon::forceArtVisible() {
+    m_hadArtTexture = m_tex && m_tex->valid();
+    m_artReveal = m_hadArtTexture ? 1.f : 0.f;
+}
+
 void GlossyIcon::setJiggle(bool on, float phaseSeed) {
     if (on && !m_jiggle)
         m_jigglePhase = 0.f;
@@ -733,14 +748,14 @@ void GlossyIcon::onContentUpdate(float dt) {
     // animation manager is frozen or a shared tween is dropped.
     const float promptTarget = m_startPromptWanted ? 1.f : 0.f;
     if (m_promptReveal != promptTarget) {
-        const float step = dt * (m_startPromptWanted ? 4.5f : 6.5f);
+        const float step = dt * (m_startPromptWanted ? 5.5f : 8.0f);
         if (m_promptReveal < promptTarget)
             m_promptReveal = std::min(promptTarget, m_promptReveal + step);
         else
             m_promptReveal = std::max(promptTarget, m_promptReveal - step);
     }
     if (!m_motionPaused && m_focusPopT < 1.f)
-        m_focusPopT = std::min(1.f, m_focusPopT + dt / 0.30f);
+        m_focusPopT = std::min(1.f, m_focusPopT + dt / (m_wiiuTile ? 0.24f : 0.30f));
     if (m_appearing) {
         m_appearTimer += dt;
         if (m_appearTimer >= m_appearDelay) {
@@ -779,7 +794,19 @@ void GlossyIcon::onContentUpdate(float dt) {
     // Skeletons: while a tile has no artwork, run a brief shimmer so a cold
     // start reads as loading instead of as a row of blank cards. It stops on
     // its own, so a title that genuinely has no icon does not shimmer forever.
-    if ((!m_tex || !m_tex->valid()) && m_skeletonT < 1.6f)
+    const bool hasValidArt = m_tex && m_tex->valid();
+    if (hasValidArt) {
+        if (!m_hadArtTexture) {
+            m_hadArtTexture = true;
+            m_artReveal = 0.f;
+        } else if (m_artReveal < 1.f) {
+            m_artReveal = std::min(1.f, m_artReveal + dt / 0.22f);
+        }
+    } else {
+        m_hadArtTexture = false;
+        m_artReveal = 0.f;
+    }
+    if (!hasValidArt && m_skeletonT < 1.6f)
         m_skeletonT = std::min(1.6f, m_skeletonT + dt);
     if (!m_motionPaused && m_entryKind == GridEntryKind::Widget && m_widgetAnimation.hasFrames())
         m_widgetAnimation.update(dt, true);
@@ -788,7 +815,7 @@ void GlossyIcon::onContentUpdate(float dt) {
     if (m_shineT >= 0.f) {
         // Short and one-shot: the sweep should read as a reflection catching the
         // tile as the cursor lands, not as a looping marquee.
-        constexpr float kShineSeconds = 0.55f;
+        const float kShineSeconds = m_wiiuTile ? 0.72f : 0.55f;
         m_shineT += dt / kShineSeconds;
         if (m_shineT >= 1.f)
             m_shineT = -1.f;
@@ -1400,13 +1427,27 @@ void GlossyIcon::onRender(nxui::Renderer& ren) {
     m_viewH = ren.layoutHeight();
     float externalScale = scale();
     float focusS = m_focusScale.value();
+    if (m_wiiuTile && m_focusLiftEnabled) {
+        // Real Wii U selected tiles grow about 20% over their neighbours.
+        const float lift = std::clamp((m_focusScale.value() - 1.f) / 0.075f,
+                                      0.f, 1.f);
+        focusS *= 1.f + 0.115f * lift;
+    }
+    if (m_wiiChannel && m_focusLiftEnabled) {
+        // Wii Menu selected channel grows clearly over its neighbours.
+        const float lift = std::clamp((m_focusScale.value() - 1.f) / 0.075f,
+                                      0.f, 1.f);
+        focusS *= 1.f + 0.18f * lift;
+    }
     // Focus arrival pop: a short extra scale kick and hop layered over the
     // resting focus lift, independent of the user's overshoot setting.
     float focusPopKick = 0.f;
     if (m_focusPopT < 1.f && m_focusLiftEnabled) {
         const float p = std::clamp(m_focusPopT, 0.f, 1.f);
         focusPopKick = std::sin(p * 3.14159265f) * (1.f - p);
-        focusS += focusPopKick * 0.028f;
+        // Wii U selection grows smoothly like the real tile. Keep only a
+        // small settling kick instead of the larger generic hop.
+        focusS += focusPopKick * ((m_wiiuTile || m_wiiChannel) ? 0.012f : 0.028f);
     }
     float appear = m_animScale.value();
     float a = m_appearOpacity.value();
@@ -1435,7 +1476,7 @@ void GlossyIcon::onRender(nxui::Renderer& ren) {
     }
 
     if (focusPopKick > 0.001f)
-        drawRect.y -= focusPopKick * 5.f;
+        drawRect.y -= focusPopKick * ((m_wiiuTile || m_wiiChannel) ? 1.8f : 5.f);
 
     const float jig = m_jiggleAmount.value();
     if (jig > 0.001f) {
@@ -1460,6 +1501,20 @@ void GlossyIcon::onRender(nxui::Renderer& ren) {
         if (std::abs(cornerRadius() - switchRad) > 0.05f)
             setCornerRadius(switchRad);
     }
+    if (m_wiiuTile && m_entryKind != GridEntryKind::Empty
+        && m_entryKind != GridEntryKind::WidgetContinuation) {
+        const float side = std::min(drawRect.width, drawRect.height);
+        const float wiiuRad = std::clamp(side * 0.205f, 12.f, 38.f);
+        if (std::abs(cornerRadius() - wiiuRad) > 0.05f)
+            setCornerRadius(wiiuRad);
+    }
+    if (m_wiiChannel && m_entryKind != GridEntryKind::WidgetContinuation) {
+        // Real Wii channel tiles have a tight corner, about 8% of the height.
+        const float side = std::min(drawRect.width, drawRect.height);
+        const float wiiRad = std::clamp(side * 0.085f, 9.f, 16.f);
+        if (std::abs(cornerRadius() - wiiRad) > 0.05f)
+            setCornerRadius(wiiRad);
+    }
 
     // Nothing off-screen can contribute a pixel. The grid lays out far pages
     // and carousel neighbours anyway; skipping them here avoids the shadow,
@@ -1471,8 +1526,9 @@ void GlossyIcon::onRender(nxui::Renderer& ren) {
     constexpr float kCullMargin = 32.f;
     const float viewW = ren.layoutWidth();
     const float viewH = ren.layoutHeight();
-    if (drawRect.right() < -kCullMargin || drawRect.x > viewW + kCullMargin
-        || drawRect.bottom() < -kCullMargin || drawRect.y > viewH + kCullMargin)
+    if (!m_wiiChannel
+        && (drawRect.right() < -kCullMargin || drawRect.x > viewW + kCullMargin
+            || drawRect.bottom() < -kCullMargin || drawRect.y > viewH + kCullMargin))
         return;
 
     if (drawRect.x != savedRect.x || drawRect.y != savedRect.y ||
@@ -1562,7 +1618,117 @@ void GlossyIcon::onRender(nxui::Renderer& ren) {
                                 faceRadius + 1.f + s);
         }
     }
-    if (cartridgeFace) {
+    if (m_wiiChannel && m_entryKind != GridEntryKind::WidgetContinuation) {
+        if (m_entryKind == GridEntryKind::Empty) {
+            // Blank Wii Menu channel space: pale grey glossy rounded plate
+            // with a faint embossed Wii mark in the centre.
+            ren.drawRoundedRect(faceRect,
+                                nxui::Color(0.61f, 0.63f, 0.66f, 0.92f * m_opacity),
+                                faceRadius);
+            const nxui::Rect inner = faceRect.shrunk(2.0f);
+            const float ir = std::max(4.f, faceRadius - 2.0f);
+            ren.drawRoundedRect(inner,
+                                nxui::Color(0.855f, 0.862f, 0.878f, m_opacity), ir);
+            ren.drawRoundedRect({inner.x + 3.f, inner.y + 2.5f,
+                                 std::max(0.f, inner.width - 6.f),
+                                 inner.height * 0.40f},
+                                nxui::Color(0.965f, 0.968f, 0.975f, 0.80f * m_opacity),
+                                std::max(4.f, ir - 3.f));
+            ren.drawRoundedRect({inner.x + 4.f,
+                                 inner.bottom() - inner.height * 0.26f - 3.f,
+                                 std::max(0.f, inner.width - 8.f),
+                                 inner.height * 0.26f},
+                                nxui::Color(0.70f, 0.72f, 0.76f, 0.45f * m_opacity),
+                                std::max(3.f, ir - 4.f));
+            ren.drawRoundedRectOutline(inner.shrunk(0.6f),
+                                nxui::Color(1.f, 1.f, 1.f, 0.55f * m_opacity),
+                                std::max(0.f, ir - 0.6f), 1.2f);
+            if (m_font) {
+                const nxui::Vec2 wm = m_font->measure("Wii");
+                const float sc = std::clamp(inner.height * 0.0095f, 0.62f, 1.05f);
+                const float tx = inner.x + (inner.width - wm.x * sc) * 0.5f;
+                const float ty = inner.y + (inner.height - wm.y * sc) * 0.5f;
+                ren.drawText("Wii", {tx + 1.f, ty + 1.f}, m_font,
+                             nxui::Color(0.58f, 0.60f, 0.63f, 0.22f * m_opacity), sc);
+                ren.drawText("Wii", {tx, ty}, m_font,
+                             nxui::Color(0.50f, 0.52f, 0.55f, 0.24f * m_opacity), sc);
+            }
+        } else {
+            // Filled Wii channel: thin silver/white rounded rim, then the
+            // wide banner art fills the face like a real channel banner.
+            ren.drawRoundedRect(faceRect,
+                                nxui::Color(0.60f, 0.63f, 0.67f, 0.95f * m_opacity),
+                                faceRadius);
+            const nxui::Rect rim = faceRect.shrunk(1.5f);
+            ren.drawRoundedRect(rim,
+                                nxui::Color(0.992f, 0.994f, 1.f, m_opacity),
+                                std::max(0.f, faceRadius - 1.5f));
+            onContentRender(ren);
+        }
+    } else if (m_wiiuTile && m_entryKind == GridEntryKind::Empty) {
+        // Blank Wii U HOME slot: the same white glossy rounded tile with a
+        // pale frosted inset, so empty spaces keep the Wii U wall silhouette.
+        const bool fast = m_scrollLowDetail || m_lowDetail;
+        const float side = std::min(faceRect.width, faceRect.height);
+        ren.drawRoundedRect(faceRect,
+                            nxui::Color(0.94f, 0.955f, 0.965f, 0.82f * m_opacity),
+                            faceRadius);
+        ren.drawRoundedRectOutline(faceRect.shrunk(0.7f),
+                            nxui::Color(0.62f, 0.68f, 0.74f, 0.55f * m_opacity),
+                            std::max(0.f, faceRadius - 0.7f), 1.3f);
+        if (!fast) {
+            const nxui::Rect inner = faceRect.shrunk(
+                std::clamp(side * 0.050f, 5.f, 12.f));
+            const float ir = std::max(0.f, faceRadius - side * 0.050f);
+            ren.drawRoundedRect(inner,
+                                nxui::Color(0.84f, 0.875f, 0.895f, 0.62f * m_opacity), ir);
+            ren.drawRoundedRect({inner.x + 3.f, inner.y + 2.5f,
+                                 std::max(0.f, inner.width - 6.f),
+                                 inner.height * 0.36f},
+                                nxui::Color(1.f, 1.f, 1.f, 0.36f * m_opacity),
+                                std::max(0.f, ir - 3.f));
+            ren.drawRoundedRectOutline(inner.shrunk(0.6f),
+                                nxui::Color(0.f, 0.f, 0.f, 0.16f * m_opacity),
+                                std::max(0.f, ir - 0.6f), 1.1f);
+        }
+    } else if (m_wiiuTile && m_entryKind != GridEntryKind::WidgetContinuation) {
+        // Wii U HOME icon: a clean pearly-white rounded tile with no drawn
+        // border. Only the focused tile shows the aqua Wii U selection body,
+        // so at rest every icon reads as a plain white tile with its art.
+        ren.drawRoundedRect(faceRect,
+                            nxui::Color(0.972f, 0.980f, 0.988f, 0.985f * m_opacity),
+                            faceRadius);
+        // Focused Wii U tile: the whole tile becomes one glossy aqua body. No
+        // rim outline is drawn while focused, so only the aqua body and the
+        // Start prompt read as the selection.
+        const bool wiiuFocusable = m_entryKind == GridEntryKind::Application
+            || m_entryKind == GridEntryKind::Folder;
+        const float wiiuFocusAmt = wiiuFocusable
+            ? std::clamp(m_focusGlow.value(), 0.f, 1.f) : 0.f;
+        if (wiiuFocusAmt < 0.01f && !m_scrollLowDetail) {
+            // Soft white gloss on resting tiles, like the glossy rounded tiles
+            // in the Wii U HOME wall. Light tones only: no dark border line.
+            ren.drawRoundedRect({faceRect.x + 1.6f, faceRect.y + 1.3f,
+                                 std::max(0.f, faceRect.width - 3.2f),
+                                 faceRect.height * 0.34f},
+                                nxui::Color(1.f, 1.f, 1.f, 0.42f * m_opacity),
+                                std::max(2.f, faceRadius - 1.6f));
+            ren.drawRoundedRectOutline(faceRect.shrunk(0.6f),
+                                nxui::Color(1.f, 1.f, 1.f, 0.78f * m_opacity),
+                                std::max(0.f, faceRadius - 0.6f), 1.2f);
+        }
+        if (wiiuFocusAmt > 0.01f) {
+            const float focusF = wiiuFocusAmt * m_opacity;
+            const nxui::Rect body = faceRect.expanded(0.8f);
+            const float bodyRad = faceRadius + 0.8f;
+            // One flat, smooth rounded-rect aqua body, like the real Wii U
+            // selection tile. No gloss bands or rim highlights sit on the
+            // focus border, so the edge stays clean.
+            ren.drawRoundedRect(body,
+                nxui::Color(0.24f, 0.77f, 0.87f, focusF), bodyRad);
+        }
+        onContentRender(ren);
+    } else if (cartridgeFace) {
         // The cached card image is opaque, so the glass panel would only be
         // painted over. Skip it and draw the cartridge content directly.
         onContentRender(ren);
@@ -1584,9 +1750,12 @@ void GlossyIcon::onRender(nxui::Renderer& ren) {
     // outer shadow layers are what scrolling actually skips. The focused tile
     // keeps its glint during scroll low-detail and page slides, which used to
     // hide the sweep whenever the row moved.
-    const bool shineTile = (m_focused || m_renderFocusHint) && m_shineT >= 0.f;
+    // Wii U and Wii selection are flat: no generic sweep crosses the tile.
+    const bool shineTile = (m_focused || m_renderFocusHint) && m_shineT >= 0.f
+                        && !m_wiiuTile && !m_wiiChannel;
     if (m_entryKind != GridEntryKind::Empty
         && m_entryKind != GridEntryKind::WidgetContinuation
+        && !m_wiiuTile && !m_wiiChannel
         && (!m_scrollLowDetail || shineTile)
         && (!m_lowDetail || shineTile))
         drawShine(ren, faceRect, faceRadius);
@@ -1653,7 +1822,7 @@ void GlossyIcon::onRender(nxui::Renderer& ren) {
     }
 
     if (m_skeletonT < 1.6f && m_entryKind == GridEntryKind::Application
-        && (!m_tex || !m_tex->valid())) {
+        && !m_wiiuTile && (!m_tex || !m_tex->valid())) {
         // Drawn under the artwork, so a tile that streams in simply covers it.
         const nxui::Rect sk = faceRect;
         const float skRad = faceRadius;
@@ -1672,7 +1841,8 @@ void GlossyIcon::onRender(nxui::Renderer& ren) {
     nxui::Rect r = faceRect;
     float rad = faceRadius;
 
-    if (focusPopKick > 0.01f && s > 0.5f && !m_scrollLowDetail) {
+    if (focusPopKick > 0.01f && s > 0.5f && !m_scrollLowDetail && !m_wiiuTile
+        && !m_wiiChannel) {
         const float p = std::clamp(m_focusPopT, 0.f, 1.f);
         const float ease = 1.f - (1.f - p) * (1.f - p);
         const float spread = 3.f + 15.f * ease;
@@ -1687,7 +1857,8 @@ void GlossyIcon::onRender(nxui::Renderer& ren) {
 
     float focusGlow = m_focusGlow.value();
     const float glowScale = std::clamp(switchu::ui::style::focusGlowPct, 0, 100) / 100.f;
-    if (focusGlow > 0.01f && s > 0.5f && glowScale > 0.001f) {
+    if (focusGlow > 0.01f && s > 0.5f && glowScale > 0.001f && !m_wiiuTile
+        && !m_wiiChannel) {
         float breathe = 0.5f + 0.5f * std::sin(m_suspendPulse * 1.8f + 0.4f);
         const float ringPx = static_cast<float>(
             std::clamp(switchu::ui::style::focusRingPx, 1, 6));
@@ -1804,7 +1975,7 @@ void GlossyIcon::updateStartPrompt(nxui::Renderer& ren, const nxui::Rect& r,
     // wide-hero texture instead of the streamed m_tex. Only non-app tiles and
     // tiles that cannot start are excluded.
     const bool promptEligible = m_entryKind == GridEntryKind::Application
-        && !m_listRow && !m_titleOverlay;
+        && !m_listRow && !m_titleOverlay && !m_wiiChannel;
     if (!promptEligible) {
         m_startPromptWanted = false;
         m_promptReveal = 0.f;
@@ -1820,10 +1991,8 @@ void GlossyIcon::updateStartPrompt(nxui::Renderer& ren, const nxui::Rect& r,
         if (wantPrompt) {
             ren.invalidateSharedBackdrop();
             m_promptBlurTex = nullptr;
-            // Show on the very first focused frame; the fade finishes on the
-            // next update ticks instead of waiting for a tween to start.
-            if (m_promptReveal <= 0.005f)
-                m_promptReveal = 0.65f;
+            // Always ease from the current value. Jumping to a partial value
+            // here made the Wii U Start strip pop for one frame.
         }
     }
     if (!wantPrompt && m_promptReveal <= 0.005f)
@@ -1903,7 +2072,11 @@ void GlossyIcon::drawTitleOverlay(nxui::Renderer& ren, const nxui::Rect& r,
 }
 
 void GlossyIcon::drawIconOverlays(nxui::Renderer& ren, const nxui::Rect& r,
-                                  float radius) {
+                                   float radius) {
+    // Wii U focused tile: the art meets the aqua selection border cleanly, so
+    // no rim, vignette or sheen lines are drawn over that border.
+    if (m_wiiuTile && m_focusGlow.value() > 0.02f)
+        return;
     // The tile used to be liquid glass, whose rim light sat on the glass edge.
     // That surface is gone, so the same rim is drawn on the icon face itself.
     // Full-bleed art already meets the tile edge and keeps the panel's rim.
@@ -2076,15 +2249,15 @@ void GlossyIcon::drawShine(nxui::Renderer& ren, const nxui::Rect& r, float radiu
     // out mid-tile, which would read as a white seam appearing from nowhere.
     const float travel = t * t * (3.f - 2.f * t);
     const float fade = std::clamp(std::min(t, 1.f - t) * 5.f, 0.f, 1.f);
-    const float peak = 0.20f * fade * m_opacity;
+    const float peak = (m_wiiuTile ? 0.27f : 0.20f) * fade * m_opacity;
     if (peak <= 0.002f)
         return;
 
     // The band leans to the right at the top (skew), the way a reflection does
     // when the light sits above the screen. The margin keeps the leading edge
     // fully outside the tile before the sweep starts and after it ends.
-    const float halfBand = std::max(6.f, side * 0.09f);
-    const float skew = r.height * 0.35f;
+    const float halfBand = std::max(6.f, side * (m_wiiuTile ? 0.15f : 0.09f));
+    const float skew = r.height * (m_wiiuTile ? 0.48f : 0.35f);
     const float margin = halfBand + skew * 0.5f;
     const float centerX = r.x - margin + (r.width + margin * 2.f) * travel;
 
@@ -2094,9 +2267,9 @@ void GlossyIcon::drawShine(nxui::Renderer& ren, const nxui::Rect& r, float radiu
     // The sweep is a soft, skewed band: it does not need one row per 4 px and
     // eight alpha slices per row. The old density built ~1,400 quads for a
     // single tile every focus change, a quarter of the vertex buffer.
-    const int rows = std::max(4, static_cast<int>(std::lround(r.height / 12.f)));
+    const int rows = std::max(5, static_cast<int>(std::lround(r.height / 9.f)));
     const float rowH = r.height / static_cast<float>(rows);
-    constexpr int kSteps = 4;
+    const int steps = m_wiiuTile ? 8 : 5;
     for (int row = 0; row < rows; ++row) {
         const float y0 = r.y + rowH * static_cast<float>(row);
         const float yc = y0 + rowH * 0.5f;
@@ -2110,12 +2283,12 @@ void GlossyIcon::drawShine(nxui::Renderer& ren, const nxui::Rect& r, float radiu
             continue;
         const float yFrac = (yc - r.y) / std::max(1.f, r.height);
         const float cx = centerX + skew * (0.5f - yFrac);
-        for (int i = 0; i < kSteps; ++i) {
-            const float u0 = -1.f + 2.f * static_cast<float>(i) / kSteps;
-            const float u1 = -1.f + 2.f * static_cast<float>(i + 1) / kSteps;
+        for (int i = 0; i < steps; ++i) {
+            const float u0 = -1.f + 2.f * static_cast<float>(i) / steps;
+            const float u1 = -1.f + 2.f * static_cast<float>(i + 1) / steps;
             const float mid = (u0 + u1) * 0.5f;
             const float w = 1.f - std::abs(mid);
-            const float a = peak * w * w;
+            const float a = peak * w * w * (m_wiiuTile ? (0.45f + 0.55f * w) : w);
             if (a <= 0.002f)
                 continue;
             const float x0 = std::max(xs0, cx + u0 * halfBand);
@@ -2123,7 +2296,8 @@ void GlossyIcon::drawShine(nxui::Renderer& ren, const nxui::Rect& r, float radiu
             if (x1 <= x0)
                 continue;
             ren.drawRect({x0, y0, x1 - x0, rowH + 0.5f},
-                         nxui::Color(1.f, 1.f, 1.f, a));
+                         m_wiiuTile ? nxui::Color(0.93f, 0.98f, 1.f, a)
+                                    : nxui::Color(1.f, 1.f, 1.f, a));
         }
     }
 }
@@ -2139,6 +2313,65 @@ void GlossyIcon::drawStartPrompt(nxui::Renderer& ren, const nxui::Rect& r,
         return;
     const float side = std::min(r.width, r.height);
     const float rad = std::clamp(cornerRadius(), 0.f, side * 0.5f);
+    if (m_wiiuTile) {
+        // Wii U selected tile: the tile body is already aqua and the rounded
+        // icon window above stops cleanly. "Start" sits directly on the aqua
+        // bottom strip in bold white with a dark outline. No bar, seam or
+        // border line crosses the tile, and nothing is clipped away.
+        const float rawT = std::clamp(tRaw, 0.f, 1.f);
+        const float geomT = rawT * rawT * (3.f - 2.f * rawT);
+        if (geomT <= 0.01f)
+            return;
+        // Nintendo's Wii U icon guide clips the bottom 22 of 128 icon pixels
+        // (about 17%) while Start shows.
+        const float barH = std::clamp(side * 0.172f, 18.f, 40.f);
+        const float fy = r.bottom() - barH;
+        auto& i18nLabel = nxui::I18n::instance();
+        if (m_startLabelCacheFont != m_font || m_startLabelCache.empty() ||
+            m_startLabelLang != i18nLabel.activeLanguageTag()) {
+            m_startLabelLang = i18nLabel.activeLanguageTag();
+            m_startLabelCache = i18nLabel.tr("hint.start", "Start");
+            m_startLabelCacheSize = m_font->measure(m_startLabelCache);
+            m_startLabelCacheFont = m_font;
+        }
+        const std::string& label = m_startLabelCache;
+        const nxui::Vec2 labelSize = m_startLabelCacheSize;
+        float scale = labelSize.y > 0.01f
+            ? (barH * 0.74f) / labelSize.y : 0.76f;
+        scale = std::clamp(scale, 0.26f, 1.0f);
+        if (labelSize.x > 0.01f && labelSize.x * scale > r.width * 0.64f)
+            scale = (r.width * 0.64f) / labelSize.x;
+        const float labelW = labelSize.x * scale;
+        const float labelH = labelSize.y * scale;
+        const float tx = r.x + (r.width - labelW) * 0.5f;
+        const float ty = r.bottom() - barH * 0.62f - labelH * 0.5f;
+        const float textFade = fade * std::clamp((geomT - 0.18f) / 0.58f,
+                                                 0.f, 1.f);
+        if (textFade > 0.005f) {
+            // Clean label: one dark outline ring, then one white face with a
+            // slight horizontal thicken. No drop shadow and no stacked copies
+            // that blur the glyph edges.
+            const nxui::Color ink(0.03f, 0.14f, 0.26f, textFade);
+            const float outline = std::clamp(labelH * 0.085f, 1.2f, 2.4f);
+            constexpr int kOutlineDirs = 8;
+            for (int i = 0; i < kOutlineDirs; ++i) {
+                const float ang = 6.2831853f * static_cast<float>(i)
+                                / static_cast<float>(kOutlineDirs);
+                ren.drawText(label,
+                    {std::round(tx + std::cos(ang) * outline),
+                     std::round(ty + std::sin(ang) * outline)},
+                    m_font, ink, scale);
+            }
+            const nxui::Color white(1.f, 1.f, 1.f, textFade);
+            ren.drawText(label, {std::round(tx - 0.5f), std::round(ty)},
+                         m_font, white, scale);
+            ren.drawText(label, {std::round(tx + 0.5f), std::round(ty)},
+                         m_font, white, scale);
+            ren.drawText(label, {std::round(tx), std::round(ty)},
+                         m_font, nxui::Color(1.f, 1.f, 1.f, textFade), scale);
+        }
+        return;
+    }
     const float barH = std::clamp(side * 0.185f, 24.f, 46.f);
     // A turned card (Fan rotation or Flow trapezoid) cannot use the bottom-edge
     // slide clip, so its exiting prompt fades in place on the card shape.
@@ -2155,9 +2388,11 @@ void GlossyIcon::drawStartPrompt(nxui::Renderer& ren, const nxui::Rect& r,
     const float bandY = r.bottom() - visibleH;
     const nxui::Rect band{r.x, bandY, r.width, visibleH};
     const float gap = barH * 0.18f;
-    if (m_startLabelCacheFont != m_font || m_startLabelCache.empty()) {
-        m_startLabelCache =
-            nxui::I18n::instance().tr("hint.start", "Start");
+    auto& i18nLabel = nxui::I18n::instance();
+    if (m_startLabelCacheFont != m_font || m_startLabelCache.empty() ||
+        m_startLabelLang != i18nLabel.activeLanguageTag()) {
+        m_startLabelLang = i18nLabel.activeLanguageTag();
+        m_startLabelCache = i18nLabel.tr("hint.start", "Start");
         m_startLabelCacheSize = m_font->measure(m_startLabelCache);
         m_startLabelCacheFont = m_font;
     }
@@ -2333,6 +2568,128 @@ void GlossyIcon::onContentRender(nxui::Renderer& ren) {
 
     if (m_entryKind == GridEntryKind::WidgetContinuation)
         return;
+
+    // Wii channel face: wide banner art fills the glossy white channel frame;
+    // without art, draw a Wii-blue channel banner with the square app icon on
+    // the left and the channel title on the right, like a real Wii banner.
+    if (m_wiiChannel && m_entryKind == GridEntryKind::Application) {
+        const float side = std::min(r.width, r.height);
+        const float artInset = std::clamp(side * 0.028f, 3.2f, 6.f);
+        const nxui::Rect inner = r.shrunk(artInset);
+        const float artRad = std::max(3.f, rad - artInset);
+        const nxui::Color white(1.f, 1.f, 1.f, 1.f);
+        const bool hasWide = m_wideGameHero && m_wideGameHero->valid();
+        auto drawChannelGlass = [&]() {
+            if (m_scrollLowDetail || m_opacity <= 0.01f) return;
+            // Very light gloss only: the channel art stays crisp and clean.
+            ren.drawRoundedRect({inner.x + 1.5f, inner.y + 1.5f,
+                                 std::max(0.f, inner.width - 3.f),
+                                 std::max(0.f, inner.height * 0.38f)},
+                nxui::Color(1.f, 1.f, 1.f, 0.09f * m_opacity),
+                std::max(2.f, artRad - 1.5f));
+            ren.drawRoundedRectOutline(inner.shrunk(0.6f),
+                nxui::Color(1.f, 1.f, 1.f, 0.26f * m_opacity),
+                std::max(0.f, artRad - 0.6f), 1.0f);
+        };
+        if (hasWide) {
+            ren.drawTextureSubRounded(
+                m_wideGameHero, centeredCoverSource(*m_wideGameHero, inner),
+                inner, artRad, white.withAlpha(m_opacity));
+            drawChannelGlass();
+            return;
+        }
+        // Wii-blue glossy channel banner.
+        ren.drawRoundedRect(inner,
+            nxui::Color(0.030f, 0.20f, 0.58f, 0.995f * m_opacity), artRad);
+        ren.drawRoundedRect(inner.shrunk(1.2f),
+            nxui::Color(0.055f, 0.33f, 0.78f, 0.99f * m_opacity),
+            std::max(2.f, artRad - 1.2f));
+        // Soft Wii-style bubbles behind the content.
+        ren.drawCircle({inner.right() - inner.width * 0.22f,
+                        inner.y + inner.height * 0.30f},
+                       inner.height * 0.26f,
+                       nxui::Color(1.f, 1.f, 1.f, 0.10f * m_opacity), 24);
+        ren.drawCircle({inner.right() - inner.width * 0.34f,
+                        inner.bottom() - inner.height * 0.12f},
+                       inner.height * 0.16f,
+                       nxui::Color(1.f, 1.f, 1.f, 0.08f * m_opacity), 18);
+        float textLeft = inner.x + inner.width * 0.08f;
+        float textRight = inner.right() - inner.width * 0.07f;
+        if (m_tex && m_tex->valid()) {
+            const float plateSide = std::min(inner.height * 0.68f,
+                                             inner.width * 0.34f);
+            if (plateSide > 8.f) {
+                const nxui::Rect plate{
+                    inner.x + inner.width * 0.065f,
+                    inner.y + (inner.height - plateSide) * 0.5f,
+                    plateSide, plateSide};
+                const float plateRad = std::max(4.f, plateSide * 0.17f);
+                ren.drawRoundedRect({plate.x + 1.f, plate.y + 2.f * s,
+                                     plate.width, plate.height},
+                    nxui::Color(0.01f, 0.08f, 0.26f, 0.35f * m_opacity),
+                    plateRad);
+                ren.drawRoundedRect(plate,
+                    nxui::Color(0.99f, 0.995f, 1.f, 0.97f * m_opacity),
+                    plateRad);
+                const nxui::Rect art = plate.shrunk(
+                    std::max(2.f, plateSide * 0.075f));
+                ren.drawTextureSubRounded(
+                    m_tex, centeredCoverSource(*m_tex, art), art,
+                    std::max(3.f, plateRad - plateSide * 0.06f),
+                    white.withAlpha(m_opacity));
+                ren.drawRoundedRectOutline(plate.shrunk(0.6f),
+                    nxui::Color(0.f, 0.f, 0.10f, 0.28f * m_opacity),
+                    plateRad, 1.0f);
+                textLeft = plate.right() + inner.width * 0.055f;
+            }
+        }
+        if (m_font && !m_title.empty()) {
+            float textScale = std::clamp(inner.height * 0.0023f, 0.50f, 0.88f) * s;
+            const float maxW = std::max(8.f, textRight - textLeft);
+            std::vector<std::string> lines;
+            std::string line;
+            std::size_t pos = 0;
+            while (pos <= m_title.size()) {
+                const std::size_t next = m_title.find(' ', pos);
+                const std::string word = m_title.substr(
+                    pos, next == std::string::npos ? std::string::npos : next - pos);
+                const std::string candidate = line.empty() ? word : line + " " + word;
+                if (line.empty() || cachedFontMeasure(m_font, candidate).x * textScale <= maxW) {
+                    line = candidate;
+                } else {
+                    lines.push_back(line);
+                    line = word;
+                }
+                if (next == std::string::npos) break;
+                pos = next + 1;
+            }
+            if (!line.empty()) lines.push_back(line);
+            if (lines.size() > 2) {
+                lines.resize(2);
+                lines[1] += "...";
+            }
+            float widest = 0.f;
+            for (const auto& l : lines)
+                widest = std::max(widest, cachedFontMeasure(m_font, l).x);
+            if (widest > 0.f)
+                textScale = std::min(textScale, maxW / widest);
+            const float lineH = std::max(1.f, cachedFontMeasure(m_font, "Ag").y)
+                                * textScale * 1.14f;
+            const float textH = lineH * static_cast<float>(lines.size());
+            float ty = inner.y + (inner.height - textH) * 0.5f;
+            for (const auto& l : lines) {
+                const float lw = cachedFontMeasure(m_font, l).x * textScale;
+                const float tx = textLeft + (maxW - lw) * 0.5f;
+                ren.drawText(l, {tx + 1.f, ty + 1.5f}, m_font,
+                    nxui::Color(0.01f, 0.07f, 0.24f, 0.55f * m_opacity), textScale);
+                ren.drawText(l, {tx, ty}, m_font,
+                    nxui::Color(1.f, 1.f, 1.f, 0.98f * m_opacity), textScale);
+                ty += lineH;
+            }
+        }
+        drawChannelGlass();
+        return;
+    }
 
     if (m_entryKind == GridEntryKind::Widget) {
         const nxui::Rect inner = r.shrunk(std::max(8.f, 10.f * s));
@@ -2617,6 +2974,88 @@ void GlossyIcon::onContentRender(nxui::Renderer& ren) {
     const bool tallPosterTile =
         switchu::widgets::isTallPosterGameTile(m_widgetColumns, m_widgetRows);
 
+    // Wii U HOME folders: white translucent glass tile with a 3x3 grid of
+    // tinted rounded mini squares and a white folder name across the centre,
+    // like the Apps / eShop / Games / Retro folders on the real Wii U Menu.
+    if (m_wiiuTile && m_entryKind == GridEntryKind::Folder) {
+        const float folderSide = std::min(r.width, r.height);
+        const float folderFocus = std::clamp(m_focusGlow.value(), 0.f, 1.f);
+        const float folderBase = std::clamp(folderSide * 0.050f, 5.f, 12.f);
+        const float folderActive = std::clamp(folderSide * 0.090f, 6.f, 22.f);
+        const float artInset = folderBase
+            + (folderActive - folderBase) * folderFocus;
+        const nxui::Rect art = r.shrunk(artInset);
+        const float artRad = std::min(
+            std::max(4.f, rad - artInset * 0.85f), folderSide * 0.15f);
+        const nxui::Color accent =
+            switchu::folders::colorForIndex(m_folderColorIndex);
+        auto scaled = [&](float k) {
+            return nxui::Color(std::clamp(accent.r * k, 0.f, 1.f),
+                               std::clamp(accent.g * k, 0.f, 1.f),
+                               std::clamp(accent.b * k, 0.f, 1.f),
+                               accent.a * m_opacity);
+        };
+        // Pale glass wash inside the white tile frame.
+        ren.drawRoundedRect(art,
+            nxui::Color(0.84f, 0.89f, 0.91f, 0.58f * m_opacity), artRad);
+        ren.drawRoundedRect({art.x + 2.f, art.y + 2.f,
+                             std::max(0.f, art.width - 4.f),
+                             std::max(0.f, art.height * 0.44f)},
+            nxui::Color(1.f, 1.f, 1.f, 0.44f * m_opacity),
+            std::max(2.f, artRad - 2.f));
+        const float pad = art.width * 0.115f;
+        const float gap = art.width * 0.050f;
+        const float cell = std::max(2.f,
+            (art.width - pad * 2.f - gap * 2.f) / 3.f);
+        static constexpr float kTone[9] = {
+            1.02f, 0.90f, 0.97f,
+            0.93f, 1.06f, 0.86f,
+            0.95f, 0.99f, 0.88f};
+        for (int row = 0; row < 3; ++row) {
+            for (int col = 0; col < 3; ++col) {
+                const nxui::Rect mini{
+                    art.x + pad + static_cast<float>(col) * (cell + gap),
+                    art.y + pad + static_cast<float>(row) * (cell + gap),
+                    cell, cell};
+                const float mr = cell * 0.27f;
+                const float tone = kTone[row * 3 + col];
+                ren.drawRoundedRect({mini.x + 1.f, mini.y + 1.6f * s,
+                                     cell, cell},
+                    nxui::Color(0.f, 0.f, 0.f, 0.16f * m_opacity), mr);
+                ren.drawRoundedRect(mini, scaled(tone), mr);
+                ren.drawRoundedRect({mini.x + cell * 0.10f,
+                                     mini.y + cell * 0.08f,
+                                     cell * 0.80f, cell * 0.38f},
+                    nxui::Color(1.f, 1.f, 1.f, 0.22f * m_opacity),
+                    std::max(1.f, mr - cell * 0.12f));
+            }
+        }
+        if (m_font && !m_title.empty()) {
+            const nxui::Vec2 tm = m_font->measure(m_title);
+            const float maxW = std::max(8.f, art.width * 0.84f);
+            float tScale = std::clamp(r.width * 0.150f
+                                      / std::max(1.f, tm.y), 0.32f, 0.96f);
+            if (tm.x > 0.01f && tm.x * tScale > maxW)
+                tScale = maxW / tm.x;
+            const float tw = tm.x * tScale;
+            const float th = tm.y * tScale;
+            const float tx = art.x + (art.width - tw) * 0.5f;
+            const float ty = art.y + (art.height - th) * 0.5f;
+            ren.drawText(m_title, {tx + 1.5f, ty + 1.9f}, m_font,
+                         nxui::Color(0.10f, 0.16f, 0.20f, 0.46f * m_opacity),
+                         tScale);
+            ren.drawText(m_title, {tx, ty}, m_font,
+                         nxui::Color(1.f, 1.f, 1.f, 0.99f * m_opacity),
+                         tScale);
+        }
+        if (folderFocus < 0.02f) {
+            ren.drawRoundedRectOutline(art.shrunk(0.6f),
+                nxui::Color(1.f, 1.f, 1.f, 0.62f * m_opacity), artRad,
+                1.3f * s);
+        }
+        return;
+    }
+
     // Folders always keep style chrome. Peeks, custom poster, and poster-wide
     // are drawn inside drawFolderStyle — never as a bare game-tile face.
     if (m_entryKind == GridEntryKind::Folder) {
@@ -2626,11 +3065,14 @@ void GlossyIcon::onContentRender(nxui::Renderer& ren) {
         const bool tallFolderPoster = tallPosterTile && m_folderCoverIsPoster
             && m_folderCover && m_folderCover->valid();
         const bool posterChrome = m_posterFrame || tallFolderPoster;
-        const float inset = (posterChrome ? 6.f : (mosaic ? 10.f : 8.f)) * s;
+        const float inset = (m_wiiChannel ? 3.f : (m_wiiuTile ? 7.f
+            : (posterChrome ? 6.f : (mosaic ? 10.f : 8.f)))) * s;
         switchu::folders::FolderStyleDrawArgs args;
         args.renderer = &ren;
         args.bounds = r.shrunk(inset);
-        args.radius = std::max(12.f, rad - 2.f);
+        args.radius = (m_wiiuTile || m_wiiChannel)
+            ? std::max(6.f, rad - 3.f * s)
+            : std::max(12.f, rad - 2.f);
         args.scale = s;
         args.opacity = m_opacity;
         args.styleIndex = style;
@@ -2819,6 +3261,115 @@ void GlossyIcon::onContentRender(nxui::Renderer& ren) {
         return;
     }
 
+    if ((!m_tex || !m_tex->valid()) && m_wiiuTile
+        && m_entryKind == GridEntryKind::Application) {
+        // Wii U loading / missing icon. While loading, a clean pearl-blue
+        // recess with a calm spinner replaces the old shimmer band; only after
+        // the timeout falls back to the blue GamePad placeholder.
+        const float side = std::min(r.width, r.height);
+        const float focusF = std::clamp(m_focusGlow.value(), 0.f, 1.f);
+        const float baseInset = std::clamp(side * 0.052f, 6.f, 12.f);
+        const float activeInset = std::clamp(side * 0.090f, 6.f, 22.f);
+        const float insetX = baseInset + (activeInset - baseInset) * focusF;
+        // Nintendo's Wii U icon guide clips the bottom 22 of 128 icon pixels
+        // (about 17%) while Start shows.
+        const float barH = std::clamp(side * 0.172f, 18.f, 40.f);
+        const float pRaw = std::clamp(m_promptReveal, 0.f, 1.f);
+        const float pSmooth = pRaw * pRaw * (3.f - 2.f * pRaw);
+        const float gap = std::clamp(side * 0.022f, 2.f, 5.f);
+        const float fullBottom = std::max(activeInset, barH + gap);
+        const float bottomInset = insetX
+            + (fullBottom - insetX) * focusF * pSmooth;
+        const nxui::Rect artRect{r.x + insetX, r.y + insetX,
+                                 std::max(1.f, r.width - 2.f * insetX),
+                                 std::max(1.f, r.height - insetX - bottomInset)};
+        // Nintendo's Wii U icon mask uses 5-20 px corners on a 128 px icon
+        // (about 4-15.6%); keep the art corner inside that range.
+        const float artRad = std::min(
+            std::max(4.f, rad - insetX * 0.85f), side * 0.15f);
+        if (m_skeletonT < 1.6f) {
+            const float pulse = 0.5f + 0.5f * std::sin(m_suspendPulse * 1.7f);
+            if (!m_scrollLowDetail) {
+                ren.drawRoundedRect(artRect,
+                    nxui::Color(0.80f, 0.87f, 0.95f, 0.94f * m_opacity), artRad);
+                ren.drawGradientRect({artRect.x + 1.2f, artRect.y + 1.2f,
+                    std::max(0.f, artRect.width - 2.4f),
+                    std::max(0.f, artRect.height * 0.46f)},
+                    nxui::Color(0.95f, 0.98f, 1.f,
+                                (0.46f + 0.10f * pulse) * m_opacity),
+                    nxui::Color(0.84f, 0.90f, 0.97f,
+                                (0.08f + 0.04f * pulse) * m_opacity));
+                const nxui::Vec2 c{artRect.center().x, artRect.center().y};
+                const float radius = std::max(5.f, side * 0.10f);
+                const float base = m_suspendPulse * 2.4f;
+                constexpr int kSeg = 12;
+                for (int k = 0; k < kSeg; ++k) {
+                    const float a0 = base + static_cast<float>(k) *
+                        6.2831853f / static_cast<float>(kSeg);
+                    const float a1 = a0 + 6.2831853f /
+                        static_cast<float>(kSeg) * 0.66f;
+                    const float w = static_cast<float>(k + 1) /
+                        static_cast<float>(kSeg);
+                    ren.drawLine(
+                        {c.x + std::cos(a0) * radius,
+                         c.y + std::sin(a0) * radius},
+                        {c.x + std::cos(a1) * radius,
+                         c.y + std::sin(a1) * radius},
+                        nxui::Color(1.f, 1.f, 1.f,
+                                    (0.16f + 0.74f * w) * m_opacity),
+                        std::max(1.4f, side * 0.026f));
+                }
+                if (focusF < 0.02f) {
+                    ren.drawRoundedRectOutline(artRect.shrunk(0.55f),
+                        nxui::Color(0.f, 0.f, 0.f, 0.16f * m_opacity),
+                        std::max(0.f, artRad - 0.55f), 1.0f);
+                }
+            } else {
+                ren.drawRoundedRect(artRect,
+                    nxui::Color(0.80f, 0.87f, 0.95f, 0.92f * m_opacity), artRad);
+            }
+            return;
+        }
+        // Default Wii U app icon for titles with no icon texture: a glossy
+        // blue tile with the white GamePad mark, sitting in the white frame.
+        ren.drawRoundedRect(artRect,
+            nxui::Color(0.05f, 0.39f, 0.76f, 0.98f * m_opacity), artRad);
+        ren.drawGradientRect({artRect.x + 1.5f, artRect.y + 1.5f,
+                              std::max(0.f, artRect.width - 3.f),
+                              std::max(0.f, artRect.height * 0.46f)},
+            nxui::Color(0.30f, 0.71f, 0.96f, 0.88f * m_opacity),
+            nxui::Color(0.06f, 0.43f, 0.80f, 0.10f * m_opacity));
+        const float gw = artRect.width * 0.58f;
+        const float gh = gw * 0.48f;
+        const nxui::Rect pad{artRect.x + (artRect.width - gw) * 0.5f,
+                             artRect.y + artRect.height * 0.28f, gw, gh};
+        ren.drawRoundedRect(pad,
+            nxui::Color(1.f, 1.f, 1.f, 0.96f * m_opacity),
+            std::max(3.f, gh * 0.30f));
+        const nxui::Rect screen{pad.x + gw * 0.12f, pad.y + gh * 0.14f,
+                                gw * 0.76f, gh * 0.54f};
+        ren.drawRoundedRect(screen,
+            nxui::Color(0.05f, 0.39f, 0.76f, 0.96f * m_opacity),
+            std::max(2.f, gh * 0.12f));
+        if (m_font && !m_title.empty()) {
+            char initial = m_title[0];
+            if (initial >= 'a' && initial <= 'z') initial -= 'a' - 'A';
+            const std::string letter(1, initial);
+            const nxui::Vec2 lm = m_font->measure(letter);
+            const float sc = gh * 0.40f / std::max(1.f, lm.y);
+            ren.drawText(letter,
+                {screen.x + (screen.width - lm.x * sc) * 0.5f,
+                 screen.y + (screen.height - lm.y * sc) * 0.5f},
+                m_font, nxui::Color(1.f, 1.f, 1.f, 0.97f * m_opacity), sc);
+        }
+        if (focusF < 0.02f) {
+            ren.drawRoundedRectOutline(artRect.shrunk(0.6f),
+                nxui::Color(0.f, 0.f, 0.f, 0.18f * m_opacity),
+                std::max(0.f, artRad - 0.6f), 1.0f);
+        }
+        return;
+    }
+
     if (!m_tex || !m_tex->valid()) {
         if (m_titleId == 0)
             return;
@@ -2867,6 +3418,80 @@ void GlossyIcon::onContentRender(nxui::Renderer& ren) {
         }
     }
     nxui::Color iconTint = nxui::Color::white().withAlpha(m_opacity);
+    if (m_wiiuTile) {
+        // Wii U HOME app icon: art fills a clean recessed window inside the
+        // white tile. Corners are concentric with the outer tile so the border
+        // stays an even width on every side.
+        const float side = std::min(r.width, r.height);
+        const float focusF = std::clamp(m_focusGlow.value(), 0.f, 1.f);
+        const float baseInset = std::clamp(side * 0.052f, 6.f, 12.f);
+        const float activeInset = std::clamp(side * 0.090f, 6.f, 22.f);
+        const float insetX = baseInset + (activeInset - baseInset) * focusF;
+        // Nintendo's Wii U icon guide clips the bottom 22 of 128 icon pixels
+        // (about 17%) while Start shows.
+        const float barH = std::clamp(side * 0.172f, 18.f, 40.f);
+        const float pRaw = std::clamp(m_promptReveal, 0.f, 1.f);
+        const float pSmooth = pRaw * pRaw * (3.f - 2.f * pRaw);
+        const float gap = std::clamp(side * 0.022f, 2.f, 5.f);
+        const float fullBottom = std::max(activeInset, barH + gap);
+        const float bottomInset = insetX
+            + (fullBottom - insetX) * focusF * pSmooth;
+        const nxui::Rect artRect{r.x + insetX, r.y + insetX,
+                                 std::max(1.f, r.width - 2.f * insetX),
+                                 std::max(1.f, r.height - insetX - bottomInset)};
+        // Nintendo's Wii U icon mask uses 5-20 px corners on a 128 px icon
+        // (about 4-15.6%); keep the art corner inside that range.
+        const float artRad = std::min(
+            std::max(4.f, rad - insetX * 0.85f), side * 0.15f);
+        const float reveal = m_hadArtTexture
+            ? std::clamp(m_artReveal, 0.f, 1.f) : 0.f;
+        const float easedReveal = reveal * reveal * (3.f - 2.f * reveal);
+        const nxui::Color artTint = nxui::Color::white().withAlpha(
+            m_opacity * (m_scrollLowDetail ? 1.f : easedReveal));
+        // Soft contact line under the art edge, then crisp art. Hidden while
+        // selected so no dark line crosses the aqua border.
+        if (!m_scrollLowDetail && focusF < 0.02f) {
+            ren.drawRoundedRectOutline(artRect.expanded(0.7f),
+                nxui::Color(0.16f, 0.21f, 0.27f, 0.24f * m_opacity),
+                artRad + 0.7f, 1.2f);
+        }
+        if (easedReveal > 0.001f || m_scrollLowDetail) {
+            ren.drawTextureSubRounded(m_tex,
+                centeredCoverSource(*m_tex, artRect), artRect, artRad, artTint);
+        }
+        if (!m_scrollLowDetail && m_opacity > 0.01f) {
+            drawIconOverlays(ren, artRect, artRad);
+            if (focusF < 0.02f) {
+                ren.drawRoundedRect({artRect.x + 1.5f, artRect.y + 1.2f,
+                                     std::max(0.f, artRect.width - 3.f),
+                                     std::max(0.f, artRect.height * 0.30f)},
+                    nxui::Color(1.f, 1.f, 1.f, 0.10f * m_opacity),
+                    std::max(2.f, artRad - 1.5f));
+                ren.drawRoundedRectOutline(artRect.shrunk(0.55f),
+                    nxui::Color(0.f, 0.f, 0.f, 0.16f * m_opacity),
+                    std::max(0.f, artRad - 0.55f), 1.0f);
+            }
+        }
+        return;
+    }
+    if (m_wiiChannel) {
+        // Wii channel: wide art sits in the clean white rounded frame with a
+        // small even inset and no extra outline or heavy gloss over it.
+        const float side = std::min(r.width, r.height);
+        const float artInset = std::clamp(side * 0.028f, 3.2f, 6.f);
+        const nxui::Rect artRect = r.shrunk(artInset);
+        const float artRad = std::max(3.f, rad - artInset);
+        ren.drawTextureSubRounded(m_tex, centeredCoverSource(*m_tex, artRect),
+                                  artRect, artRad, iconTint);
+        if (!m_scrollLowDetail && m_opacity > 0.01f) {
+            ren.drawRoundedRect({artRect.x + 1.5f, artRect.y + 1.5f,
+                                 std::max(0.f, artRect.width - 3.f),
+                                 std::max(0.f, artRect.height * 0.32f)},
+                nxui::Color(1.f, 1.f, 1.f, 0.07f * m_opacity),
+                std::max(2.f, artRad - 1.5f));
+        }
+        return;
+    }
     // The rounded edge is a fragment-shader mask on the same single quad the
     // square fallback used: one distance test per pixel, no extra geometry,
     // no extra draw. So the motion tier keeps the tile's real silhouette

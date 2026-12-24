@@ -1,7 +1,7 @@
 ================================================================================
  SWITCHU
  A Wii U-style custom HOME menu replacement for Nintendo Switch
- Version 1.4.2-plus.5
+ Version 1.4.2-plus.6
  Fork of SwitchU by PoloNX, based on upstream v1.4.2.
  Independently maintained by paparys; not an official upstream release.
 ================================================================================
@@ -129,6 +129,10 @@ packs and music are stored on the SD card.
   * B goes back or closes an overlay.
   * + on a game opens its per-game options.
   * Touch works throughout the UI, including scrolling and sliders.
+  * Hand pointer (on by default) follows controller tilt or the right stick.
+    Each connected controller gets its own hand, up to four; hover a tile or
+    shortcut and press A to open it. Turn it off under Settings > Appearance >
+    Hand pointer.
   * Minus cycles the HOME layouts. On an empty HOME page, hold Minus to
     remove that page.
   * In All Apps, A launches, X opens game options, Y opens the sort and
@@ -137,8 +141,9 @@ packs and music are stored on the SD card.
     name, then pick a result to jump to its HOME tile.
   * Minus or Change View cycles Carousel, Shelf (5x2), Showcase (3x2),
     Poster Wall (6x2), Deck (3x2 wide), Cover (2x2), Metro (4x3), Grid (5x3),
-    Flow (poster coverflow), Fan (center stage), List (rows) and Switch. Inside a
-    folder it toggles the folder's grid and single-row views.
+    Flow (poster coverflow), Fan (center stage), List (rows), Switch, Wii U and
+    Wii (channels). Inside a folder it toggles the folder's grid and single-row
+    views.
   * Quick Settings opens from the battery widget and provides brightness,
     volume, network, music and power controls.
   * Theme Shop in the sidebar opens the installed and community theme store.
@@ -153,8 +158,40 @@ packs and music are stored on the SD card.
 
 This fork is SwitchU Plus, based on upstream SwitchU v1.4.2.
 
-This release (1.4.2-plus.5, 2026-12-22)
+This release (1.4.2-plus.6, 2026-12-24)
 ---------------------------------------
+  * Wii U HOME layout: glossy white square tiles with inset art, cyan page dots
+    with a sliding active pill, frosted page arrows with touch and edge paging,
+    a white game-name bubble, a white profile card with an orange HOME badge, a
+    bottom row of bare shortcuts and a pale wall. Folders use white glass tiles
+    with a 3x3 preview, and the focused tile turns aqua with a white Start
+    strip. Wii U icons per row (3-6) and Wii U rows (2-4) set the wall
+    separately from the normal grid size. A glossy white top-right battery shows
+    aqua cells, percentage and a charging bolt, and stays clear of the dots.
+    The menu clock is always hidden in the Wii U layout.
+  * Wii (channels) layout: a 4x3 wall of wide 16:9 channels with peeking side
+    columns, glossy channel frames, a curved Wii bottom bar with the Wii button,
+    SD card, clock and date, mail and page arrows, a top shortcut row and a
+    light Wii wall.
+  * Hand pointer: Settings > Appearance > Hand pointer shows a Wii-style hand
+    on HOME for up to four controllers. Aim with controller tilt or the right
+    stick, hover a tile or shortcut and press A to open it. Players 2-4 get
+    coloured, numbered hands.
+  * Korean language support: complete Korean text for the menu and SwitchU
+    Manager, a Korean 2-beolsik on-screen keyboard with live Hangul composition
+    and a Won key, and shared system font fallbacks for Korean and other CJK
+    text in the menu, tutorial and Manager.
+  * Wii U and Wii polish: both layouts use their own backgrounds and chrome,
+    hide the generic cursor ring, title capsule, play-time badge and action
+    hints, and animate selection and page slides smoothly.
+  * Layout, artwork and fixes: automatic sort moves every game and folder,
+    empty pages and folders are trimmed, animated wallpapers survive layout
+    changes, wide SteamGridDB searches fetch more resolutions, hero crossfades
+    no longer flash, cartridge focus rings fit the card, and Wii U arrow or
+    extra-controller pointer touches no longer open the wrong tile.
+
+Previous release (1.4.2-plus.5, 2026-12-22)
+-------------------------------------------
   * Switch HOME layout: one row of square tiles with empty placeholders,
     Switch-style top/bottom chrome, round shortcut buttons without labels, a
     white focus ring and the game name over the focused tile. Backgrounds work;
@@ -483,8 +520,8 @@ themes and icon packs are kept on the SD card.
 Personalization
 ---------------
   * Home layouts: Carousel, Shelf, Showcase, Poster Wall, Deck, Cover,
-    Metro, Grid, Flow, Fan and List. Minus or Change View cycles them; folders
-    keep their own grid/single-row layout.
+    Metro, Grid, Flow, Fan, List, Switch, Wii U and Wii (channels). Minus or
+    Change View cycles them; folders keep their own grid/single-row layout.
   * Home card: show or hide the focused game's bottom card in Style. Its card
     design is inspired by CardsNX by ad3333m.
   * Icons & Wallpaper: game order, HOME layout, icon corners, corner
@@ -613,12 +650,12 @@ Backgrounds
   drift speed and shapes.
 
 Launch Animations
-  Cold-launch transition (Zoom/Fade/Slide/Pulse), animation speed, motion
-  amount and fade-to-black time.
+  Cold-launch transition (Zoom/Fade/Slide/Pulse/Cartridge Flip/Cartridge
+  Insert), animation speed, motion amount and fade-to-black time.
 
 Icons & Wallpaper
   Game order (My order/A-Z/Recent), Recent games first, HOME layout (Carousel/Shelf/Showcase/
-  Poster Wall/Deck/Cover/Metro/Grid/Flow/Fan/List), icon corners, roundness, size,
+  Poster Wall/Deck/Cover/Metro/Grid/Flow/Fan/List/Switch/Wii U/Wii), icon corners, roundness, size,
   spacing, vignette, highlight
   and nudges; three layout preset slots with reset; All Apps columns (3-8)
   and rows (2-5).

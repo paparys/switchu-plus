@@ -79,6 +79,8 @@ public:
     }
     void onGridColumnsChange(IntCb cb)  { m_gridColumnsCb = std::move(cb); }
     void onGridRowsChange(IntCb cb)     { m_gridRowsCb = std::move(cb); }
+    void onWiiUGridColumnsChange(IntCb cb) { m_wiiuGridColumnsCb = std::move(cb); }
+    void onWiiUGridRowsChange(IntCb cb)    { m_wiiuGridRowsCb = std::move(cb); }
     void onAllAppsColumnsChange(IntCb cb) { m_allAppsColumnsCb = std::move(cb); }
     void onAllAppsRowsChange(IntCb cb)    { m_allAppsRowsCb = std::move(cb); }
     void onUiLanguageChange(StringCb cb) { m_uiLanguageCb = std::move(cb); }
@@ -369,6 +371,10 @@ public:
         m_gameTitleVisibilityCb = std::move(cb);
     }
     void onHideActionHintsChange(BoolCb cb) { m_hideActionHintsCb = std::move(cb); }
+    void onShowPointerChange(BoolCb cb) { m_showPointerCb = std::move(cb); }
+    void setShowPointerState(bool on) { m_showPointer = on; }
+    bool showPointer() const { return m_showPointer; }
+    void notifyShowPointer(bool on) { if (m_showPointerCb) m_showPointerCb(on); }
     void onHudScaleChange(IntCb cb) { m_hudScaleCb = std::move(cb); }
     void onClockScaleChange(IntCb cb) { m_clockScaleCb = std::move(cb); }
     void onClockNudgeXChange(IntCb cb) { m_clockNudgeXCb = std::move(cb); }
@@ -785,6 +791,7 @@ public:
         m_hideActionHints = hideHints;
         m_hudScale = std::clamp(scale, 70, 160);
     }
+    void setPointerState(bool on) { m_showPointer = on; }
     void setClockLayoutState(int nudgeX, int scale) {
         m_clockNudgeX = std::clamp(nudgeX, -25, 25);
         m_clockScale = std::clamp(scale, 70, 160);
@@ -909,6 +916,10 @@ public:
         m_gridColumns = std::clamp(columns, 1, 8);
         m_gridRows = std::clamp(rows, 1, 5);
     }
+    void setWiiUGridState(int columns, int rows) {
+        m_wiiuGridColumns = std::clamp(columns, 3, 6);
+        m_wiiuGridRows = std::clamp(rows, 2, 4);
+    }
     void setAllAppsLayoutState(int columns, int rows) {
         m_allAppsColumns = std::clamp(columns, 3, 8);
         m_allAppsRows = std::clamp(rows, 2, 5);
@@ -1001,6 +1012,8 @@ private:
     std::function<void(HomeLayoutPreset)> m_homeLayoutCb;
     IntCb m_gridColumnsCb;
     IntCb m_gridRowsCb;
+    IntCb m_wiiuGridColumnsCb;
+    IntCb m_wiiuGridRowsCb;
     IntCb m_allAppsColumnsCb;
     IntCb m_allAppsRowsCb;
     StringCb m_uiLanguageCb;
@@ -1081,6 +1094,8 @@ private:
     int m_shortcutGradientB = 9;
     bool m_shortcutFlushTop = false;
     BoolCb m_hideActionHintsCb;
+    BoolCb m_showPointerCb;
+    bool m_showPointer = true;
     IntCb m_hudScaleCb;
     bool m_hideActionHints = false;
     int m_hudScale = 100;
@@ -1215,6 +1230,8 @@ private:
     HomeLayoutPreset m_homeLayout = HomeLayoutPreset::Carousel;
     int m_gridColumns = 5;
     int m_gridRows = 3;
+    int m_wiiuGridColumns = 5;
+    int m_wiiuGridRows = 3;
     int m_allAppsColumns = 6;
     int m_allAppsRows = 3;
     std::string m_uiLanguageOverride = "auto";

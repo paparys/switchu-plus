@@ -5,6 +5,7 @@
 #include <switchu/sd_commit.hpp>
 #include "widgets/GlossyIcon.hpp"
 #include "widgets/CartridgeDraw.hpp"
+#include "widgets/BatteryDrawing.hpp"
 #include "widgets/HomeInfoCard.hpp"
 #include "widgets/FolderPalette.hpp"
 #include "PlaytimeStore.hpp"
@@ -13,6 +14,7 @@
 #include "themeshop/ThemeHttp.hpp"
 #include <nxui/core/Animation.hpp>
 #include <nxui/core/I18n.hpp>
+#include <nxui/core/SharedFonts.hpp>
 #include <nxui/core/Font.hpp>
 #include "DebugLog.hpp"
 #include "core/FrameProfiler.hpp"
@@ -43,6 +45,7 @@
 #include <filesystem>
 #include <nlohmann/json.hpp>
 #include <system_error>
+#include <functional>
 #include <tuple>
 #include <ctime>
 #include <random>
@@ -836,6 +839,8 @@ std::uint64_t WiiUMenuApp::leaveLayoutFingerprint() const {
     hash = mix(hash, m_config.sortLargeTiles ? 1ull : 0ull);
     hash = mix(hash, static_cast<std::uint64_t>(m_config.gridColumns));
     hash = mix(hash, static_cast<std::uint64_t>(m_config.gridRows));
+    hash = mix(hash, static_cast<std::uint64_t>(m_config.wiiuGridColumns));
+    hash = mix(hash, static_cast<std::uint64_t>(m_config.wiiuGridRows));
     hash = mix(hash, m_config.separatePortraitLayout ? 1ull : 0ull);
     hash = mix(hash, static_cast<std::uint64_t>(m_openFolderId));
     hash = mix(hash, static_cast<std::uint64_t>(m_model.count()));
@@ -1651,11 +1656,15 @@ void WiiUMenuApp::loadResources() {
         m_config.uiFontId, m_uiFontEntries, SD_ASSETS, bootThemeFontPath);
     if (fontPath.empty())
         fontPath = std::string(SD_ASSETS) + "/fonts/DejaVuSans.ttf";
-    if (m_fontNormal.load(app().gpu(), app().renderer(), fontPath, 24))
+    if (m_fontNormal.load(app().gpu(), app().renderer(), fontPath, 24)) {
         m_loadedRegularFontPath = fontPath;
+        nxui::shared_fonts::attachFallbacks(m_fontNormal);
+    }
     DebugLog::log("[init] loadResources: small font");
-    if (m_fontSmall.load(app().gpu(), app().renderer(), fontPath, 18))
+    if (m_fontSmall.load(app().gpu(), app().renderer(), fontPath, 18)) {
         m_loadedSmallFontPath = fontPath;
+        nxui::shared_fonts::attachFallbacks(m_fontSmall);
+    }
     DebugLog::log("[init] loadResources: icon font");
     m_fontIcons.load(app().gpu(), app().renderer(),
                      std::string(SD_ASSETS) + "/fonts/switch_icons.ttf", 24);
@@ -1678,6 +1687,7 @@ void WiiUMenuApp::loadResources() {
 
 void WiiUMenuApp::loadStaticTextures() {
     DebugLog::log("[init] loadResources: static textures");
+    loadPointerTextures();
     std::string gameCardPath = std::string(SD_ASSETS) + "/icons/default/gamecard.png";
     if (m_gameCardTex.loadFromFile(app().gpu(), app().renderer(), gameCardPath))
         m_loadedGameCardPath = gameCardPath;
@@ -1692,6 +1702,28 @@ void WiiUMenuApp::loadStaticTextures() {
                                          std::string(SD_ASSETS) + "/icons/default/widget_battery_joycon_right.png", 256);
     m_batteryProTex.loadFromFile(app().gpu(), app().renderer(),
                                  std::string(SD_ASSETS) + "/icons/default/widget_battery_pro.png", 256);
+}
+
+void WiiUMenuApp::loadPointerTextures() {
+    if (m_pointerTexturesLoaded)
+        return;
+    const std::string base = std::string(SD_ASSETS) + "/icons/default/";
+    auto loadPtr = [&](nxui::Texture& tex, const char* name) {
+        const std::string file = std::string("icons/default/") + name;
+        if (!tex.loadFromFile(app().gpu(), app().renderer(), base + name, 96)) {
+            tex.loadFromFile(app().gpu(), app().renderer(),
+                             std::string("romfs:/") + file, 96);
+        }
+    };
+    loadPtr(m_pointerTex, "pointer.png");
+    loadPtr(m_pointerPlayerTex[0], "pointer2.png");
+    loadPtr(m_pointerPlayerTex[1], "pointer3.png");
+    loadPtr(m_pointerPlayerTex[2], "pointer4.png");
+    loadPtr(m_pointerShadowTex, "pointer_shadow.png");
+    m_pointerTexturesLoaded = m_pointerTex.valid();
+    DebugLog::log("[init] pointer textures loaded=%d shadow=%d",
+                  m_pointerTex.valid() ? 1 : 0,
+                  m_pointerShadowTex.valid() ? 1 : 0);
 }
 
 void WiiUMenuApp::loadProfiles(bool loadImmediately) {
@@ -2001,6 +2033,7 @@ void WiiUMenuApp::applyConsoleBatteryStatus(int percent, bool charging) {
         || charging != m_consoleBatteryCharging;
     m_consoleBatteryPercent = percent;
     m_consoleBatteryCharging = charging;
+    m_consoleBatteryKnown = true;
     if (m_battery)
         m_battery->setBatteryStatus(static_cast<uint32_t>(percent), charging);
     if (m_switchHomeChrome)
@@ -2288,6 +2321,39 @@ WiiUMenuApp::GridLayoutMetrics WiiUMenuApp::computeGridLayoutMetrics(int cols,
     // IconGrid::setRowLayout makes each 1x1 tile fill its slot; this only has
     // to divide the safe area into bands.
     if (m_appLayoutMode == AppLayoutMode::Grid && m_openFolderId == 0
+        && m_homeLayout == HomeLayoutPreset::WiiU) {
+        // Wii U HOME: square glossy tiles with a narrow white gutter. The
+        // user can change the icon count (3..6 columns, 2..4 rows); the tiles
+        // scale to fit the same band so the wall always fills the screen.
+        GridLayoutMetrics wiiu;
+        const float gap = 20.f;
+        const nxui::Rect band = homeGridRect();
+        const float availW = std::max(120.f, band.width - 120.f);
+        const float availH = std::max(80.f, band.height - 12.f);
+        const float tileW = (availW - static_cast<float>(cols - 1) * gap)
+            / static_cast<float>(cols);
+        const float tileH = (availH - static_cast<float>(rows - 1) * gap)
+            / static_cast<float>(rows);
+        float tile = std::floor(std::min({tileW, tileH, 176.f}));
+        tile = std::clamp(tile, 72.f, 176.f);
+        wiiu.cellW = tile;
+        wiiu.cellH = tile;
+        wiiu.padX = gap;
+        wiiu.padY = gap;
+        return wiiu;
+    }
+    if (m_appLayoutMode == AppLayoutMode::Grid && m_openFolderId == 0
+        && m_homeLayout == HomeLayoutPreset::Wii) {
+        // Wii Menu: 4 x 3 wide channels, ~16:9 aspect, matching the real
+        // Wii channel wall (242 x 132 at 1280 x 720).
+        GridLayoutMetrics wii;
+        wii.cellW = 242.f;
+        wii.cellH = 132.f;
+        wii.padX = 20.f;
+        wii.padY = 16.f;
+        return wii;
+    }
+    if (m_appLayoutMode == AppLayoutMode::Grid && m_openFolderId == 0
         && m_homeLayout == HomeLayoutPreset::List
         && !m_layoutMetrics.isPortrait()) {
         GridLayoutMetrics list;
@@ -2354,6 +2420,11 @@ std::pair<int, int> WiiUMenuApp::folderViewDimensions(std::uint32_t folderId) co
     return {kPortraitCols, rows};
 }
 
+static std::vector<std::uint64_t> compactGridSlots(
+    const std::vector<std::uint64_t>& slots, int cols, int rows, int perPage,
+    const std::function<std::pair<int, int>(std::uint64_t)>& spanOf,
+    const std::function<bool(std::uint64_t)>& keep);
+
 void WiiUMenuApp::reflowHomeGrid() {
     if (!m_grid)
         return;
@@ -2361,7 +2432,20 @@ void WiiUMenuApp::reflowHomeGrid() {
     // Folder-aware models include synthetic entries which must never be sent
     // to the icon loader as application title IDs. Rebuild them through the
     // same composition path used at startup when grid dimensions change.
-    if (!m_allApps.empty() && m_openFolderId == 0) {
+    if (m_openFolderId != 0) {
+        std::uint64_t focused = 0;
+        if (auto* current = m_grid->focusManager().current();
+            current && current->tag() == "glossy_icon")
+            focused = static_cast<GlossyIcon*>(current)->titleId();
+        if (focused == 0) {
+            const int index = m_grid->focusedGlobalIndex();
+            if (index >= 0 && index < m_model.count())
+                focused = m_model.at(index).titleId;
+        }
+        applyDisplayModel(buildOpenFolderModel(m_openFolderId), focused, false);
+        return;
+    }
+    if (!m_allApps.empty()) {
         std::uint64_t focused = 0;
         if (auto* current = m_grid->focusManager().current();
             current && current->tag() == "glossy_icon")
@@ -2430,10 +2514,15 @@ void WiiUMenuApp::reflowHomeGrid() {
     const int cols = effectiveGridColumns();
     const int rows = effectiveGridRows();
     const int perPage = std::max(1, cols * rows);
-    int minSlots = std::max(perPage * kMinHomePages, (int)slots.size());
-    int roundedSlots = ((minSlots + perPage - 1) / perPage) * perPage;
-    if ((int)slots.size() < roundedSlots)
-        slots.resize(roundedSlots, 0);
+    slots = compactGridSlots(slots, cols, rows, perPage,
+        [&](std::uint64_t id) {
+            auto it = byId.find(id);
+            if (it == byId.end())
+                return std::pair<int, int>{1, 1};
+            return std::pair<int, int>{std::max(1, it->second.widgetColumns),
+                                       std::max(1, it->second.widgetRows)};
+        },
+        [&](std::uint64_t id) { return byId.count(id) > 0; });
 
     if (portraitLayoutDerived()) {
         m_derivedPortraitSlots = slots;
@@ -2448,8 +2537,40 @@ void WiiUMenuApp::reflowHomeGrid() {
         m_layoutDirty = true;
     }
 
+    std::vector<int> covered(slots.size(), -1);
+    for (int index = 0; index < static_cast<int>(slots.size()); ++index) {
+        auto found = byId.find(slots[static_cast<std::size_t>(index)]);
+        if (found == byId.end() || slots[static_cast<std::size_t>(index)] == 0)
+            continue;
+        const int spanColumns = std::clamp(
+            std::max(1, found->second.widgetColumns), 1, cols);
+        const int spanRows = std::clamp(
+            std::max(1, found->second.widgetRows), 1, rows);
+        if (spanColumns == 1 && spanRows == 1)
+            continue;
+        const int local = index % perPage;
+        if (local % cols + spanColumns > cols || local / cols + spanRows > rows)
+            continue;
+        covered[static_cast<std::size_t>(index)] = index;
+        for (int dy = 0; dy < spanRows; ++dy)
+            for (int dx = 0; dx < spanColumns; ++dx) {
+                const int cell = index + dy * cols + dx;
+                if (cell != index && cell < static_cast<int>(slots.size()) &&
+                    covered[static_cast<std::size_t>(cell)] < 0)
+                    covered[static_cast<std::size_t>(cell)] = index;
+            }
+    }
+
     GridModel rebuiltModel;
-    for (uint64_t tid : slots) {
+    for (int index = 0; index < static_cast<int>(slots.size()); ++index) {
+        if (covered[static_cast<std::size_t>(index)] >= 0 &&
+            covered[static_cast<std::size_t>(index)] != index) {
+            AppEntry continuation;
+            continuation.kind = GridEntryKind::WidgetContinuation;
+            rebuiltModel.addEntry(std::move(continuation));
+            continue;
+        }
+        const uint64_t tid = slots[static_cast<std::size_t>(index)];
         if (tid == 0) {
             rebuiltModel.addEntry(AppEntry{});
             continue;
@@ -2871,6 +2992,11 @@ switchu::widgets::WidgetSize WiiUMenuApp::gameGridSize(
     // A list reads as rows, so per-game large spans would break the column.
     if (m_openFolderId == 0 && m_homeLayout == HomeLayoutPreset::List)
         return {1, 1};
+    // Wii U HOME is a uniform 5x3 grid of square tiles.
+    if (m_openFolderId == 0
+        && (m_homeLayout == HomeLayoutPreset::WiiU
+            || m_homeLayout == HomeLayoutPreset::Wii))
+        return {1, 1};
 
     const auto found = m_gameSizes.find(titleId);
     auto size = found == m_gameSizes.end() ? switchu::widgets::WidgetSize{1, 1}
@@ -2959,6 +3085,7 @@ float WiiUMenuApp::homeTileAspectFor(std::uint64_t titleId) const {
                                                    && preferFanPosters()
                                                    ? 2.f / 3.f : 1.f;
         case HomeLayoutPreset::Switch:     return 1.f;
+        case HomeLayoutPreset::Wii:        return 254.f / 144.f;
         case HomeLayoutPreset::Grid:       return 1.f;
         case HomeLayoutPreset::Carousel:
         default:                           return gameAspectRatioFor(titleId);
@@ -2980,6 +3107,73 @@ void WiiUMenuApp::applyGameAspect(std::uint64_t titleId) {
 
 void WiiUMenuApp::applyMenuLayoutToPending(std::vector<PendingApp>& apps) {
     composeRootPending(apps);
+}
+
+// Pack non-empty HOME slots into reading order, keeping multi-cell spans and
+// page rows intact. Trailing empty pages are trimmed so no blank page exists;
+// the result always holds at least one page.
+static std::vector<std::uint64_t> compactGridSlots(
+    const std::vector<std::uint64_t>& slots, int cols, int rows, int perPage,
+    const std::function<std::pair<int, int>(std::uint64_t)>& spanOf,
+    const std::function<bool(std::uint64_t)>& keep) {
+    cols = std::max(1, cols);
+    rows = std::max(1, rows);
+    perPage = std::max(1, cols * rows);
+    std::vector<std::uint64_t> result(static_cast<std::size_t>(perPage), 0);
+    std::vector<unsigned char> used(static_cast<std::size_t>(perPage), 0);
+    auto fitsAt = [&](std::size_t index, int spanColumns, int spanRows) {
+        const int local = static_cast<int>(index % static_cast<std::size_t>(perPage));
+        const int column = local % cols;
+        const int row = local / cols;
+        if (column + spanColumns > cols || row + spanRows > rows)
+            return false;
+        for (int dy = 0; dy < spanRows; ++dy) {
+            for (int dx = 0; dx < spanColumns; ++dx) {
+                const std::size_t cell = index +
+                    static_cast<std::size_t>(dy * cols + dx);
+                if (cell >= used.size() || used[cell])
+                    return false;
+            }
+        }
+        return true;
+    };
+    std::size_t lastUsed = 0;
+    bool any = false;
+    for (const std::uint64_t id : slots) {
+        if (id == 0 || !keep(id))
+            continue;
+        auto span = spanOf(id);
+        const int spanColumns = std::clamp(span.first, 1, cols);
+        const int spanRows = std::clamp(span.second, 1, rows);
+        bool placed = false;
+        for (std::size_t page = 0; !placed; ++page) {
+            const std::size_t pageStart = page * static_cast<std::size_t>(perPage);
+            if (pageStart + static_cast<std::size_t>(perPage) > result.size()) {
+                result.resize(pageStart + static_cast<std::size_t>(perPage), 0);
+                used.resize(result.size(), 0);
+            }
+            for (int local = 0; local < perPage; ++local) {
+                const std::size_t index = pageStart + static_cast<std::size_t>(local);
+                if (!fitsAt(index, spanColumns, spanRows))
+                    continue;
+                result[index] = id;
+                for (int dy = 0; dy < spanRows; ++dy)
+                    for (int dx = 0; dx < spanColumns; ++dx) {
+                        const std::size_t cell = index +
+                            static_cast<std::size_t>(dy * cols + dx);
+                        used[cell] = 1;
+                        lastUsed = std::max(lastUsed, cell);
+                    }
+                any = true;
+                placed = true;
+                break;
+            }
+        }
+    }
+    const int pages = any
+        ? static_cast<int>(lastUsed / static_cast<std::size_t>(perPage)) + 1 : 1;
+    result.resize(static_cast<std::size_t>(pages * perPage), 0);
+    return result;
 }
 
 void WiiUMenuApp::composeRootPending(std::vector<PendingApp>& apps) {
@@ -3179,10 +3373,17 @@ void WiiUMenuApp::composeRootPending(std::vector<PendingApp>& apps) {
         placed.insert(itemId);
     }
 
-    int minSlots = std::max(perPage * kMinHomePages, (int)slots.size());
-    int roundedSlots = ((minSlots + perPage - 1) / perPage) * perPage;
-    if ((int)slots.size() < roundedSlots)
-        slots.resize(roundedSlots, 0);
+    slots = compactGridSlots(slots, cols, rows, perPage,
+        [&](std::uint64_t id) {
+            auto it = byId.find(id);
+            if (it == byId.end())
+                return std::pair<int, int>{1, 1};
+            return std::pair<int, int>{std::max(1, it->second.widgetColumns),
+                                       std::max(1, it->second.widgetRows)};
+        },
+        [&](std::uint64_t id) {
+            return byId.count(id) > 0 && hiddenWidgetIds.count(id) == 0;
+        });
 
     std::vector<int> coveredBy(slots.size(), -1);
     if (m_appLayoutMode == AppLayoutMode::Grid) {
@@ -3507,20 +3708,17 @@ GridModel WiiUMenuApp::buildRootFolderModel() {
                m_appLayoutMode == AppLayoutMode::Grid) {
         const int columns = effectiveGridColumns();
         const int gridRows = effectiveGridRows();
-        // With sortLargeTiles, applications that use a bigger tile also join
-        // the order instead of staying anchored where they were placed.
-        const bool sortLarge = m_config.sortLargeTiles;
-        projected.assign(m_layoutSlots.size(), 0);
-        std::vector<bool> reserved(m_layoutSlots.size(), false);
+        // Automatic order sorts every game and folder icon, whatever its tile
+        // size. Widgets stay anchored and apps/folders fill around them.
+        projected.assign(layoutForView.size(), 0);
+        std::vector<bool> reserved(layoutForView.size(), false);
 
         for (std::size_t index = 0; index < layoutForView.size(); ++index) {
             const auto stored = layoutForView[index];
             const auto found = entries.find(stored);
-            const bool movableApplication = found != entries.end() &&
-                found->second.isApplication() &&
-                (sortLarge || (found->second.widgetColumns == 1 &&
-                               found->second.widgetRows == 1));
-            if (stored == 0 || found == entries.end() || movableApplication)
+            const bool movableIcon = found != entries.end() &&
+                (found->second.isApplication() || found->second.isFolder());
+            if (stored == 0 || found == entries.end() || movableIcon)
                 continue;
             projected[index] = stored;
             const int spanColumns = std::max(1, found->second.widgetColumns);
@@ -3543,9 +3741,7 @@ GridModel WiiUMenuApp::buildRootFolderModel() {
         std::vector<std::uint64_t> applications;
         applications.reserve(entries.size());
         for (const auto& pair : entries) {
-            if (pair.second.isApplication() &&
-                (sortLarge || (pair.second.widgetColumns == 1 &&
-                               pair.second.widgetRows == 1)))
+            if (pair.second.isApplication() || pair.second.isFolder())
                 applications.push_back(pair.first);
         }
         std::sort(applications.begin(), applications.end(),
@@ -3580,8 +3776,8 @@ GridModel WiiUMenuApp::buildRootFolderModel() {
             return leftTitle.size() < rightTitle.size();
         });
 
-        if (sortLarge) {
-            // First fit: each application takes the first spot where its whole
+        {
+            // First fit: each icon takes the first spot where its whole
             // tile fits inside one page; new pages are appended when needed.
             auto fitsAt = [&](std::size_t index, int spanColumns, int spanRows) {
                 const int local = static_cast<int>(index % static_cast<std::size_t>(perPage));
@@ -3614,13 +3810,6 @@ GridModel WiiUMenuApp::buildRootFolderModel() {
                     break;
                 }
             }
-        } else {
-            std::size_t next = 0;
-            for (std::size_t index = 0;
-                 index < projected.size() && next < applications.size(); ++index) {
-                if (!reserved[index]) projected[index] = applications[next++];
-            }
-            while (next < applications.size()) projected.push_back(applications[next++]);
         }
     }
     // Recent-first on a single row uses the same swap pass as Grid, so the
@@ -3642,7 +3831,8 @@ GridModel WiiUMenuApp::buildRootFolderModel() {
         std::vector<std::uint64_t> apps;
         for (std::size_t i = 0; i < projected.size(); ++i) {
             const auto found = entries.find(projected[i]);
-            if (found != entries.end() && found->second.isApplication()) {
+            if (found != entries.end() &&
+                (found->second.isApplication() || found->second.isFolder())) {
                 appCells.push_back(i);
                 apps.push_back(projected[i]);
             }
@@ -3678,7 +3868,28 @@ GridModel WiiUMenuApp::buildRootFolderModel() {
         for (std::size_t i = 0; i < appCells.size() && i < apps.size(); ++i)
             projected[appCells[i]] = apps[i];
     }
-    const auto& displaySlots = projected.empty() ? m_layoutSlots : projected;
+    std::vector<std::uint64_t> displaySlots =
+        projected.empty() ? layoutForView : projected;
+    displaySlots = compactGridSlots(displaySlots, columns, rows, perPage,
+        [&](std::uint64_t id) {
+            auto it = entries.find(id);
+            if (it == entries.end())
+                return std::pair<int, int>{1, 1};
+            return std::pair<int, int>{std::max(1, it->second.widgetColumns),
+                                       std::max(1, it->second.widgetRows)};
+        },
+        [&](std::uint64_t id) {
+            if (entries.find(id) == entries.end())
+                return false;
+            if (switchu::widgets::isWidgetTitleId(id)) {
+                const auto* widget = m_widgetStore.find(
+                    switchu::widgets::widgetIdFromTitleId(id));
+                if (widget && switchu::widgets::supportedSizes(
+                        widget->type, m_appLayoutMode).empty())
+                    return false;
+            }
+            return true;
+        });
 
     std::vector<int> coveredBy(displaySlots.size(), -1);
     if (m_appLayoutMode == AppLayoutMode::Grid) {
@@ -3779,12 +3990,10 @@ GridModel WiiUMenuApp::buildOpenFolderModel(std::uint32_t folderId) const {
         return model;
     const auto [folderCols, folderRows] = folderGridDimensions(folderId);
     const int perPage = std::max(1, folderCols * folderRows);
-    const int occupied = (static_cast<int>(folder->titleIds.size()) + perPage - 1) /
-                         perPage;
-    const int pages = std::clamp(std::max(folder->pageCount, occupied),
-                                 1, switchu::folders::kMaxFolderPages);
     std::vector<std::uint64_t> slots = folder->titleIds;
-    if (m_config.alphaOrder) {
+    slots.erase(std::remove(slots.begin(), slots.end(), std::uint64_t{0}),
+                slots.end());
+    if (m_config.alphaOrder || m_config.sortMode == 1) {
         auto titleOf = [this](std::uint64_t id) -> const std::string& {
             static const std::string empty;
             for (const auto& candidate : m_allApps)
@@ -3806,7 +4015,16 @@ GridModel WiiUMenuApp::buildOpenFolderModel(std::uint32_t folderId) const {
             return leftTitle.size() < rightTitle.size();
         });
     }
-    slots.resize(static_cast<std::size_t>(pages * perPage), 0);
+    slots.erase(std::remove_if(slots.begin(), slots.end(),
+        [&](std::uint64_t id) {
+            return std::find_if(m_allApps.begin(), m_allApps.end(),
+                [id](const AppEntry& app) { return app.titleId == id; })
+                == m_allApps.end();
+        }), slots.end());
+    const int pages = std::clamp(
+        (static_cast<int>(slots.size()) + perPage - 1) / perPage,
+        1, switchu::folders::kMaxFolderPages);
+    slots.resize(static_cast<std::size_t>(pages) * perPage, 0);
     std::vector<int> coveredBy(slots.size(), -1);
     std::unordered_map<int, AppEntry> anchors;
 
@@ -3957,6 +4175,9 @@ void WiiUMenuApp::completeDisplayModelApply(
     m_grid->setFanPreset(fanHome);
     m_grid->setSwitchPreset(m_openFolderId == 0
         && m_homeLayout == HomeLayoutPreset::Switch);
+    m_grid->setWiiPreset(m_appLayoutMode == AppLayoutMode::Grid
+        && m_openFolderId == 0
+        && m_homeLayout == HomeLayoutPreset::Wii);
     m_grid->setRowLayout(m_openFolderId == 0
         && m_appLayoutMode == AppLayoutMode::Grid
         && m_homeLayout == HomeLayoutPreset::List
@@ -4000,7 +4221,9 @@ void WiiUMenuApp::completeDisplayModelApply(
     // the edge columns are free to flip the page instead. Single-row never
     // pages — leave edge actions off or Grid→line morph keeps stale DRight.
     const bool inFolder = (m_openFolderId != 0);
-    m_grid->setEdgePaging(inFolder && m_appLayoutMode == AppLayoutMode::Grid);
+    m_grid->setEdgePaging((inFolder || wiiuHomeLayoutActive()
+                           || wiiHomeLayoutActive())
+                          && m_appLayoutMode == AppLayoutMode::Grid);
     m_grid->setSlideTransition(m_config.pageTransitionMode == 0);
     m_grid->setLayoutMode(m_appLayoutMode, morphLayout);
     m_grid->setRect(homeGridRect());
@@ -4401,7 +4624,10 @@ void WiiUMenuApp::startNextGameArtworkDecode() {
     auto state = std::make_shared<GameArtworkDecodeState>();
     state->titleId = titleId;
     const auto size = gameGridSize(titleId, AppLayoutMode::Grid);
-    state->wantWide = switchu::widgets::isLandscapeWideGameTile(size);
+    const bool wiiChannelFace = m_appLayoutMode == AppLayoutMode::Grid
+        && m_openFolderId == 0 && m_homeLayout == HomeLayoutPreset::Wii;
+    state->wantWide = switchu::widgets::isLandscapeWideGameTile(size)
+        || wiiChannelFace;
     state->wantTall = switchu::widgets::isTallPosterGameTile(size);
     m_gameArtworkDecode = state;
     const std::string heroPath = SteamGridDbManager::heroPath(titleId);
@@ -4466,7 +4692,10 @@ void WiiUMenuApp::syncGameArtworkTextures(std::uint64_t titleId) {
             continue;
         const int cols = icon->gridSpanColumns();
         const int rows = icon->gridSpanRows();
-        const bool wide = switchu::widgets::isLandscapeWideGameTile(cols, rows);
+        const bool wiiChannelFace = m_appLayoutMode == AppLayoutMode::Grid
+            && m_openFolderId == 0 && m_homeLayout == HomeLayoutPreset::Wii;
+        const bool wide = switchu::widgets::isLandscapeWideGameTile(cols, rows)
+            || wiiChannelFace;
         const bool tall = switchu::widgets::isTallPosterGameTile(cols, rows);
         if (icon->entryKind() == GridEntryKind::Folder) {
             // Folder faces keep style chrome — attach as inset cover, not a
@@ -4946,6 +5175,8 @@ void WiiUMenuApp::syncWidgetPageAssets() {
 
     const auto& icons = m_grid->allIcons();
     const bool dynamicLine = m_appLayoutMode == AppLayoutMode::DynamicLine;
+    const bool wiiChannelFace = m_appLayoutMode == AppLayoutMode::Grid
+        && m_openFolderId == 0 && m_homeLayout == HomeLayoutPreset::Wii;
     const int page = dynamicLine
         ? std::max(0, m_grid->focusedGlobalIndex())
         : m_grid->currentPage();
@@ -5003,7 +5234,8 @@ void WiiUMenuApp::syncWidgetPageAssets() {
                         continue;
                     const int cols = icon->gridSpanColumns();
                     const int rows = icon->gridSpanRows();
-                    const bool wide = switchu::widgets::isLandscapeWideGameTile(cols, rows);
+                    const bool wide = switchu::widgets::isLandscapeWideGameTile(cols, rows)
+                        || wiiChannelFace;
                     const bool tall = switchu::widgets::isTallPosterGameTile(cols, rows);
                     if (!wide && !tall)
                         continue;
@@ -5081,6 +5313,27 @@ void WiiUMenuApp::syncWidgetPageAssets() {
         // changes therefore never decode a GIF in the middle of the slide.
         markPage(page - 1, false);
         markPage(page + 1, false);
+        if (wiiChannelFace) {
+            // The Wii channel wall shows one clipped column from each
+            // neighbouring page, so those tiles count as visible and fetch
+            // their channel artwork together with the current page.
+            const int cols = std::max(1, m_grid->columns());
+            const int rows = std::max(1, m_grid->rowsPerPage());
+            const auto markPeekColumn = [&](int wantedPage, int col) {
+                if (wantedPage < 0 || wantedPage >= totalPages)
+                    return;
+                const int pageStart = wantedPage * perPage;
+                for (int row = 0; row < rows; ++row) {
+                    const int index = pageStart + row * cols + col;
+                    if (index < 0 || index >= static_cast<int>(icons.size()))
+                        continue;
+                    keep[static_cast<std::size_t>(index)] = true;
+                    current[static_cast<std::size_t>(index)] = true;
+                }
+            };
+            markPeekColumn(page - 1, cols - 1);
+            markPeekColumn(page + 1, 0);
+        }
         // A page jump can be wider than one page. Keep the page that is still
         // sliding out so eviction cannot blank the outgoing half of the
         // transition.
@@ -5103,9 +5356,11 @@ void WiiUMenuApp::syncWidgetPageAssets() {
         const int cols = icon->gridSpanColumns();
         const int rows = icon->gridSpanRows();
         // 2x1 / 4x2 landscape + 2x3 tall tiles own dedicated GPU art
-        // (applications and multi-cell folder faces).
+        // (applications and multi-cell folder faces). Wii channel tiles also
+        // use the landscape gridWide/hero face even at 1x1.
         if (!switchu::widgets::isLandscapeWideGameTile(cols, rows)
-            && !switchu::widgets::isTallPosterGameTile(cols, rows))
+            && !switchu::widgets::isTallPosterGameTile(cols, rows)
+            && !wiiChannelFace)
             continue;
         if (current[i]) {
             currentGameArtwork.insert(icon->titleId());
@@ -5169,7 +5424,8 @@ void WiiUMenuApp::syncWidgetPageAssets() {
                 continue;
             const int cols = icon->gridSpanColumns();
             const int rows = icon->gridSpanRows();
-            if (!switchu::widgets::isLandscapeWideGameTile(cols, rows)) {
+            if (!switchu::widgets::isLandscapeWideGameTile(cols, rows)
+                && !wiiChannelFace) {
                 // A span change (2x1 -> portrait) must drop the wide face too.
                 icon->setWideGameTextures(nullptr, nullptr);
                 continue;
@@ -5669,8 +5925,7 @@ std::string WiiUMenuApp::sortModeLabel() const {
 }
 
 void WiiUMenuApp::cycleSortMode() {
-    if (m_editMode || m_openFolderId != 0 ||
-        m_appLayoutMode == AppLayoutMode::DynamicLine)
+    if (m_editMode || m_openFolderId != 0)
         return;
     m_config.sortMode = (m_config.sortMode + 1) % 3;
     m_config.save();
@@ -5805,7 +6060,52 @@ void WiiUMenuApp::configureDynamicLineNavigation(bool animateSidebar) {
     }
 
     if (!dynamicLine) {
-        m_sidebar.setDynamicLineDownAction({});
+        if (wiiuHomeLayoutActive() || wiiHomeLayoutActive()) {
+            m_sidebar.setDynamicLineDownAction({});
+            m_sidebar.setDynamicLineUpAction([this]() {
+                if (!m_grid || m_navigator.route() != switchu::navigation::Route::Home)
+                    return;
+                // Return to the grid tile that had focus before the shortcut
+                // row, not to the shortcut button that still owns focus.
+                nxui::Widget* target = nullptr;
+                auto* appCur = focusManager().current();
+                if (appCur && appCur->tag() == "glossy_icon"
+                    && isCurrentFocusableWidget(appCur))
+                    target = appCur;
+                if (!target) {
+                    auto* gridCur = m_grid->focusManager().current();
+                    if (gridCur && gridCur->tag() == "glossy_icon"
+                        && isCurrentFocusableWidget(gridCur))
+                        target = gridCur;
+                }
+                if (target)
+                    focusManager().setFocus(target);
+                else
+                    focusHomeGridFallback();
+            });
+            m_grid->setGridSideTargets({}, {});
+            if (wiiuHomeLayoutActive()) {
+                // Wii U shortcuts are the bottom row: DOWN from the last grid
+                // row lands on the first visible shortcut, then LEFT/RIGHT
+                // moves along the row and UP returns to the grid.
+                auto firstVisible = [](auto& list) -> nxui::Widget* {
+                    for (auto& button : list) {
+                        if (button && button->isVisible())
+                            return button.get();
+                    }
+                    return nullptr;
+                };
+                nxui::Widget* shortcutFirst =
+                    firstVisible(m_sidebar.leftButtons());
+                if (!shortcutFirst)
+                    shortcutFirst = firstVisible(m_sidebar.rightButtons());
+                if (!shortcutFirst)
+                    shortcutFirst = firstVisible(m_sidebar.pinButtons());
+                m_grid->setDynamicLineDownTarget(shortcutFirst);
+            }
+        } else {
+            m_sidebar.setDynamicLineDownAction({});
+        }
         wireProfileLockNavigation();
         return;
     }
@@ -6423,6 +6723,8 @@ void WiiUMenuApp::applyHomeLayoutTilePresentation() {
         && !m_layoutMetrics.isPortrait();
     const bool fanHome = fanHomeActive();
     const bool switchHome = !inFolder && m_homeLayout == HomeLayoutPreset::Switch;
+    const bool wiiuHome = !inFolder && m_homeLayout == HomeLayoutPreset::WiiU;
+    const bool wiiHome = !inFolder && m_homeLayout == HomeLayoutPreset::Wii;
 
     const auto& icons = m_grid->allIcons();
     const auto& entries = m_model.entries();
@@ -6437,6 +6739,8 @@ void WiiUMenuApp::applyHomeLayoutTilePresentation() {
         icon->setArtworkFullBleed(false);
         icon->setTitleOverlay(false);
         icon->setSwitchTile(false);
+        icon->setWiiUTile(false);
+        icon->setWiiChannel(false);
         icon->setCartridgeStyle(false);
         // List rows are full-width: the focus pop widened them far past the
         // selection ring. The ring alone is the focus cue for these rows.
@@ -6444,7 +6748,9 @@ void WiiUMenuApp::applyHomeLayoutTilePresentation() {
             && !(line && !inFolder
                 && m_homeLayout == HomeLayoutPreset::Flow));
         // Reused widgets can still carry a span from the previous preset.
-        if (index < entries.size()) {
+        if (wiiuHome || wiiHome) {
+            icon->setGridSpan(1, 1);
+        } else if (index < entries.size()) {
             const auto& entry = entries[index];
             if (entry.kind == GridEntryKind::Widget) {
                 icon->setGridSpan(std::max(1, entry.widgetColumns),
@@ -6494,11 +6800,31 @@ void WiiUMenuApp::applyHomeLayoutTilePresentation() {
                         icon->setArtworkFullBleed(true);
                         icon->setSwitchTile(true);
                     }
+                } else if (wiiuHome) {
+                    icon->setPosterFrame(false);
+                    icon->setAspectRatio(1.f);
+                    icon->setArtworkFullBleed(true);
+                    icon->setWiiUTile(true);
+                } else if (wiiHome) {
+                    icon->setPosterFrame(false);
+                    icon->setAspectRatio(254.f / 144.f);
+                    icon->setArtworkFullBleed(true);
+                    icon->setWiiChannel(true);
+                    icon->setShowPlaytimeBadge(false);
                 }
             }
         } else if (icon->entryKind() == GridEntryKind::Folder) {
             if (fanHome) {
                 applyFanPresentation(*icon);
+            } else if (wiiuHome) {
+                icon->setPosterFrame(false);
+                icon->setAspectRatio(1.f);
+                icon->setWiiUTile(true);
+            } else if (wiiHome) {
+                icon->setPosterFrame(false);
+                icon->setAspectRatio(254.f / 144.f);
+                icon->setArtworkFullBleed(false);
+                icon->setWiiChannel(true);
             } else {
                 icon->setPosterFrame(posterWall || posterCover
                                      || (line && preferSingleRowPosters()));
@@ -6508,11 +6834,27 @@ void WiiUMenuApp::applyHomeLayoutTilePresentation() {
         } else if (icon->entryKind() == GridEntryKind::Widget) {
             if (fanHome) {
                 applyFanPresentation(*icon);
+            } else if (wiiuHome) {
+                icon->setPosterFrame(false);
+                icon->setAspectRatio(1.f);
+                icon->setWiiUTile(true);
+            } else if (wiiHome) {
+                icon->setPosterFrame(false);
+                icon->setAspectRatio(254.f / 144.f);
+                icon->setArtworkFullBleed(false);
+                icon->setWiiChannel(true);
             } else {
                 const bool poster = line && preferSingleRowPosters();
                 icon->setPosterFrame(poster);
                 icon->setAspectRatio(poster ? 2.f / 3.f : 1.f);
             }
+        } else if (wiiuHome && icon->entryKind() == GridEntryKind::Empty) {
+            icon->setPosterFrame(false);
+            icon->setAspectRatio(1.f);
+            icon->setWiiUTile(true);
+        } else if (wiiHome && icon->entryKind() == GridEntryKind::Empty) {
+            icon->setAspectRatio(254.f / 144.f);
+            icon->setWiiChannel(true);
         }
     }
 
@@ -6532,11 +6874,19 @@ void WiiUMenuApp::setHomeLayoutPreset(HomeLayoutPreset preset) {
     if (m_layoutTransition.kind != LayoutTransitionKind::Idle)
         return;
 
-    const HomeLayoutGeometry geometry = homeLayoutGeometry(preset);
+    // Wii U keeps its own saved page size so changing the icon count survives
+    // layout switches and restarts. Other presets keep their fixed geometry.
+    const HomeLayoutGeometry geometry = (preset == HomeLayoutPreset::WiiU)
+        ? HomeLayoutGeometry{std::clamp(m_config.wiiuGridColumns, 3, 6),
+                             std::clamp(m_config.wiiuGridRows, 2, 4)}
+        : homeLayoutGeometry(preset);
     const AppLayoutMode mode = homeLayoutIsGrid(preset)
         ? AppLayoutMode::Grid : AppLayoutMode::DynamicLine;
-    const bool geometryChanged = m_config.gridColumns != geometry.columns
-        || m_config.gridRows != geometry.rows;
+    const bool geometryChanged = preset == HomeLayoutPreset::WiiU
+        ? (m_config.wiiuGridColumns != geometry.columns
+           || m_config.wiiuGridRows != geometry.rows)
+        : (m_config.gridColumns != geometry.columns
+           || m_config.gridRows != geometry.rows);
     const bool modeChanged = m_appLayoutMode != mode
         || (m_grid && m_grid->layoutMode() != mode);
     if (m_homeLayout == preset && m_config.homeLayout == preset
@@ -6548,15 +6898,23 @@ void WiiUMenuApp::setHomeLayoutPreset(HomeLayoutPreset preset) {
     m_appLayoutMode = mode;
     m_config.homeLayout = preset;
     m_config.appLayoutMode = mode;
-    m_config.gridColumns = geometry.columns;
-    m_config.gridRows = geometry.rows;
+    if (preset != HomeLayoutPreset::WiiU) {
+        m_config.gridColumns = geometry.columns;
+        m_config.gridRows = geometry.rows;
+    }
     syncLayoutFlipState();
 
+    // Force the widget/game-artwork pass to reload for the new tile faces,
+    // including the wide channel art used by the Wii preset.
+    m_widgetAssetPage = -1;
+    m_widgetAssetKeepScratch.clear();
+    m_widgetAssetsWereSliding = false;
     if (m_grid) {
         m_grid->setLayoutMode(mode, false);
         m_grid->setFlowPreset(preset == HomeLayoutPreset::Flow);
         m_grid->setFanPreset(preset == HomeLayoutPreset::Fan);
         m_grid->setSwitchPreset(preset == HomeLayoutPreset::Switch);
+        m_grid->setWiiPreset(preset == HomeLayoutPreset::Wii);
         m_grid->setRowLayout(preset == HomeLayoutPreset::List
                              && !m_layoutMetrics.isPortrait());
         // Reuse the existing tiles: only geometry, aspect and poster selection
@@ -6573,6 +6931,7 @@ void WiiUMenuApp::setHomeLayoutPreset(HomeLayoutPreset preset) {
     if (m_settings) {
         m_settings->setHomeLayoutState(preset);
         m_settings->setGridLayoutState(geometry.columns, geometry.rows);
+        m_settings->setWiiUGridState(m_config.wiiuGridColumns, m_config.wiiuGridRows);
     }
     if (m_themeShop)
         m_themeShop->setSortLargeTilesAvailable(homeLayoutSupportsLargeTiles());
@@ -6581,6 +6940,10 @@ void WiiUMenuApp::setHomeLayoutPreset(HomeLayoutPreset preset) {
     // shortcut row and settings/overlay palette together.
     applyTheme();
     syncSwitchPresentation();
+    // Re-assert the animated/GIF wallpaper after the layout change. A non-forced
+    // reload is a no-op while it is playing and restores it if the new layout's
+    // tile artwork left the background slot without one.
+    reloadAnimatedWallpaper(false);
 
     // Keep the same non-blocking config-write path as the old layout toggle.
     requestConfigSave();
@@ -6633,6 +6996,14 @@ void WiiUMenuApp::setHomeLayoutPreset(HomeLayoutPreset preset) {
         case HomeLayoutPreset::Switch:
             key = "accessibility.layout.switch";
             fallback = "Switch layout";
+            break;
+        case HomeLayoutPreset::WiiU:
+            key = "accessibility.layout.wiiu";
+            fallback = "Wii U layout";
+            break;
+        case HomeLayoutPreset::Wii:
+            key = "accessibility.layout.wii";
+            fallback = "Wii layout";
             break;
         case HomeLayoutPreset::Carousel:
         default:
@@ -7471,7 +7842,10 @@ void WiiUMenuApp::beginApplicationLaunch(const nxui::Rect& frame,
             m_discord.beginShutdown();
             // Settings may have been constructed after the widget, so apply the
             // persisted launch look at the moment of use as well as live.
-            m_launchAnim->setStyle(m_config.launchAnimationStyle);
+            const int launchStyle = ((!m_config.cartridgeIcons || posterIconsEnabled())
+                                     && m_config.launchAnimationStyle >= 4)
+                ? 0 : m_config.launchAnimationStyle;
+            m_launchAnim->setStyle(launchStyle);
             m_launchAnim->setSpeedPct(m_config.launchAnimationSpeed);
             m_launchAnim->setIntensityPct(m_config.launchAnimationIntensity);
             m_launchAnim->setFadeMs(m_config.launchAnimationFadeMs);
@@ -8672,6 +9046,9 @@ void WiiUMenuApp::buildGrid() {
     m_grid->setFanPreset(m_homeLayout == HomeLayoutPreset::Fan);
     m_grid->setSwitchPreset(m_homeLayout == HomeLayoutPreset::Switch &&
                             m_openFolderId == 0);
+    m_grid->setWiiPreset(m_appLayoutMode == AppLayoutMode::Grid
+                         && m_homeLayout == HomeLayoutPreset::Wii
+                         && m_openFolderId == 0);
     m_grid->setRowLayout(m_appLayoutMode == AppLayoutMode::Grid
                          && m_homeLayout == HomeLayoutPreset::List
                          && !m_layoutMetrics.isPortrait());
@@ -9130,6 +9507,7 @@ void WiiUMenuApp::buildGrid() {
                 m_themeShop->hide();
             m_settings->setHomeLayoutState(m_config.homeLayout);
             m_settings->setGridLayoutState(m_config.gridColumns, m_config.gridRows);
+            m_settings->setWiiUGridState(m_config.wiiuGridColumns, m_config.wiiuGridRows);
             m_settings->rebuildCurrentTab();
             m_settings->show();
             focusManager().setFocus(m_settings.get());
@@ -10196,6 +10574,13 @@ void WiiUMenuApp::finalizeRefresh() {
 
 void WiiUMenuApp::onUpdate(float dt) {
     perf::tick(dt);
+    // Wii U HOME never shows the generic menu clock. The Wii U top bar is
+    // owned by its own overlay (page dots, arrows, battery) and has no clock.
+    if (m_clock && m_homeLayout == HomeLayoutPreset::WiiU && m_clock->isVisible())
+        m_clock->setVisible(false);
+    m_homeUiTime += std::max(0.f, dt);
+    if (m_homeUiTime > 1000.f)
+        m_homeUiTime = std::fmod(m_homeUiTime, 1000.f);
     if (m_switchHomeChrome) {
         m_switchHomeChrome->setTimeText(m_clock ? m_clock->timeText() : std::string());
         m_switchHomeChrome->setBattery(m_consoleBatteryPercent, m_consoleBatteryCharging);
@@ -10238,6 +10623,7 @@ void WiiUMenuApp::onUpdate(float dt) {
         m_lockScreen->tickRelease(dt);
 
     onUpdateAwake(dt);
+    updateHomePointers(dt);
 }
 
 void WiiUMenuApp::enterSystemSleep() {
@@ -10580,10 +10966,14 @@ void WiiUMenuApp::applyUiFont() {
     // Font::load retires the old glyph textures through the deferred queue.
     const bool normalLoaded = m_fontNormal.load(gpu, ren, path, 24);
     const bool smallLoaded = m_fontSmall.load(gpu, ren, path, 18);
-    if (normalLoaded)
+    if (normalLoaded) {
         m_loadedRegularFontPath = path;
-    if (smallLoaded)
+        nxui::shared_fonts::attachFallbacks(m_fontNormal);
+    }
+    if (smallLoaded) {
         m_loadedSmallFontPath = path;
+        nxui::shared_fonts::attachFallbacks(m_fontSmall);
+    }
     DebugLog::log("[font] system UI font: %s (%d/%d)", path.c_str(),
                   normalLoaded ? 1 : 0, smallLoaded ? 1 : 0);
 
@@ -11831,6 +12221,7 @@ void WiiUMenuApp::onUpdateAwake(float dt) {
                 // HOME frame. The big launch-animation console image is held
                 // for an idle frame, and the game-card art is already loaded by
                 // applyThemeResources during buildGrid.
+                loadPointerTextures();
                 std::string gameCardPath = std::string(SD_ASSETS) + "/icons/default/gamecard.png";
                 if (!m_gameCardTex.valid() &&
                     m_gameCardTex.loadFromFile(app().gpu(), app().renderer(), gameCardPath))
@@ -13730,6 +14121,1235 @@ bool WiiUMenuApp::flipPage(int dir) {
     return true;
 }
 
+nxui::Rect WiiUMenuApp::wiiuPageArrowRect(int dir) const {
+    const float w = m_layoutMetrics.logicalW();
+    const float h = m_layoutMetrics.logicalH();
+    const float bw = 132.f;
+    const float bh = 172.f;
+    return {dir < 0 ? 4.f : w - 4.f - bw, h * 0.49f - bh * 0.5f, bw, bh};
+}
+
+void WiiUMenuApp::renderWiiUHomeOverlay(nxui::Renderer& ren) {
+    if (!m_grid || m_lockViewActive || m_editMode || panelsOwnInput()
+        || leaveSplashActive()
+        || (m_dialog && m_dialog->isActive())
+        || (m_progressDialog && m_progressDialog->isActive())
+        || (m_contextMenu && m_contextMenu->isActive())
+        || (m_textEntry && m_textEntry->isActive())
+        || (m_userSelect && m_userSelect->isActive())
+        || (m_settings && m_settings->isActive())
+        || (m_themeShop && m_themeShop->isActive())
+        || (m_gameOptions && m_gameOptions->isActive())
+        || (m_folderOptions && m_folderOptions->isActive())
+        || (m_quickSettings && m_quickSettings->isActive())
+        || (m_steamGridDbPicker && m_steamGridDbPicker->isActive())
+        || (m_wallpaperPicker && m_wallpaperPicker->isActive())
+        || (m_localImagePicker && m_localImagePicker->isActive())
+        || (m_controllerTest && m_controllerTest->isActive())
+        || (m_profileCarousel && m_profileCarousel->isActive())
+        || (m_allAppsScreen && m_allAppsScreen->isActive()))
+        return;
+    const float viewW = ren.layoutWidth();
+    const float viewH = ren.layoutHeight();
+    const int page = std::clamp(m_grid->currentPage(), 0, 999);
+    const int totalPages = std::max(1, m_grid->totalPages());
+
+    // Smooth 0..1 helper shared by the page-dot, arrow and title motion.
+    auto smooth01 = [](float x) {
+        x = std::clamp(x, 0.f, 1.f);
+        return x * x * (3.f - 2.f * x);
+    };
+    const float uiT = m_homeUiTime;
+    const bool sliding = m_grid->isTransitioning();
+    const float slideRaw = sliding ? std::clamp(m_grid->slideProgress(), 0.f, 1.f) : 1.f;
+    const float slideEase = smooth01(slideRaw);
+    const float slideWave = sliding ? std::sin(slideRaw * 3.14159265f) : 0.f;
+    const int slideDir = sliding ? m_grid->slideDirection() : 0;
+    const int prevPage = std::clamp(page - slideDir, 0, totalPages - 1);
+
+    // Top-centre page dots: wide cyan rounded-square active page and small
+    // grey rounded-square inactive slots. Only real pages get dots. The active
+    // pill slides from the old page to the new one with the grid and swells
+    // slightly mid-slide, so page changes read as one motion.
+    {
+        constexpr int kSlots = 6;
+        const int slotCount = std::min(kSlots, totalPages);
+        const float kStep = std::clamp(viewW * 0.031f, 26.f, 42.f);
+        const float startX = viewW * 0.5f
+            - (kStep * static_cast<float>(slotCount - 1)) * 0.5f;
+        const int active = std::clamp(page, 0, totalPages - 1);
+        const int windowStart = totalPages > kSlots
+            ? std::clamp(active - 2, 0, totalPages - kSlots) : 0;
+        for (int slot = 0; slot < slotCount; ++slot) {
+            const int idx = windowStart + slot;
+            if (idx == active)
+                continue;
+            const float cx = startX + static_cast<float>(slot) * kStep;
+            const bool leaving = sliding && idx == prevPage;
+            const float dotA = leaving
+                ? 0.78f * (1.f - 0.35f * slideWave) : 0.78f;
+            ren.drawRoundedRect({cx - 6.5f, 34.f, 13.f, 13.f},
+                                nxui::Color(0.52f, 0.56f, 0.58f, dotA), 3.5f);
+            ren.drawRoundedRect({cx - 4.5f, 35.5f, 9.f, 4.f},
+                                nxui::Color(1.f, 1.f, 1.f,
+                                            0.30f * (leaving ? 1.f - slideWave : 1.f)),
+                                2.f);
+        }
+        float activeX = startX + static_cast<float>(active - windowStart) * kStep;
+        if (sliding && prevPage >= windowStart
+            && prevPage < windowStart + slotCount) {
+            const float prevX = startX
+                + static_cast<float>(prevPage - windowStart) * kStep;
+            activeX = prevX + (activeX - prevX) * slideEase;
+        }
+        const float pillW = 28.f + 4.f * slideWave;
+        const float pillH = 20.f + 2.f * slideWave;
+        const float pillY = 41.f - pillH * 0.5f;
+        // Soft cyan halo; brighter while the pill is moving.
+        ren.drawRoundedRect({activeX - pillW * 0.5f - 3.f,
+                             pillY - 3.f, pillW + 6.f, pillH + 6.f},
+                            nxui::Color(0.20f, 0.72f, 0.92f,
+                                        0.14f + 0.16f * slideWave), 8.f);
+        ren.drawRoundedRect({activeX - pillW * 0.5f, pillY, pillW, pillH},
+                            nxui::Color(0.08f, 0.64f, 0.83f, 1.f), 5.f);
+        ren.drawRoundedRect({activeX - pillW * 0.5f + 3.f, pillY + 1.5f,
+                             pillW - 6.f, 7.f},
+                            nxui::Color(0.62f, 0.93f, 1.f, 0.46f), 3.5f);
+        ren.drawRoundedRectOutline({activeX - pillW * 0.5f, pillY,
+                                    pillW, pillH},
+                                   nxui::Color(1.f, 1.f, 1.f, 0.50f),
+                                   5.f, 1.2f);
+    }
+
+    // Wii U HOME battery: a white glossy capsule at the top-right that matches
+    // the avatar card and page-dot chrome, kept clear of the centred dots.
+    if (m_config.showHudBattery) {
+        constexpr float kPillW = 146.f;
+        constexpr float kPillH = 42.f;
+        const float dotsHalf = std::clamp(viewW * 0.031f, 26.f, 42.f)
+            * static_cast<float>(std::min(6, totalPages) - 1) * 0.5f;
+        const float dotsRight = viewW * 0.5f + dotsHalf + 18.f;
+        const float edgeX = std::clamp(viewW * 0.038f, 26.f, 50.f);
+        const float rightX = viewW - edgeX - kPillW;
+        const float pillX = std::min(
+            std::max(rightX, dotsRight + 30.f), viewW - kPillW - 12.f);
+        const nxui::Rect pill{pillX, 20.f, kPillW, kPillH};
+        const float pillR = kPillH * 0.46f;
+        // Same glossy white frame as the Wii U avatar card.
+        ren.drawRoundedRect({pill.x + 2.f, pill.y + 4.f, pill.width, pill.height},
+                            nxui::Color(0.f, 0.f, 0.f, 0.20f), pillR);
+        ren.drawRoundedRect(pill,
+                            nxui::Color(0.94f, 0.95f, 0.96f, 0.94f), pillR);
+        ren.drawRoundedRect(pill.shrunk(2.5f),
+                            nxui::Color(0.995f, 0.997f, 1.f, 0.99f),
+                            pillR - 2.f);
+        ren.drawRoundedRect({pill.x + 7.f, pill.y + 3.f,
+                             pill.width - 14.f, 13.f},
+                            nxui::Color(1.f, 1.f, 1.f, 0.65f), 6.5f);
+        ren.drawRoundedRectOutline(pill.shrunk(0.8f),
+                                   nxui::Color(0.f, 0.f, 0.f, 0.24f),
+                                   pillR, 1.4f);
+
+        const bool known = m_consoleBatteryKnown;
+        const int pct = std::clamp(m_consoleBatteryPercent, 0, 100);
+        const float level = known ? static_cast<float>(pct) / 100.f : 0.f;
+        const bool low = known && !m_consoleBatteryCharging && pct <= 20;
+        const nxui::Color ink(0.24f, 0.28f, 0.32f, 0.96f);
+        const nxui::Color chargeFill = low
+            ? nxui::Color(0.93f, 0.30f, 0.24f, 1.f)
+            : nxui::Color(0.08f, 0.64f, 0.83f, 1.f);
+
+        // Compact Wii U battery: dark slate shell, aqua charge cells, terminal.
+        const nxui::Rect shell{pill.x + 15.f, pill.y + 10.f, 54.f, 22.f};
+        ren.drawRoundedRect({shell.x - 1.5f, shell.y - 1.5f,
+                             shell.width + 3.f, shell.height + 3.f},
+                            nxui::Color(0.20f, 0.24f, 0.28f, 0.08f), 5.5f);
+        ren.drawRoundedRectOutline(shell, ink, 5.f, 2.f);
+        ren.drawRoundedRect({shell.right() + 1.f, shell.y + 6.5f, 4.f, 9.f},
+                            ink, 1.8f);
+        const nxui::Rect well = shell.shrunk(4.f);
+        constexpr int kCells = 4;
+        const float cellGap = 2.f;
+        const float cellW = (well.width - cellGap * (kCells - 1)) / kCells;
+        for (int i = 0; i < kCells; ++i) {
+            const nxui::Rect cell{well.x + i * (cellW + cellGap), well.y,
+                                  cellW, well.height};
+            ren.drawRoundedRect(cell,
+                                nxui::Color(0.62f, 0.67f, 0.71f, 0.20f), 2.f);
+            const float share = known
+                ? std::clamp(level * kCells - static_cast<float>(i), 0.f, 1.f)
+                : 0.f;
+            if (share > 0.01f) {
+                ren.drawRoundedRect({cell.x, cell.y,
+                                     std::max(2.f, cell.width * share),
+                                     cell.height}, chargeFill, 2.f);
+            }
+        }
+        if (m_consoleBatteryCharging) {
+            // Warm amber bolt like the Wii U GamePad charge LED.
+            const float pulse = 0.5f + 0.5f * std::sin(uiT * 3.2f);
+            const nxui::Rect bolt{shell.x + shell.width * 0.5f - 8.f,
+                                  shell.y + 1.5f, 16.f, 19.f};
+            switchu::battery_drawing::drawLightningBolt(
+                ren, bolt,
+                nxui::Color(1.f, 0.80f, 0.26f, 0.96f + 0.04f * pulse),
+                nxui::Color(1.f, 0.98f, 0.88f, 0.95f), 1.2f);
+        }
+
+        char pctBuf[12] = {};
+        if (known)
+            std::snprintf(pctBuf, sizeof(pctBuf), "%d%%", pct);
+        else
+            std::snprintf(pctBuf, sizeof(pctBuf), "--%%");
+        const float textScale = 0.56f;
+        const nxui::Vec2 ts = m_fontNormal.measure(pctBuf);
+        const float textW = ts.x * textScale;
+        const float textAreaX = pill.x + 76.f;
+        const float textAreaW = pill.width - 76.f - 12.f;
+        const float tx = textAreaX + (textAreaW - textW) * 0.5f;
+        const float ty = pill.y + (pill.height - ts.y * textScale) * 0.5f - 1.f;
+        ren.drawText(pctBuf, {std::round(tx), std::round(ty)}, &m_fontNormal,
+                     ink, textScale);
+    }
+
+    // Wii U page arrows: a wide frosted rounded arrowhead with a soft pale
+    // blue-grey outline, like the GamePad reference image. It is translucent,
+    // not a solid white blob, and turns aqua while pressed.
+    for (int dir : {-1, 1}) {
+        const bool available = dir < 0 ? page > 0 : page + 1 < totalPages;
+        if (!available)
+            continue;
+        const bool pressed = (m_touchWiiUArrow == dir);
+        const float breath = 0.5f + 0.5f * std::sin(uiT * 1.7f
+                                                    + (dir < 0 ? 0.4f : 2.1f));
+        const float nudge = dir * (pressed ? 4.f : 1.0f * breath);
+        const float alpha = (1.f - 0.55f * slideWave)
+                          * (pressed ? 1.f : 0.96f);
+        const nxui::Rect r = wiiuPageArrowRect(dir);
+        const nxui::Rect a{r.x + nudge, r.y, r.width, r.height};
+        const float cy = a.y + a.height * 0.50f;
+        const float tipX = dir > 0 ? a.right() - 6.f : a.x + 6.f;
+        const float baseX = tipX - dir * 100.f;
+        const float halfH = a.height * 0.44f;
+        auto arrowHead = [&](float ox, float oy, const nxui::Color& c,
+                             float expand) {
+            // Clean triangle only: no corner circles.
+            const float bx = baseX + ox - dir * expand;
+            const float tx = tipX + ox + dir * expand;
+            const float hh = halfH + expand;
+            const nxui::Vec2 top{bx, cy - hh + oy};
+            const nxui::Vec2 tip{tx, cy + oy};
+            const nxui::Vec2 bot{bx, cy + hh + oy};
+            ren.drawTriangle(top, tip, bot, c);
+        };
+        // Soft shadow under the arrowhead.
+        arrowHead(4.f, 6.f,
+                  nxui::Color(0.10f, 0.16f, 0.22f, 0.15f * alpha), 0.f);
+        // Pale blue-grey outline shell, then the frosted white fill.
+        const nxui::Color edge = pressed
+            ? nxui::Color(0.24f, 0.64f, 0.90f, 0.92f * alpha)
+            : nxui::Color(0.58f, 0.66f, 0.74f, 0.78f * alpha);
+        const nxui::Color fill = pressed
+            ? nxui::Color(0.72f, 0.92f, 1.f, 0.90f * alpha)
+            : nxui::Color(1.f, 1.f, 1.f, 0.62f * alpha);
+        arrowHead(0.f, 0.f, edge, 2.6f);
+        arrowHead(0.f, 0.f, fill, -2.6f);
+    }
+
+    // White name bubble above the focused tile, with a small pointer. It eases
+    // up and fades in with the selected tile's focus scale instead of popping.
+    const int idx = m_grid->focusedGlobalIndex();
+    const auto& icons = m_grid->allIcons();
+    if (!m_grid->isTransitioning() && idx >= 0
+        && idx < static_cast<int>(icons.size())) {
+        const auto& icon = icons[static_cast<std::size_t>(idx)];
+        if (icon && !icon->title().empty()
+            && icon->entryKind() != GridEntryKind::Empty
+            && icon->entryKind() != GridEntryKind::WidgetContinuation) {
+            const float focusTarget = icon->focusScaleTarget();
+            const float focusRaw = focusTarget > 1.001f
+                ? std::clamp((icon->focusScaleValue() - 1.f)
+                             / (focusTarget - 1.f), 0.f, 1.f)
+                : 1.f;
+            const float appear = smooth01(focusRaw);
+            if (appear > 0.01f) {
+                const nxui::Rect tile = icon->rect();
+                const std::string& title = icon->title();
+                float textScale = 1.10f;
+                const nxui::Vec2 ts = m_fontNormal.measure(title);
+                float textW = ts.x * textScale;
+                const float maxTextW = std::max(140.f, viewW * 0.34f);
+                if (textW > maxTextW) {
+                    textScale *= maxTextW / textW;
+                    textW = maxTextW;
+                }
+                const float bubbleW = std::max(210.f, textW + 66.f);
+                const float bubbleH = std::clamp(viewH * 0.125f, 64.f, 92.f);
+                const float tileCx = tile.x + tile.width * 0.5f;
+                const float bubbleX = std::clamp(tileCx - bubbleW * 0.5f,
+                                                 16.f, std::max(16.f, viewW - bubbleW - 16.f));
+                const float bubbleY = std::max(66.f,
+                    tile.y - 30.f - bubbleH) + (1.f - appear) * 10.f;
+                const float pointerX = std::clamp(tileCx,
+                    bubbleX + 34.f, bubbleX + bubbleW - 34.f);
+                const float pointerY = bubbleY + bubbleH;
+                const float tipY = std::min(tile.y + 2.f, pointerY + 22.f);
+                const float A = appear;
+                // Soft shadow, white body and downward pointer.
+                ren.drawRoundedRect({bubbleX + 2.f, bubbleY + 7.f, bubbleW, bubbleH},
+                                    nxui::Color(0.f, 0.f, 0.f, 0.20f * A), 24.f);
+                ren.drawTriangle({pointerX - 17.f, pointerY - 2.f + 7.f},
+                                 {pointerX + 17.f, pointerY - 2.f + 7.f},
+                                 {pointerX, pointerY + 20.f + 7.f},
+                                 nxui::Color(0.f, 0.f, 0.f, 0.15f * A));
+                ren.drawRoundedRect({bubbleX, bubbleY, bubbleW, bubbleH},
+                                    nxui::Color(1.f, 1.f, 1.f, 0.985f * A), 24.f);
+                ren.drawRoundedRectOutline({bubbleX, bubbleY, bubbleW, bubbleH},
+                                    nxui::Color(0.f, 0.f, 0.f, 0.20f * A), 24.f, 1.6f);
+                ren.drawTriangle({pointerX - 17.f, pointerY - 2.f},
+                                 {pointerX + 17.f, pointerY - 2.f},
+                                 {pointerX, tipY},
+                                 nxui::Color(1.f, 1.f, 1.f, 0.985f * A));
+                const float textH = ts.y * textScale;
+                const float tx = bubbleX + (bubbleW - textW) * 0.5f;
+                const float ty = bubbleY + (bubbleH - textH) * 0.5f;
+                nxui::Color bubbleText = nxui::Color(0.16f, 0.18f, 0.20f, 0.98f * A);
+                if (ren.opacityTintEnabled()) {
+                    const auto& t = ren.opacityTint();
+                    const float mix = 0.35f;
+                    bubbleText = nxui::Color(
+                        bubbleText.r + (t.r - bubbleText.r) * mix,
+                        bubbleText.g + (t.g - bubbleText.g) * mix,
+                        bubbleText.b + (t.b - bubbleText.b) * mix,
+                        0.98f * A);
+                }
+                ren.drawText(title, {tx, ty}, &m_fontNormal, bubbleText, textScale);
+            }
+        }
+    }
+
+    // Small orange HOME badge on the top-left avatar card.
+    if (m_profileLock && m_profileLock->isVisible()) {
+        const nxui::Rect pr = m_profileLock->rect();
+        if (pr.width > 4.f) {
+            const nxui::Rect badge{pr.x + pr.width - 22.f, pr.y - 22.f, 32.f, 32.f};
+            ren.drawRoundedRect({badge.x + 1.f, badge.y + 2.f, badge.width, badge.height},
+                                nxui::Color(0.f, 0.f, 0.f, 0.18f), 7.f);
+            ren.drawRoundedRect(badge, nxui::Color(0.96f, 0.50f, 0.10f, 1.f), 7.f);
+            ren.drawRoundedRect({badge.x + 3.f, badge.y + 2.5f, badge.width - 6.f,
+                                 badge.height * 0.36f},
+                                nxui::Color(1.f, 0.82f, 0.62f, 0.30f), 4.f);
+            ren.drawRoundedRectOutline(badge, nxui::Color(1.f, 1.f, 1.f, 0.45f), 7.f, 1.3f);
+            const float bx = badge.x + badge.width * 0.5f;
+            const float by = badge.y + badge.height * 0.5f;
+            ren.drawTriangle({bx - 8.5f, by - 0.5f}, {bx + 8.5f, by - 0.5f},
+                             {bx, by - 9.5f}, nxui::Color(1.f, 1.f, 1.f, 0.98f));
+            ren.drawRect({bx - 5.5f, by - 0.5f, 11.f, 8.5f},
+                         nxui::Color(1.f, 1.f, 1.f, 0.98f));
+            ren.drawRect({bx - 1.8f, by + 2.f, 3.6f, 5.5f},
+                         nxui::Color(0.96f, 0.50f, 0.10f, 1.f));
+        }
+    }
+}
+
+bool WiiUMenuApp::homePointerAllowed() const {
+    if (!m_grid || !m_config.showPointer || m_lockViewActive || m_editMode
+        || panelsOwnInput() || leaveSplashActive()
+        || m_folderCaptureRequested || m_folderClosing
+        || (m_launchAnim && m_launchAnim->isPlaying())
+        || (m_folderZoom && m_folderZoom->isPlaying())
+        || (m_lockScreen && m_lockScreen->isActive())
+        || (m_dialog && m_dialog->isActive())
+        || (m_progressDialog && m_progressDialog->isActive())
+        || (m_contextMenu && m_contextMenu->isActive())
+        || (m_textEntry && m_textEntry->isActive())
+        || (m_userSelect && m_userSelect->isActive())
+        || (m_settings && m_settings->isActive())
+        || (m_themeShop && m_themeShop->isActive())
+        || (m_gameOptions && m_gameOptions->isActive())
+        || (m_folderOptions && m_folderOptions->isActive())
+        || (m_quickSettings && m_quickSettings->isActive())
+        || (m_steamGridDbPicker && m_steamGridDbPicker->isActive())
+        || (m_wallpaperPicker && m_wallpaperPicker->isActive())
+        || (m_localImagePicker && m_localImagePicker->isActive())
+        || (m_controllerTest && m_controllerTest->isActive())
+        || (m_profileCarousel && m_profileCarousel->isActive())
+        || (m_allAppsScreen && m_allAppsScreen->isActive()))
+        return false;
+    return m_navigator.route() == switchu::navigation::Route::Home;
+}
+
+int WiiUMenuApp::pointerHoverGlobalIndex(int slot) const {
+    if (slot < 0 || slot >= 4 || !homePointerAllowed() || !m_grid)
+        return -1;
+    const auto& p = m_homePointers[slot];
+    if (!p.initialized || m_grid->isTransitioning())
+        return -1;
+    const int local = m_grid->hitTest(p.pos.x, p.pos.y);
+    if (local < 0)
+        return -1;
+    const int global = m_grid->isDynamicLine()
+        ? local
+        : m_grid->currentPage() * m_grid->iconsPerPage() + local;
+    const auto& icons = m_grid->allIcons();
+    if (global < 0 || global >= static_cast<int>(icons.size()))
+        return -1;
+    auto* icon = icons[static_cast<std::size_t>(global)].get();
+    if (!icon || icon->entryKind() == GridEntryKind::Empty
+        || icon->entryKind() == GridEntryKind::WidgetContinuation)
+        return -1;
+    return global;
+}
+
+bool WiiUMenuApp::activatePointerHoveredTile(int slot) {
+    const int global = pointerHoverGlobalIndex(slot);
+    if (global < 0 || !m_grid)
+        return false;
+    if (!m_grid->focusGlobalIndex(global))
+        return false;
+    const auto& icons = m_grid->allIcons();
+    auto* icon = icons[static_cast<std::size_t>(global)].get();
+    if (!icon)
+        return false;
+    focusManager().setFocus(icon);
+    updateCursor();
+    icon->activate();
+    return true;
+}
+
+AppletButton* WiiUMenuApp::pointerShortcutAt(int slot) const {
+    if (slot < 0 || slot >= 4 || !homePointerAllowed())
+        return nullptr;
+    const auto& p = m_homePointers[slot];
+    if (!p.initialized)
+        return nullptr;
+    return m_sidebar.shortcutAt(p.pos.x, p.pos.y);
+}
+
+bool WiiUMenuApp::pointerEngagedAt(int slot) const {
+    return pointerHoverGlobalIndex(slot) >= 0 || pointerShortcutAt(slot) != nullptr;
+}
+
+bool WiiUMenuApp::activatePointerShortcut(int slot) {
+    AppletButton* btn = pointerShortcutAt(slot);
+    if (!btn)
+        return false;
+    return btn->activate();
+}
+
+void WiiUMenuApp::updateHomePointers(float dt) {
+    auto& input = app().input();
+    const float viewW = std::max(1.f, m_layoutMetrics.logicalW());
+    const float viewH = std::max(1.f, m_layoutMetrics.logicalH());
+    const bool allowed = homePointerAllowed();
+    input.setPointerOwnsRightStick(allowed && m_grid != nullptr);
+    for (int i = 0; i < 4; ++i) {
+        auto& p = m_homePointers[i];
+        p.pulse = std::max(0.f, p.pulse - dt * 4.5f);
+        if (!allowed || !input.controllerConnected(i)) {
+            p.vel = {0.f, 0.f};
+            p.age = 99.f;
+            p.initialized = false;
+            p.downReady = false;
+            p.gyroRestSec = 0.f;
+            p.lastHoveredGlobal = -1;
+            p.everMoved = false;
+            continue;
+        }
+        if (!p.initialized) {
+            static const float kOffsets[4] = {0.f, -124.f, 124.f, -224.f};
+            p.pos = {viewW * 0.5f + kOffsets[i], viewH - 88.f};
+            p.vel = {0.f, 0.f};
+            p.age = 99.f;
+            p.downReady = false;
+            // Start with "up" as the vertical axis so left/right turning works
+            // at once on boot, before the accelerometer settles on gravity.
+            p.downX = 0.f;
+            p.downY = 1.f;
+            p.downZ = 0.f;
+            p.gyroBiasX = p.gyroBiasY = p.gyroBiasZ = 0.f;
+            p.gyroRestSec = 0.f;
+            p.lastHoveredGlobal = -1;
+            p.everMoved = false;
+            p.initialized = true;
+        }
+        float sx = 0.f;
+        float sy = 0.f;
+        // Optional right-stick pointer control. Stick Y is positive up, while
+        // screen Y is positive down, so the vertical axis is flipped.
+        input.controllerRightStick(i, sx, sy);
+        float mag = std::sqrt(sx * sx + sy * sy);
+        constexpr float kDead = 0.14f;
+        nxui::Vec2 target{0.f, 0.f};
+        bool movingStick = false;
+        if (mag > kDead) {
+            const float strength = std::clamp((mag - kDead) / (1.f - kDead), 0.f, 1.f);
+            const float eased = strength * std::sqrt(strength);
+            const float inv = 1.f / mag;
+            constexpr float kMaxSpeed = 860.f;
+            target.x += sx * inv * eased * kMaxSpeed;
+            target.y += -sy * inv * eased * kMaxSpeed;
+            movingStick = true;
+        }
+
+        // Gyro aiming, like pointing a Wii Remote. The sensor's angular
+        // velocity is in turns/second. The accelerometer gives the gravity
+        // direction, so turning left or right stays horizontal even when the
+        // controller is tilted or the console is held upright.
+        float gx = 0.f, gy = 0.f, gz = 0.f;
+        float ax = 0.f, ay = 0.f, az = 0.f;
+        bool movingGyro = false;
+        if (input.controllerGyro(i, gx, gy, gz, ax, ay, az)) {
+            const float alen = std::sqrt(ax * ax + ay * ay + az * az);
+            // Accept a wider gravity range so motion works right away on boot;
+            // the smoothing below filters out short hand accelerations.
+            if (alen > 0.50f && alen < 1.60f) {
+                const float nx = ax / alen;
+                const float ny = ay / alen;
+                const float nz = az / alen;
+                if (!p.downReady) {
+                    p.downX = nx;
+                    p.downY = ny;
+                    p.downZ = nz;
+                    p.downReady = true;
+                } else {
+                    const float k = std::clamp(dt / 0.25f, 0.f, 1.f);
+                    p.downX += (nx - p.downX) * k;
+                    p.downY += (ny - p.downY) * k;
+                    p.downZ += (nz - p.downZ) * k;
+                    const float dl = std::sqrt(p.downX * p.downX
+                        + p.downY * p.downY + p.downZ * p.downZ);
+                    if (dl > 0.01f) {
+                        p.downX /= dl;
+                        p.downY /= dl;
+                        p.downZ /= dl;
+                    }
+                }
+            }
+            // Learn sensor drift only when the controller is really still.
+            // A wide limit also ate slow, intended turns as drift.
+            const float bwx = gx - p.gyroBiasX;
+            const float bwy = gy - p.gyroBiasY;
+            const float bwz = gz - p.gyroBiasZ;
+            const float wmag = std::sqrt(bwx * bwx + bwy * bwy + bwz * bwz);
+            const bool steady = alen > 0.90f && alen < 1.10f;
+            if (steady && wmag < 0.012f) { // below about 4 deg/s
+                p.gyroRestSec += dt;
+                if (p.gyroRestSec > 0.5f) {
+                    const float k = std::clamp(dt * 1.2f, 0.f, 1.f);
+                    p.gyroBiasX += (gx - p.gyroBiasX) * k;
+                    p.gyroBiasY += (gy - p.gyroBiasY) * k;
+                    p.gyroBiasZ += (gz - p.gyroBiasZ) * k;
+                }
+            } else {
+                p.gyroRestSec = 0.f;
+            }
+            const float wx = bwx * 360.f; // degrees/second
+            const float wy = bwy * 360.f;
+            const float wz = bwz * 360.f;
+            auto softRate = [](float r) {
+                const float a = std::fabs(r);
+                constexpr float kSoft = 3.5f; // deg/s
+                if (a >= kSoft)
+                    return r;
+                const float t = a / kSoft;
+                return r * t * t;
+            };
+            // Turn about world gravity for left/right. Pitch about the local X
+            // axis flattened against gravity, so a tilted controller does not
+            // leak left/right turns into up/down movement.
+            float dx = p.downX, dy = p.downY, dz = p.downZ;
+            const float dlen = std::sqrt(dx * dx + dy * dy + dz * dz);
+            if (dlen > 0.01f) {
+                dx /= dlen;
+                dy /= dlen;
+                dz /= dlen;
+            } else {
+                dx = 0.f;
+                dy = 1.f;
+                dz = 0.f;
+            }
+            const float yawRaw = wx * dx + wy * dy + wz * dz;
+            const float rlen = std::sqrt(std::max(0.f, 1.f - dx * dx));
+            const float pitchRaw = rlen > 0.25f
+                ? (wx * (1.f - dx * dx) - dx * (dy * wy + dz * wz)) / rlen
+                : wx;
+            const float turnRight = softRate(yawRaw);
+            const float pitchUp = softRate(pitchRaw);
+            // Left/right turn is more sensitive than up/down tilt so the
+            // pointer sweeps across the row with smaller wrist turns.
+            constexpr float kYawPxPerDeg = 18.0f;
+            constexpr float kPitchPxPerDeg = 11.5f;
+            target.x += turnRight * kYawPxPerDeg;
+            target.y += -pitchUp * kPitchPxPerDeg;
+            movingGyro = std::fabs(turnRight) + std::fabs(pitchUp) > 0.8f;
+        }
+
+        // Clamp combined stick and gyro speed so a fast flick stays controllable.
+        const float tmag = std::sqrt(target.x * target.x + target.y * target.y);
+        constexpr float kMaxAimSpeed = 1900.f;
+        if (tmag > kMaxAimSpeed) {
+            const float scale = kMaxAimSpeed / tmag;
+            target.x *= scale;
+            target.y *= scale;
+        }
+        const bool movingInput = movingStick || movingGyro;
+        // Gyro should react at once, like a real Wii Remote. Lower the lag while
+        // aiming and brake quickly when the controller stops turning.
+        const float response = std::clamp(dt * (movingInput ? 34.f : 22.f), 0.f, 1.f);
+        p.vel.x += (target.x - p.vel.x) * response;
+        p.vel.y += (target.y - p.vel.y) * response;
+        if (!movingInput && std::fabs(p.vel.x) < 4.f) p.vel.x = 0.f;
+        if (!movingInput && std::fabs(p.vel.y) < 4.f) p.vel.y = 0.f;
+        p.pos.x = std::clamp(p.pos.x + p.vel.x * dt, 22.f, std::max(22.f, viewW - 30.f));
+        p.pos.y = std::clamp(p.pos.y + p.vel.y * dt, 22.f, std::max(22.f, viewH - 78.f));
+        const float speed = std::sqrt(p.vel.x * p.vel.x + p.vel.y * p.vel.y);
+        const bool moving = movingInput || speed > 24.f;
+        p.age = moving ? 0.f : std::min(99.f, p.age + dt);
+        if (moving)
+            p.everMoved = true;
+
+        // Wii-style pointing: moving the hand onto an icon selects it, so the
+        // tile under the pointer owns focus (Start prompt, grow and click).
+        // Only a changed hover takes focus, so D-pad navigation is not pulled
+        // back while the pointer rests over the old icon.
+        const int hovered = pointerHoverGlobalIndex(i);
+        const bool hoveredChanged = hovered != p.lastHoveredGlobal;
+        const bool retakeForPointerMove = moving && hovered >= 0 && m_grid
+            && m_grid->focusedGlobalIndex() != hovered;
+        if (hoveredChanged || retakeForPointerMove) {
+            if (hovered >= 0 && p.everMoved && !m_editMode && m_grid &&
+                !m_folderCaptureRequested && m_grid->focusGlobalIndex(hovered)) {
+                const auto& icons = m_grid->allIcons();
+                if (hovered < static_cast<int>(icons.size()) &&
+                    icons[static_cast<std::size_t>(hovered)]) {
+                    focusManager().setFocus(
+                        icons[static_cast<std::size_t>(hovered)].get());
+                    if (m_grid->isDynamicLine()) {
+                        m_iconStreamer.onPageChanged(
+                            hovered, 1, app().gpu(), app().renderer(),
+                            m_grid->allIcons());
+                    } else {
+                        m_iconStreamer.onPageChanged(
+                            m_grid->currentPage(), m_grid->iconsPerPage(),
+                            app().gpu(), app().renderer(), m_grid->allIcons());
+                    }
+                    updateCursor();
+                }
+            }
+            if (hoveredChanged)
+                p.lastHoveredGlobal = hovered;
+        }
+
+        if (input.controllerButtonDown(i, nxui::Button::A)) {
+            if (i == 0) {
+                p.pulse = 1.f;
+            } else if (activatePointerShortcut(i) || activatePointerHoveredTile(i)) {
+                p.pulse = 1.f;
+            }
+        }
+    }
+    updatePointerEdgeScroll(dt);
+}
+
+void WiiUMenuApp::updatePointerEdgeScroll(float dt) {
+    if (m_pointerEdgeCooldown > 0.f)
+        m_pointerEdgeCooldown = std::max(0.f, m_pointerEdgeCooldown - dt);
+    if (!homePointerAllowed() || !m_grid || m_grid->isTransitioning()) {
+        m_pointerEdgeHold = 0.f;
+        m_pointerLineStep = 0.f;
+        m_pointerEdgeDir = 0;
+        return;
+    }
+    const float viewW = std::max(1.f, m_layoutMetrics.logicalW());
+    const float zone = std::clamp(viewW * 0.07f, 56.f, 96.f);
+    int bestDir = 0;
+    float bestStrength = 0.f;
+    for (int i = 0; i < 4; ++i) {
+        const auto& p = m_homePointers[i];
+        if (!p.initialized || !app().input().controllerConnected(i))
+            continue;
+        // A pointer resting on a shortcut must not also start edge scrolling.
+        if (m_sidebar.shortcutAt(p.pos.x, p.pos.y))
+            continue;
+        const float leftDist = p.pos.x;
+        const float rightDist = viewW - p.pos.x;
+        if (leftDist < zone) {
+            const float strength = 1.f - leftDist / zone;
+            if (strength > bestStrength) {
+                bestStrength = strength;
+                bestDir = -1;
+            }
+        }
+        if (rightDist < zone) {
+            const float strength = 1.f - rightDist / zone;
+            if (strength > bestStrength) {
+                bestStrength = strength;
+                bestDir = 1;
+            }
+        }
+    }
+    if (bestDir == 0) {
+        m_pointerEdgeHold = 0.f;
+        m_pointerLineStep = 0.f;
+        m_pointerEdgeDir = 0;
+        return;
+    }
+    if (bestDir != m_pointerEdgeDir) {
+        m_pointerEdgeDir = bestDir;
+        m_pointerEdgeHold = 0.f;
+        m_pointerLineStep = 0.f;
+    }
+    bestStrength = std::clamp(bestStrength, 0.f, 1.f);
+    if (m_grid->isDynamicLine()) {
+        // Center line: scroll faster the closer the pointer gets to the edge.
+        m_pointerLineStep += dt * (1.6f + 6.5f * bestStrength);
+        while (m_pointerLineStep >= 1.f) {
+            m_pointerLineStep -= 1.f;
+            const int cur = m_grid->focusedGlobalIndex();
+            const int count = static_cast<int>(m_grid->allIcons().size());
+            const int next = cur + bestDir;
+            if (cur < 0 || next < 0 || next >= count)
+                break;
+            if (!m_grid->focusGlobalIndex(next))
+                break;
+            m_iconStreamer.onPageChanged(next, 1, app().gpu(), app().renderer(),
+                                         m_grid->allIcons());
+            if (auto* focused = m_grid->focusManager().current())
+                focusManager().setFocus(focused);
+            updateCursor();
+        }
+        return;
+    }
+    const int page = m_grid->currentPage();
+    const int total = std::max(1, m_grid->totalPages());
+    const bool can = bestDir > 0 ? page + 1 < total : page > 0;
+    if (!can) {
+        m_pointerEdgeHold = 0.f;
+        return;
+    }
+    // Page layouts: hold the pointer near the edge to flip one page; the
+    // closer the pointer is to the edge, the faster the flip repeats.
+    m_pointerEdgeHold += dt;
+    const float initial = 0.22f - 0.10f * bestStrength;
+    if (m_pointerEdgeHold >= initial && m_pointerEdgeCooldown <= 0.f) {
+        flipPageFromEdge(bestDir);
+        m_pointerEdgeHold = 0.f;
+        m_pointerEdgeCooldown = std::max(0.28f, 0.62f - 0.24f * bestStrength);
+    }
+}
+
+void WiiUMenuApp::renderHomePointers(nxui::Renderer& ren) {
+    if (!homePointerAllowed() || !m_grid)
+        return;
+    const auto& input = app().input();
+    static const nxui::Color kPlayerColors[4] = {
+        {0.20f, 0.58f, 0.94f, 1.f},
+        {0.96f, 0.32f, 0.30f, 1.f},
+        {0.22f, 0.78f, 0.42f, 1.f},
+        {0.94f, 0.62f, 0.16f, 1.f},
+    };
+    const nxui::Color ink(0.05f, 0.06f, 0.08f, 0.95f);
+    const nxui::Color glove(1.f, 1.f, 1.f, 0.99f);
+    const nxui::Color cuff(0.93f, 0.95f, 0.97f, 1.f);
+    const nxui::Color shade(0.80f, 0.84f, 0.90f, 0.42f);
+
+    for (int i = 0; i < 4; ++i) {
+        const auto& p = m_homePointers[i];
+        if (!input.controllerConnected(i) || !p.initialized)
+            continue;
+        // Wii U and Wii layouts draw no hover outline ring: Wii U uses the
+        // aqua focus body, Wii uses the enlarged tile and name bubble. The
+        // other layouts keep their pointer hover ring.
+        if (!wiiuHomeLayoutActive() && !wiiHomeLayoutActive()) {
+            const int hovered = pointerHoverGlobalIndex(i);
+            if (hovered >= 0) {
+                const auto& icons = m_grid->allIcons();
+                if (hovered < static_cast<int>(icons.size())) {
+                    auto* icon = icons[static_cast<std::size_t>(hovered)].get();
+                    if (icon) {
+                        const nxui::Rect hr = m_grid->gridSpanRect(
+                            hovered, std::max(1, icon->gridSpanColumns()),
+                            std::max(1, icon->gridSpanRows()));
+                        const nxui::Rect outline{hr.x - 3.f, hr.y - 3.f,
+                                                 hr.width + 6.f, hr.height + 6.f};
+                        const nxui::Color hc = i == 0
+                            ? nxui::Color(0.24f, 0.68f, 0.92f, 0.96f)
+                            : kPlayerColors[i];
+                        ren.drawRoundedRectOutline(outline, hc, 14.f, 3.2f);
+                        ren.drawRoundedRectOutline({outline.x + 1.5f, outline.y + 1.5f,
+                                                    outline.width - 3.f, outline.height - 3.f},
+                                                   nxui::Color(1.f, 1.f, 1.f, 0.55f), 12.f, 1.f);
+                    }
+                }
+            }
+
+            if (auto* sb = pointerShortcutAt(i)) {
+                const nxui::Rect br = sb->rect();
+                if (br.width > 1.f && br.height > 1.f) {
+                    const nxui::Color hc = i == 0
+                        ? nxui::Color(0.24f, 0.68f, 0.92f, 0.96f)
+                        : kPlayerColors[i];
+                    const nxui::Rect ring = br.expanded(3.f);
+                    const float rr = std::clamp(std::min(br.width, br.height) * 0.32f
+                                                + 3.f, 8.f, 24.f);
+                    ren.drawRoundedRectOutline(ring, hc, rr, 3.f);
+                }
+            }
+        }
+
+        const float s = 1.f + p.pulse * 0.045f;
+        const float px = p.pos.x;
+        const float py = p.pos.y - p.pulse * 2.5f;
+        const nxui::Texture* pointerTex = i == 0 ? &m_pointerTex
+            : &m_pointerPlayerTex[i - 1];
+        if (pointerTex && pointerTex->valid()) {
+            // Source images are 96x96 with the fingertip hotspot at (48, 48).
+            const float ts = 1.55f * (1.f + p.pulse * 0.05f);
+            const nxui::Rect dst{px - 48.f * ts, py - 48.f * ts,
+                                 96.f * ts, 96.f * ts};
+            if (m_pointerShadowTex.valid()) {
+                ren.drawTexture(&m_pointerShadowTex,
+                                {dst.x + 3.f, dst.y + 4.f, dst.width, dst.height},
+                                nxui::Color(0.f, 0.f, 0.f, 0.34f));
+            }
+            ren.drawTexture(pointerTex, dst, nxui::Color(1.f, 1.f, 1.f, 1.f));
+            continue;
+        }
+        auto R = [&](float rx, float ry, float rw, float rh) {
+            return nxui::Rect{px + rx * s, py + ry * s, rw * s, rh * s};
+        };
+        struct HandPart { float x, y, w, h, r; };
+        const HandPart parts[5] = {
+            {-6.5f, 0.f, 13.f, 43.f, 6.5f},   // index finger
+            {-15.f, 30.f, 34.f, 36.f, 12.f},   // palm
+            {4.f, 25.f, 18.f, 12.f, 5.5f},      // folded finger 1
+            {3.f, 36.f, 19.f, 12.f, 5.5f},      // folded finger 2
+            {-10.f, 60.f, 25.f, 16.f, 5.5f},    // cuff
+        };
+        auto handRect = [&](const HandPart& hp, float grow) {
+            return nxui::Rect{px + (hp.x - grow) * s, py + (hp.y - grow) * s,
+                              (hp.w + grow * 2.f) * s, (hp.h + grow * 2.f) * s};
+        };
+        // Soft drop shadow under every glove part.
+        for (const auto& hp : parts) {
+            nxui::Rect r = handRect(hp, 0.f);
+            r.x += 4.f;
+            r.y += 5.f;
+            ren.drawRoundedRect(r, nxui::Color(0.02f, 0.03f, 0.05f, 0.24f),
+                                (hp.r + 2.f) * s);
+        }
+        // Thumb sits behind the palm on the left.
+        const nxui::Vec2 thumbA{px - 9.f * s, py + 49.f * s};
+        const nxui::Vec2 thumbB{px - 19.f * s, py + 37.f * s};
+        ren.drawLine({thumbA.x + 3.f, thumbA.y + 4.f},
+                     {thumbB.x + 3.f, thumbB.y + 4.f},
+                     nxui::Color(0.02f, 0.03f, 0.05f, 0.24f), 12.f * s);
+        ren.drawLine(thumbA, thumbB, ink, 12.f * s);
+        ren.drawCircle(thumbA, 6.f * s, ink);
+        ren.drawCircle(thumbB, 6.f * s, ink);
+        ren.drawLine(thumbA, thumbB, glove, 7.5f * s);
+        ren.drawCircle(thumbA, 3.75f * s, glove);
+        ren.drawCircle(thumbB, 3.75f * s, glove);
+        // Dark outline pass, then the white glove fill pass.
+        for (const auto& hp : parts)
+            ren.drawRoundedRect(handRect(hp, 2.4f), ink, (hp.r + 2.4f) * s);
+        for (const auto& hp : parts) {
+            nxui::Color fill = hp.y > 55.f ? cuff : glove;
+            ren.drawRoundedRect(handRect(hp, 0.f), fill, hp.r * s);
+        }
+        // Subtle crease + bottom shading on the palm.
+        ren.drawLine({px - 5.f * s, py + 47.f * s}, {px - 5.f * s, py + 59.f * s},
+                     shade, 1.8f * s);
+        ren.drawRoundedRect(R(-10.f, 54.f, 24.f, 9.f), shade, 4.f * s);
+        // Folded-finger seams.
+        ren.drawLine({px + 5.f * s, py + 36.f * s}, {px + 18.f * s, py + 36.f * s},
+                     nxui::Color(0.05f, 0.06f, 0.08f, 0.55f), 1.6f * s);
+        if (i > 0) {
+            ren.drawRoundedRect(R(-7.f, 64.f, 19.f, 8.f), kPlayerColors[i], 3.f * s);
+            const nxui::Vec2 bc{px + 15.f * s, py + 68.f * s};
+            const float br = 10.f * s;
+            ren.drawCircle(bc, br + 2.f * s, ink);
+            ren.drawCircle(bc, br, kPlayerColors[i]);
+            const std::string label = std::to_string(i + 1);
+            const nxui::Vec2 ts = m_fontNormal.measure(label);
+            const float tsScale = 0.62f * s;
+            ren.drawText(label,
+                         {bc.x - ts.x * tsScale * 0.5f, bc.y - ts.y * tsScale * 0.5f},
+                         &m_fontNormal, nxui::Color(1.f, 1.f, 1.f, 0.98f), tsScale);
+        }
+    }
+}
+
+void WiiUMenuApp::renderWiiHomeOverlay(nxui::Renderer& ren) {
+    if (!m_grid || m_lockViewActive || m_editMode || panelsOwnInput()
+        || leaveSplashActive()
+        || (m_dialog && m_dialog->isActive())
+        || (m_progressDialog && m_progressDialog->isActive())
+        || (m_contextMenu && m_contextMenu->isActive())
+        || (m_textEntry && m_textEntry->isActive())
+        || (m_userSelect && m_userSelect->isActive())
+        || (m_settings && m_settings->isActive())
+        || (m_themeShop && m_themeShop->isActive())
+        || (m_gameOptions && m_gameOptions->isActive())
+        || (m_folderOptions && m_folderOptions->isActive())
+        || (m_quickSettings && m_quickSettings->isActive())
+        || (m_steamGridDbPicker && m_steamGridDbPicker->isActive())
+        || (m_wallpaperPicker && m_wallpaperPicker->isActive())
+        || (m_localImagePicker && m_localImagePicker->isActive())
+        || (m_controllerTest && m_controllerTest->isActive())
+        || (m_profileCarousel && m_profileCarousel->isActive())
+        || (m_allAppsScreen && m_allAppsScreen->isActive()))
+        return;
+    const float w = ren.layoutWidth();
+    const float h = ren.layoutHeight();
+    // Reference Wii Menu bar: high shoulders at the screen sides, a smooth
+    // S-curve down to the clock valley and a matching rise on the right.
+    const float sideY = h * 0.688f;
+    const float midY = h * 0.862f;
+    auto smoothstep = [](float t) {
+        t = std::clamp(t, 0.f, 1.f);
+        return t * t * (3.f - 2.f * t);
+    };
+    auto curveY = [&](float x) {
+        const float u = static_cast<float>(std::clamp(x / std::max(1.f, w), 0.f, 1.f));
+        if (u < 0.225f) return sideY;
+        if (u < 0.365f) return sideY + (midY - sideY) * smoothstep((u - 0.225f) / 0.140f);
+        if (u < 0.755f) return midY;
+        if (u < 0.905f) return midY + (sideY - midY) * smoothstep((u - 0.755f) / 0.150f);
+        return sideY;
+    };
+    auto fillBar = [&](float offY, const nxui::Color& c) {
+        nxui::Vec2 poly[40];
+        int n = 0;
+        constexpr int kSteps = 28;
+        for (int i = 0; i <= kSteps; ++i) {
+            const float x = w * static_cast<float>(i) / static_cast<float>(kSteps);
+            poly[n++] = {x, curveY(x) + offY};
+        }
+        poly[n++] = {w, h};
+        poly[n++] = {0.f, h};
+        ren.drawPolygon(poly, n, c);
+    };
+    fillBar(0.f, nxui::Color(0.815f, 0.830f, 0.860f, 1.f));
+    fillBar(11.f, nxui::Color(0.962f, 0.970f, 0.985f, 1.f));
+    fillBar(17.f, nxui::Color(0.925f, 0.940f, 0.962f, 0.55f));
+    ren.drawGradientRect({0.f, h * 0.935f, w, h * 0.065f},
+                         nxui::Color(0.86f, 0.88f, 0.91f, 0.f),
+                         nxui::Color(0.78f, 0.82f, 0.87f, 0.34f));
+    // Thin blue piping with a white inner highlight along the top edge.
+    constexpr int kPipeSteps = 28;
+    auto curveLine = [&](float offY, const nxui::Color& c, float th) {
+        nxui::Vec2 prev{0.f, curveY(0.f) + offY};
+        for (int i = 1; i <= kPipeSteps; ++i) {
+            const float x = w * static_cast<float>(i) / static_cast<float>(kPipeSteps);
+            const nxui::Vec2 p{x, curveY(x) + offY};
+            ren.drawLine(prev, p, c, th);
+            prev = p;
+        }
+    };
+    const float pipeBreath = 0.5f + 0.5f * std::sin(m_homeUiTime * 0.9f);
+    curveLine(-3.5f, nxui::Color(0.20f, 0.25f, 0.30f, 0.16f), 6.f);
+    curveLine(0.5f, nxui::Color(0.40f, 0.76f, 0.90f, 0.90f + 0.08f * pipeBreath), 2.8f);
+    curveLine(2.9f, nxui::Color(1.f, 1.f, 1.f, 0.66f + 0.10f * pipeBreath), 2.0f);
+    // A soft glint travels along the blue piping so the Wii bar feels alive.
+    {
+        const float glintX = w * (0.08f + 0.84f *
+            (0.5f + 0.5f * std::sin(m_homeUiTime * 0.42f)));
+        const float span = std::max(40.f, w * 0.085f);
+        for (int i = 0; i < kPipeSteps; ++i) {
+            const float x0 = w * static_cast<float>(i) / static_cast<float>(kPipeSteps);
+            const float x1 = w * static_cast<float>(i + 1) / static_cast<float>(kPipeSteps);
+            const float xm = (x0 + x1) * 0.5f;
+            float a = std::clamp(1.f - std::fabs(xm - glintX) / span, 0.f, 1.f);
+            a *= a;
+            if (a < 0.03f)
+                continue;
+            ren.drawLine({x0, curveY(x0) + 0.2f}, {x1, curveY(x1) + 0.2f},
+                         nxui::Color(0.86f, 0.98f, 1.f, 0.78f * a), 2.4f);
+        }
+    }
+
+    // Left circular Wii button, close to the bottom-left corner. Real Wii
+    // Menu circles have a thin bright blue ring around a pale grey disc.
+    const nxui::Vec2 wiiBtn{w * 0.075f, h * 0.878f};
+    const float btnR = std::clamp(h * 0.087f, 40.f, 66.f);
+    auto roundButton = [&](const nxui::Vec2& c, float r) {
+        ren.drawCircle({c.x, c.y + r * 0.07f}, r * 1.02f,
+                       nxui::Color(0.30f, 0.34f, 0.38f, 0.16f));
+        ren.drawCircle(c, r, nxui::Color(0.985f, 0.990f, 0.995f, 0.97f));
+        ren.drawCircle(c, r - 2.2f, nxui::Color(0.40f, 0.72f, 0.88f, 0.95f));
+        ren.drawCircle({c.x, c.y + 0.5f}, r - 5.0f,
+                       nxui::Color(0.83f, 0.87f, 0.90f, 0.98f));
+        ren.drawCircle({c.x, c.y - r * 0.05f}, r - 7.0f,
+                       nxui::Color(0.94f, 0.96f, 0.97f, 0.96f));
+        ren.drawCircle({c.x, c.y - r * 0.30f}, r * 0.48f,
+                       nxui::Color(1.f, 1.f, 1.f, 0.40f));
+    };
+    roundButton(wiiBtn, btnR);
+    {
+        const std::string label = "Wii";
+        const float sc = btnR / 63.f * 0.70f;
+        const nxui::Vec2 ts = m_fontNormal.measure(label);
+        ren.drawText(label,
+                     {wiiBtn.x - ts.x * sc * 0.5f, wiiBtn.y - ts.y * sc * 0.5f},
+                     &m_fontNormal, nxui::Color(0.42f, 0.50f, 0.54f, 0.96f), sc);
+    }
+
+    // White SD card icon just right of the Wii button.
+    {
+        const float cardW = btnR * 0.55f;
+        const float cardH = btnR * 0.78f;
+        const nxui::Rect card{w * 0.150f - cardW * 0.5f,
+                              h * 0.878f - cardH * 0.5f, cardW, cardH};
+        ren.drawRoundedRect({card.x - 2.f, card.y + 3.f, card.width + 4.f,
+                             card.height + 3.f},
+                            nxui::Color(0.12f, 0.18f, 0.24f, 0.18f), 5.f);
+        ren.drawRoundedRect({card.x - 2.f, card.y - 2.f, card.width + 4.f,
+                             card.height + 4.f},
+                            nxui::Color(0.62f, 0.66f, 0.70f, 0.55f), 5.f);
+        ren.drawRoundedRect(card, nxui::Color(0.965f, 0.972f, 0.982f, 1.f), 4.f);
+        ren.drawRoundedRect({card.x + 2.5f, card.y + 2.5f,
+                             card.width - 5.f, card.height * 0.40f},
+                            nxui::Color(1.f, 1.f, 1.f, 0.75f),
+                            std::max(2.f, card.width * 0.10f));
+        ren.drawRoundedRect({card.x + card.width * 0.22f,
+                             card.y + card.height * 0.42f,
+                             card.width * 0.56f, card.height * 0.42f},
+                            nxui::Color(0.72f, 0.84f, 0.93f, 0.85f),
+                            std::max(2.f, card.width * 0.09f));
+        const nxui::Vec2 sd = m_fontSmall.measure("SD");
+        const float sc = sd.x > 0.f
+            ? (card.width * 0.44f) / sd.x : 0.30f;
+        ren.drawText("SD",
+                     {card.x + (card.width - sd.x * sc) * 0.5f,
+                      card.y + card.height * 0.63f - sd.y * sc * 0.5f},
+                     &m_fontSmall, nxui::Color(0.25f, 0.48f, 0.70f, 0.95f), sc);
+    }
+
+    // Centred clock: segmented digits above the bar valley, date below inside
+    // the bar, with a small AM/PM at the baseline, like the Wii Menu.
+    {
+        const std::time_t now = std::time(nullptr);
+        std::tm local{};
+#ifdef _WIN32
+        localtime_s(&local, &now);
+#else
+        localtime_r(&now, &local);
+#endif
+        int hour12 = local.tm_hour % 12;
+        if (hour12 == 0) hour12 = 12;
+        const char* ampm = local.tm_hour < 12 ? "AM" : "PM";
+        static const char* wd[7] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+        char dateBuf[32];
+        std::snprintf(dateBuf, sizeof(dateBuf), "%s %d/%d",
+                      wd[std::clamp(local.tm_wday, 0, 6)], local.tm_mon + 1,
+                      local.tm_mday);
+        const std::string hourStr = std::to_string(hour12);
+        const std::string dateStr(dateBuf);
+        const nxui::Color ink(0.40f, 0.42f, 0.45f, 0.98f);
+        const nxui::Color inkShade(0.25f, 0.27f, 0.30f, 0.16f);
+
+        // Rounded LCD-style segments like the picture: soft capsules with
+        // round ends and small corner gaps, not sharp line sticks.
+        auto segH = [&](float x, float yy, float len, float th,
+                        const nxui::Color& c) {
+            ren.drawRoundedRect({x, yy - th * 0.5f, len, th}, c, th * 0.5f);
+        };
+        auto segV = [&](float xx, float y0, float y1, float th,
+                        const nxui::Color& c) {
+            ren.drawRoundedRect({xx - th * 0.5f, y0, th, y1 - y0}, c,
+                                th * 0.5f);
+        };
+        auto drawSevenSeg = [&](int digit, float x, float y, float dW,
+                                float dH, float th, const nxui::Color& c) {
+            static constexpr int kMasks[10] =
+                {63, 6, 91, 79, 102, 109, 125, 7, 127, 111};
+            const int m = kMasks[std::clamp(digit, 0, 9)];
+            const float mid = y + dH * 0.5f;
+            const float gapH = th * 0.30f;
+            const float hx = x + th * 0.92f;
+            const float hw = dW - th * 1.84f;
+            const float vTop0 = y + th * 0.95f;
+            const float vSplit = th * 0.62f;
+            auto hseg = [&](float yy) { segH(hx, yy, hw, th, c); };
+            if (m & 1) hseg(y + th * 0.5f);
+            if (m & 64) hseg(mid);
+            if (m & 8) hseg(y + dH - th * 0.5f);
+            if (m & 32) segV(x + th * 0.5f, vTop0, mid - vSplit, th, c);
+            if (m & 16) segV(x + th * 0.5f, mid + vSplit, y + dH - vTop0, th, c);
+            if (m & 2) segV(x + dW - th * 0.5f, vTop0, mid - vSplit, th, c);
+            if (m & 4) segV(x + dW - th * 0.5f, mid + vSplit, y + dH - vTop0, th, c);
+            (void)gapH;
+        };
+
+        const float dh = std::clamp(h * 0.125f, 60.f, 96.f);
+        const float dW = dh * 0.56f;
+        const float th = dh * 0.145f;
+        const float gap = dW * 0.18f;
+        const float colonW = dW * 0.42f;
+        const int hourDigits = static_cast<int>(hourStr.size());
+        const float timeW = static_cast<float>(hourDigits + 2) * dW + colonW
+            + static_cast<float>(hourDigits + 2) * gap;
+        const nxui::Vec2 asz = m_fontNormal.measure(ampm);
+        const float amScale = asz.y > 0.f ? (dh * 0.24f) / asz.y : 0.45f;
+        const float amGap = dW * 0.34f;
+        // Centre the digits themselves; AM/PM hangs to the right like the
+        // real Wii Menu clock.
+        const float startX = w * 0.5f - timeW * 0.5f;
+        const float timeY = midY - dh + 3.f;
+        auto drawTime = [&](float ox, float oy, const nxui::Color& c) {
+            float cx = startX + ox;
+            for (int i = 0; i < hourDigits; ++i) {
+                drawSevenSeg(hourStr[static_cast<std::size_t>(i)] - '0',
+                             cx, timeY + oy, dW, dh, th, c);
+                cx += dW + gap;
+            }
+            const float dot = th * 1.05f;
+            for (float frac : {0.34f, 0.66f}) {
+                ren.drawRoundedRect({cx + colonW * 0.5f - dot * 0.5f + ox,
+                                     timeY + oy + dh * frac - dot * 0.5f,
+                                     dot, dot}, c, dot * 0.45f);
+            }
+            cx += colonW + gap;
+            drawSevenSeg((local.tm_min / 10) % 10, cx, timeY + oy,
+                         dW, dh, th, c);
+            cx += dW + gap;
+            drawSevenSeg(local.tm_min % 10, cx, timeY + oy,
+                         dW, dh, th, c);
+        };
+        drawTime(0.f, 2.5f, inkShade);
+        drawTime(0.f, 0.f, ink);
+        ren.drawText(ampm,
+                     {startX + timeW + amGap, timeY + dh - asz.y * amScale},
+                     &m_fontNormal, ink, amScale);
+
+        const nxui::Vec2 dsz = m_fontNormal.measure(dateStr);
+        const float dateScale = dsz.y > 0.f
+            ? (dh * 0.40f) / dsz.y : 0.90f;
+        ren.drawText(dateStr,
+                     {w * 0.5f - dsz.x * dateScale * 0.5f,
+                      midY + (h - midY) * 0.24f},
+                     &m_fontNormal, ink, dateScale);
+    }
+
+    // Right circular mail button near the bottom-right corner.
+    {
+        const nxui::Vec2 mailBtn{w - w * 0.077f, h * 0.878f};
+        roundButton(mailBtn, btnR);
+        const float ew = btnR * 1.02f;
+        const float eh = btnR * 0.70f;
+        const nxui::Rect env{mailBtn.x - ew * 0.5f, mailBtn.y - eh * 0.5f, ew, eh};
+        ren.drawRoundedRect({env.x - 1.5f, env.y - 1.5f, env.width + 3.f,
+                             env.height + 3.f},
+                            nxui::Color(0.55f, 0.60f, 0.64f, 0.55f), 4.f);
+        ren.drawRoundedRect(env, nxui::Color(0.82f, 0.85f, 0.88f, 1.f), 3.f);
+        ren.drawTriangle({env.x + 2.f, env.y + 2.f},
+                         {env.x + env.width - 2.f, env.y + 2.f},
+                         {env.x + env.width * 0.5f, env.y + env.height * 0.62f},
+                         nxui::Color(0.64f, 0.68f, 0.72f, 1.f));
+        ren.drawLine({env.x + 3.f, env.y + env.height - 3.f},
+                     {env.x + env.width * 0.5f, env.y + env.height * 0.42f},
+                     nxui::Color(0.93f, 0.95f, 0.97f, 0.95f), 1.6f);
+        ren.drawLine({env.x + env.width - 3.f, env.y + env.height - 3.f},
+                     {env.x + env.width * 0.5f, env.y + env.height * 0.42f},
+                     nxui::Color(0.93f, 0.95f, 0.97f, 0.95f), 1.6f);
+    }
+    // Wii page arrows: flat blue chevrons at the screen edges like the picture.
+    const int page = m_grid->currentPage();
+    const int totalPages = std::max(1, m_grid->totalPages());
+    for (int dir : {-1, 1}) {
+        const bool available = dir < 0 ? page > 0 : page + 1 < totalPages;
+        if (!available)
+            continue;
+        const float breath = 0.5f + 0.5f * std::sin(m_homeUiTime * 1.7f
+                                                    + (dir < 0 ? 0.4f : 2.1f));
+        const float ax = w * 0.5f + dir * (w * 0.5f - 34.f + dir * (2.f * breath));
+        const float ay = h * 0.44f;
+        const float s = 15.f;
+        const nxui::Vec2 tip{ax + dir * s, ay};
+        const nxui::Vec2 top{ax - dir * s * 0.55f, ay - s * 1.25f};
+        const nxui::Vec2 bot{ax - dir * s * 0.55f, ay + s * 1.25f};
+        ren.drawTriangle({top.x + 2.f, top.y + 3.f},
+                         {bot.x + 2.f, bot.y + 3.f},
+                         {tip.x + 2.f, tip.y + 3.f},
+                         nxui::Color(0.10f, 0.16f, 0.22f, 0.20f));
+        ren.drawTriangle(top, bot, tip,
+                         nxui::Color(0.36f, 0.72f, 0.95f, 0.90f));
+        ren.drawTriangle({top.x + dir * 2.f, top.y + 3.f},
+                         {bot.x + dir * 2.f, bot.y - 3.f},
+                         {tip.x - dir * 3.f, tip.y},
+                         nxui::Color(0.78f, 0.92f, 1.f, 0.80f));
+    }
+
+    // Focused channel name: white rounded bubble with a thin grey edge and
+    // soft shadow, sitting across the bottom of the enlarged tile like the
+    // Wii Menu channel title in the picture.
+    if (!m_grid->isTransitioning()) {
+        const int idx = m_grid->focusedGlobalIndex();
+        const auto& icons = m_grid->allIcons();
+        if (idx >= 0 && idx < static_cast<int>(icons.size())) {
+            const auto& icon = icons[static_cast<std::size_t>(idx)];
+            if (icon && !icon->title().empty()
+                && icon->entryKind() != GridEntryKind::Empty
+                && icon->entryKind() != GridEntryKind::WidgetContinuation) {
+                const float focusTarget = icon->focusScaleTarget();
+                const float focusRaw = focusTarget > 1.001f
+                    ? std::clamp((icon->focusScaleValue() - 1.f)
+                                 / (focusTarget - 1.f), 0.f, 1.f)
+                    : 1.f;
+                const float appear = smoothstep(focusRaw);
+                if (appear > 0.01f) {
+                    const nxui::Rect tile = icon->focusRect();
+                    const std::string& title = icon->title();
+                    const float bubbleH = std::clamp(h * 0.066f, 38.f, 54.f);
+                    const nxui::Vec2 ts = m_fontNormal.measure(title);
+                    float textScale = ts.y > 0.f
+                        ? (bubbleH * 0.46f) / ts.y : 0.95f;
+                    float textW = ts.x * textScale;
+                    const float maxTextW = std::max(160.f, w * 0.30f);
+                    if (textW > maxTextW) {
+                        textScale *= maxTextW / textW;
+                        textW = maxTextW;
+                    }
+                    const float bubbleW = textW + bubbleH * 1.45f;
+                    const float cx = tile.x + tile.width * 0.5f;
+                    const float bubbleX = std::clamp(cx - bubbleW * 0.5f,
+                        14.f, std::max(14.f, w - bubbleW - 14.f));
+                    const float bubbleY = tile.y + tile.height
+                        - bubbleH * 0.62f + (1.f - appear) * 8.f;
+                    const float rr = bubbleH * 0.42f;
+                    const float A = appear;
+                    ren.drawRoundedRect({bubbleX + 2.f, bubbleY + 4.f,
+                                         bubbleW, bubbleH},
+                        nxui::Color(0.f, 0.f, 0.f, 0.22f * A), rr);
+                    ren.drawRoundedRect({bubbleX, bubbleY, bubbleW, bubbleH},
+                        nxui::Color(0.995f, 0.997f, 1.f, 0.985f * A), rr);
+                    ren.drawRoundedRectOutline({bubbleX, bubbleY,
+                                                bubbleW, bubbleH},
+                        nxui::Color(0.42f, 0.46f, 0.52f, 0.78f * A),
+                        rr, 1.4f);
+                    ren.drawRoundedRect({bubbleX + 4.f, bubbleY + 2.f,
+                                         std::max(0.f, bubbleW - 8.f),
+                                         bubbleH * 0.38f},
+                        nxui::Color(1.f, 1.f, 1.f, 0.55f * A),
+                        std::max(2.f, rr - 3.f));
+                    const float textH = ts.y * textScale;
+                    ren.drawText(title,
+                        {bubbleX + (bubbleW - textW) * 0.5f,
+                         bubbleY + (bubbleH - textH) * 0.5f},
+                        &m_fontNormal,
+                        nxui::Color(0.16f, 0.17f, 0.19f, 0.98f * A),
+                        textScale);
+                }
+            }
+        }
+    }
+
+    // Shortcut icons sit on the top edge, over the wall, drawn last.
+    m_sidebar.renderWiiShortcuts(ren);
+}
+
 void WiiUMenuApp::renderDeletePageButton(nxui::Renderer& ren) {
     if (m_deletePageShow <= 0.002f)
         return;
@@ -13915,13 +15535,23 @@ void WiiUMenuApp::onRender(nxui::Renderer& ren) {
         m_editGhostIcon->render(ren);
     }
 
+    const bool onHome = m_navigator.route() == switchu::navigation::Route::Home;
+    const bool wiiuHome = wiiuHomeLayoutActive() && onHome;
+    const bool wiiHome = wiiHomeLayoutActive() && onHome;
+    if (wiiuHome)
+        renderWiiUHomeOverlay(ren);
+    if (wiiHome)
+        renderWiiHomeOverlay(ren);
     if (!m_lockViewActive) {
-        renderDeletePageButton(ren);
-        if (m_config.actionHintStyle == "panel")
-            renderActionHintPanel(ren);
-        else
+        if (!wiiuHome && !wiiHome)
+            renderDeletePageButton(ren);
+        if (m_config.actionHintStyle == "panel") {
+            if (!wiiuHome && !wiiHome) renderActionHintPanel(ren);
+        } else if (!wiiuHome && !wiiHome) {
             renderActionHintBar(ren);
+        }
     }
+    renderHomePointers(ren);
 
     // Leave splash last (under debug only) so bottom-right action hints /
     // arrows do not pop on top of the frosted cover before the crossfade.
@@ -13959,18 +15589,28 @@ void WiiUMenuApp::onRender(nxui::Renderer& ren) {
 // ---------------------------------------------------------------------------
 
 int WiiUMenuApp::activeGridColumns() const {
+    if (m_homeLayout == HomeLayoutPreset::WiiU && m_openFolderId == 0
+        && !m_layoutMetrics.isPortrait())
+        return std::clamp(m_config.wiiuGridColumns, 3, 6);
     return m_layoutMetrics.gridColumns(m_config.gridColumns);
 }
 
 int WiiUMenuApp::activeGridRows() const {
+    if (m_homeLayout == HomeLayoutPreset::WiiU && m_openFolderId == 0
+        && !m_layoutMetrics.isPortrait())
+        return std::clamp(m_config.wiiuGridRows, 2, 4);
     return m_layoutMetrics.gridRows(m_config.gridRows);
 }
 
 int WiiUMenuApp::landscapeGridColumns() const {
+    if (m_homeLayout == HomeLayoutPreset::WiiU && m_openFolderId == 0)
+        return std::clamp(m_config.wiiuGridColumns, 3, 6);
     return std::clamp(m_config.gridColumns, 1, 8);
 }
 
 int WiiUMenuApp::landscapeGridRows() const {
+    if (m_homeLayout == HomeLayoutPreset::WiiU && m_openFolderId == 0)
+        return std::clamp(m_config.wiiuGridRows, 2, 4);
     return std::clamp(m_config.gridRows, 1, 5);
 }
 
@@ -14601,6 +16241,10 @@ nxui::Rect WiiUMenuApp::homeGridRect() const {
             return kFolderGridRect;
         if (m_homeLayout == HomeLayoutPreset::Switch)
             return {0.f, 146.f, m_layoutMetrics.logicalW(), 366.f};
+        if (m_homeLayout == HomeLayoutPreset::Wii)
+            return {0.f, 26.f, m_layoutMetrics.logicalW(), 514.f};
+        if (m_homeLayout == HomeLayoutPreset::WiiU)
+            return {0.f, 68.f, m_layoutMetrics.logicalW(), 556.f};
         return {kGridRectX, kGridRectY, homeGridRectW(), homeGridRectH()};
     }
     const bool singleRowStrip = m_appLayoutMode == AppLayoutMode::DynamicLine

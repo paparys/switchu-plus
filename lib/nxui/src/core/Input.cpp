@@ -126,6 +126,16 @@ void Input::initialize() {
 }
 
 void Input::shutdown() {
+    for (int slot = 0; slot < kMaxControllerSlots; ++slot) {
+        for (int j = 0; j < 2; ++j) {
+            if (m_sensorStarted[slot][j]) {
+                hidStopSixAxisSensor(m_sensorHandles[slot][j]);
+                m_sensorStarted[slot][j] = false;
+            }
+        }
+        m_sensorCount[slot] = 0;
+        m_sensorStyle[slot] = 0;
+    }
 }
 
 void Input::setDisplayOrientation(DisplayOrientation orientation,
@@ -151,6 +161,17 @@ void Input::update() {
     // actually held sideways, so only that one gets the #218 remap below.
     bool leftJoyPad = false;
     bool rightJoyPad = false;
+    bool handheldConnected = false;
+    bool bluetoothNo[kMaxControllerSlots]{};
+    for (int slot = 0; slot < kMaxControllerSlots; ++slot) {
+        m_padConnected[slot] = false;
+        m_padHeld[slot] = 0;
+        m_padLX[slot] = m_padLY[slot] = 0.f;
+        m_padRX[slot] = m_padRY[slot] = 0.f;
+        m_gyroValid[slot] = false;
+        m_gyroX[slot] = m_gyroY[slot] = m_gyroZ[slot] = 0.f;
+        m_accelX[slot] = m_accelY[slot] = m_accelZ[slot] = 0.f;
+    }
     for (const HidNpadIdType id : kNpadIds) {
         const uint32_t style = hidGetNpadStyleSet(id);
         if (style == 0)
@@ -159,6 +180,21 @@ void Input::update() {
         if (readNpadState(id, style, state) == 0
             || !(state.attributes & HidNpadAttribute_IsConnected))
             continue;
+        if (id == HidNpadIdType_Handheld)
+            handheldConnected = true;
+        const int noSlot = static_cast<int>(id)
+            - static_cast<int>(HidNpadIdType_No1);
+        if (noSlot >= 0 && noSlot < kMaxControllerSlots) {
+            // Remember which player controllers are connected through
+            // Bluetooth. They own hand pointers, including while handheld.
+            u8 interfaceType = 0;
+            if (R_SUCCEEDED(hidGetNpadInterfaceType(id, &interfaceType)))
+                bluetoothNo[noSlot] =
+                    interfaceType == HidNpadInterfaceType_Bluetooth;
+            else
+                bluetoothNo[noSlot] =
+                    (state.attributes & HidNpadAttribute_IsWired) == 0;
+        }
         if (style & HidNpadStyleTag_NpadJoyDual) {
             if ((state.attributes & HidNpadAttribute_IsLeftConnected)
                 && (state.attributes & HidNpadAttribute_IsRightConnected))
@@ -174,6 +210,66 @@ void Input::update() {
         }
     }
     const bool uprightJoyPair = leftJoyPad && rightJoyPad;
+    auto stopSlotSensors = [this](int slot) {
+        for (int j = 0; j < 2; ++j) {
+            if (m_sensorStarted[slot][j]) {
+                hidStopSixAxisSensor(m_sensorHandles[slot][j]);
+                m_sensorStarted[slot][j] = false;
+            }
+        }
+        m_sensorCount[slot] = 0;
+    };
+    auto configureSlotSensors = [&](int slot, HidNpadIdType id, uint32_t style) {
+        uint32_t picked = 0;
+        if (style & HidNpadStyleTag_NpadFullKey)
+            picked = HidNpadStyleTag_NpadFullKey;
+        else if (style & HidNpadStyleTag_NpadHandheld)
+            picked = HidNpadStyleTag_NpadHandheld;
+        else if (style & HidNpadStyleTag_NpadJoyDual)
+            picked = HidNpadStyleTag_NpadJoyDual;
+        else if (style & HidNpadStyleTag_NpadJoyLeft)
+            picked = HidNpadStyleTag_NpadJoyLeft;
+        else if (style & HidNpadStyleTag_NpadJoyRight)
+            picked = HidNpadStyleTag_NpadJoyRight;
+        else
+            return;
+        if (m_sensorStyle[slot] == picked && m_sensorId[slot] == id
+            && m_sensorCount[slot] > 0)
+            return;
+        stopSlotSensors(slot);
+        const int want = picked == HidNpadStyleTag_NpadJoyDual ? 2 : 1;
+        HidSixAxisSensorHandle handles[2]{};
+        if (R_SUCCEEDED(hidGetSixAxisSensorHandles(
+                handles, want, id, static_cast<HidNpadStyleTag>(picked)))) {
+            m_sensorCount[slot] = want;
+            for (int j = 0; j < want; ++j) {
+                m_sensorHandles[slot][j] = handles[j];
+                m_sensorStarted[slot][j] =
+                    R_SUCCEEDED(hidStartSixAxisSensor(handles[j]));
+            }
+        }
+        m_sensorId[slot] = id;
+        m_sensorStyle[slot] = picked;
+    };
+    auto recordPad = [this](int slot, uint64_t buttons,
+                            float lx, float ly, float rx, float ry) {
+        if (slot < 0 || slot >= kMaxControllerSlots)
+            return;
+        m_padConnected[slot] = true;
+        m_padHeld[slot] |= buttons;
+        lx = std::clamp(lx, -1.f, 1.f);
+        ly = std::clamp(ly, -1.f, 1.f);
+        rx = std::clamp(rx, -1.f, 1.f);
+        ry = std::clamp(ry, -1.f, 1.f);
+        if (std::abs(lx) + std::abs(ly) >= std::abs(m_padLX[slot]) + std::abs(m_padLY[slot])) {
+            m_padLX[slot] = lx;
+            m_padLY[slot] = ly;
+        }
+        if (std::abs(rx) + std::abs(ry) >= std::abs(m_padRX[slot]) + std::abs(m_padRY[slot])) {
+            m_padRX[slot] = rx;
+            m_padRY[slot] = ry;
+        }
+    };
     for (const HidNpadIdType id : kNpadIds) {
         const uint32_t style = hidGetNpadStyleSet(id);
         if (style == 0)
@@ -183,6 +279,24 @@ void Input::update() {
             || !(state.attributes & HidNpadAttribute_IsConnected))
             continue;
 
+        int slot = -1;
+        if (id == HidNpadIdType_Handheld) {
+            // A Bluetooth Player 1 controller takes the pointer slot from the
+            // handheld controls.
+            if (!bluetoothNo[0])
+                slot = 0;
+        } else if (static_cast<int>(id) >= static_cast<int>(HidNpadIdType_No1)
+                   && static_cast<int>(id) <= static_cast<int>(HidNpadIdType_No4)) {
+            const int noSlot = static_cast<int>(id)
+                - static_cast<int>(HidNpadIdType_No1);
+            // In handheld mode the console itself is player 1; ignore the
+            // duplicate No1 snapshot so the pointer count stays at one. Every
+            // Bluetooth player controller still gets its own pointer slot.
+            if (!handheldConnected || bluetoothNo[noSlot])
+                slot = noSlot;
+        }
+        if (slot >= 0)
+            configureSlotSensors(slot, id, style);
         const bool single = !(style & (HidNpadStyleTag_NpadFullKey
                                        | HidNpadStyleTag_NpadHandheld
                                        | HidNpadStyleTag_NpadJoyDual
@@ -209,13 +323,55 @@ void Input::update() {
                                   leftJoyCon ? "left" : "right", static_cast<unsigned>(id));
             }
             HidAnalogStickState stick{};
-            held |= mapSidewaysJoyCon(state, leftJoyCon, stick);
+            const uint64_t mapped = mapSidewaysJoyCon(state, leftJoyCon, stick);
+            held |= mapped;
             takeMoving(ls, stick);
+            recordPad(slot, mapped, stick.x / 32767.f, stick.y / 32767.f,
+                      stick.x / 32767.f, stick.y / 32767.f);
             continue;
         }
         held |= state.buttons;
         takeMoving(ls, state.analog_stick_l);
         takeMoving(rs, state.analog_stick_r);
+        recordPad(slot, state.buttons,
+                  state.analog_stick_l.x / 32767.f,
+                  state.analog_stick_l.y / 32767.f,
+                  state.analog_stick_r.x / 32767.f,
+                  state.analog_stick_r.y / 32767.f);
+    }
+    if (m_pointerOwnsRightStick) {
+        // The hand pointer uses the right stick as an analog cursor, so its
+        // digital pseudo-buttons must not move focus at the same time.
+        held &= ~(HidNpadButton_StickRLeft | HidNpadButton_StickRUp
+                  | HidNpadButton_StickRRight | HidNpadButton_StickRDown);
+    }
+    // Read the newest six-axis sample for every connected controller. Joy-Con
+    // pairs expose two handles; prefer the right Joy-Con, then fall back to the
+    // left one when only that half is connected.
+    for (int slot = 0; slot < kMaxControllerSlots; ++slot) {
+        if (m_sensorCount[slot] <= 0)
+            continue;
+        int order[2] = {0, -1};
+        if (m_sensorCount[slot] >= 2)
+            order[0] = 1, order[1] = 0;
+        for (int t = 0; t < 2; ++t) {
+            const int idx = order[t];
+            if (idx < 0 || !m_sensorStarted[slot][idx])
+                continue;
+            HidSixAxisSensorState st{};
+            if (hidGetSixAxisSensorStates(m_sensorHandles[slot][idx], &st, 1) == 0)
+                continue;
+            if (!(st.attributes & HidSixAxisSensorAttribute_IsConnected))
+                continue;
+            m_gyroValid[slot] = true;
+            m_gyroX[slot] = st.angular_velocity.x;
+            m_gyroY[slot] = st.angular_velocity.y;
+            m_gyroZ[slot] = st.angular_velocity.z;
+            m_accelX[slot] = st.acceleration.x;
+            m_accelY[slot] = st.acceleration.y;
+            m_accelZ[slot] = st.acceleration.z;
+            break;
+        }
     }
     m_kDown = held & ~m_kHeld;
     m_kUp   = m_kHeld & ~held;
@@ -242,6 +398,33 @@ void Input::update() {
             default:
                 break;
         }
+    }
+    for (int slot = 0; slot < kMaxControllerSlots; ++slot) {
+        if (m_displayOrientation != DisplayOrientation::Landscape0) {
+            const float slx = m_padLX[slot], sly = m_padLY[slot];
+            const float srx = m_padRX[slot], sry = m_padRY[slot];
+            switch (m_displayOrientation) {
+                case DisplayOrientation::Rot90:
+                    m_padLX[slot] = -sly; m_padLY[slot] = slx;
+                    m_padRX[slot] = -sry; m_padRY[slot] = srx; break;
+                case DisplayOrientation::Rot180:
+                    m_padLX[slot] = -slx; m_padLY[slot] = -sly;
+                    m_padRX[slot] = -srx; m_padRY[slot] = -sry; break;
+                case DisplayOrientation::Rot270:
+                    m_padLX[slot] = sly; m_padLY[slot] = -slx;
+                    m_padRX[slot] = sry; m_padRY[slot] = -srx; break;
+                case DisplayOrientation::Landscape0:
+                default:
+                    break;
+            }
+        }
+        m_padDown[slot] = m_padHeld[slot] & ~m_padPrevHeld[slot];
+        m_padPrevHeld[slot] = m_padHeld[slot];
+    }
+    m_controllerCount = 0;
+    for (int slot = 0; slot < kMaxControllerSlots; ++slot) {
+        if (m_padConnected[slot])
+            m_controllerCount = slot + 1;
     }
 
     HidTouchScreenState tState = {};
@@ -309,6 +492,59 @@ float Input::touchDuration() const {
 bool Input::isDown(Button b) const { return m_kDown & static_cast<uint64_t>(b); }
 bool Input::isUp(Button b)   const { return m_kUp   & static_cast<uint64_t>(b); }
 bool Input::isHeld(Button b) const { return m_kHeld & static_cast<uint64_t>(b); }
+
+bool Input::controllerConnected(int slot) const {
+    return slot >= 0 && slot < kMaxControllerSlots && m_padConnected[slot];
+}
+
+void Input::controllerStick(int slot, float& x, float& y) const {
+    x = 0.f;
+    y = 0.f;
+    if (slot < 0 || slot >= kMaxControllerSlots)
+        return;
+    const float lm = std::max(std::abs(m_padLX[slot]), std::abs(m_padLY[slot]));
+    const float rm = std::max(std::abs(m_padRX[slot]), std::abs(m_padRY[slot]));
+    if (rm > lm) {
+        x = m_padRX[slot];
+        y = m_padRY[slot];
+    } else {
+        x = m_padLX[slot];
+        y = m_padLY[slot];
+    }
+}
+
+void Input::controllerRightStick(int slot, float& x, float& y) const {
+    x = 0.f;
+    y = 0.f;
+    if (slot < 0 || slot >= kMaxControllerSlots)
+        return;
+    x = m_padRX[slot];
+    y = m_padRY[slot];
+}
+
+bool Input::controllerGyro(int slot, float& gx, float& gy, float& gz,
+                           float& ax, float& ay, float& az) const {
+    gx = gy = gz = ax = ay = az = 0.f;
+    if (slot < 0 || slot >= kMaxControllerSlots || !m_gyroValid[slot])
+        return false;
+    gx = m_gyroX[slot];
+    gy = m_gyroY[slot];
+    gz = m_gyroZ[slot];
+    ax = m_accelX[slot];
+    ay = m_accelY[slot];
+    az = m_accelZ[slot];
+    return true;
+}
+
+bool Input::controllerButtonDown(int slot, Button b) const {
+    return slot >= 0 && slot < kMaxControllerSlots
+        && (m_padDown[slot] & static_cast<uint64_t>(b));
+}
+
+bool Input::controllerButtonHeld(int slot, Button b) const {
+    return slot >= 0 && slot < kMaxControllerSlots
+        && (m_padHeld[slot] & static_cast<uint64_t>(b));
+}
 
 bool Input::hasUserActivity() const {
     constexpr float kActivityStickThreshold = 0.08f;
